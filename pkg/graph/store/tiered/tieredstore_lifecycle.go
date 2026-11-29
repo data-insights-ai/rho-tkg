@@ -20,7 +20,7 @@ func (es *EventShard) setStoreLocked(ts *Store, store *BadgerStore) {
 // Caller holds es.shardMu.
 func (es *EventShard) installStoreLocked(ts *Store, store *BadgerStore, counted bool) {
 	es.store = store
-	seedRelStarts(store, es.relStarts)
+	es.seedRelHull(store)
 	es.hotArena = false   // every install but a hot open is warm-size or read-only
 	es.coldOpened = false // every install but a cold open (the callers set it after)
 	if counted {
@@ -342,7 +342,7 @@ func (es *EventShard) rewarmLocked(ts *Store) error {
 // Caller holds es.shardMu.
 func (es *EventShard) clearStoreLocked(ts *Store) {
 	if es.store != nil && !es.storeRO { // a read-only handle wrote nothing: the handoff holds
-		es.relStarts = storeRelStarts(es.store)
+		es.relHull = storeRelHull(es.store)
 	}
 	es.store = nil
 	es.hotArena = false

@@ -13,13 +13,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `Rels().ForEachAdjacentEndpointAt`, its Ctx door and `ForEachAdjacentRelAt` take it with a temporal filter, on every
   store; every other door refuses it (`ErrValidStartRangeUnsupported`). New `store.AdjacencyValidStartCapability`
   (tiered): the mint fan-out and the ex-adjacency skip each closed shard whose sealed range of relationship starts
-  misses the filter. Each badger shard tracks that range as its relationship rows are written (no scan), the seal
-  records it in the catalog (`ShardEntry.RelStarts`, `RelStartLo`, `RelStartHi`, `RelStartNone`), and every handle
-  of the shard is seeded with it; a shard holding rows at a restart while open stays unknown and is always read.
+  misses the filter, by the shard's valid hull (below); a shard holding rows at a restart while open stays unknown and
+  is always read.
   Sigma's source probes read every day shard holding PROCESS (2 s to 108–196 s over a 12-day run); with the filter a
   probe opens only the days whose starts meet it. Tests `TestValidStartRange_AnswerEqualsFilteredOverlap`,
-  `TestValidStartRange_ReadsOnlyMeetingShards`, `TestValidStartRange_RefusedElsewhere`,
-  `TestRelStartRange_TrackedAsWritten`.
+  `TestValidStartRange_ReadsOnlyMeetingShards`, `TestValidStartRange_RefusedElsewhere`.
+
+- **One valid hull per shard bounds every windowed relationship read** — each badger shard tracks one hull of its
+  current and history relationship rows as they are written (`badger.RelValidHull`, `RelValidHull()`,
+  `SeedRelValidHull`): the span of their effective valid starts and, per relationship type, the latest effective
+  valid end (open-ended rows, and a tombstone whose delete wrote its end, as `types.InfiniteValidTo`). It only widens,
+  so it covers every version an as-of read can resolve. The seal records it in the catalog (`ShardEntry.RelHull`,
+  which replaces `RelStarts`, `RelStartLo`, `RelStartHi`, `RelStartNone`) and every handle of the shard is seeded
+  with it; an entry without it, and a shard open at a restart, is read. One predicate (`sealedWithoutRelFor`) at the
+  one event-shard pick of the relationship reads (`relShardsToRead`) leaves out a closed shard whose hull proves no
+  row answers the read: a valid-start filter that misses the starts, or a valid-time window that ends at or before
+  every start or starts at or after every end of the read's type (an open-ended edge of another type does not keep
+  the shard in the read). The mint fan-out and ex-adjacency (valid-start filter), the windowed relationship
+  membership enumerations that `Rels().ByTypeAndProperty` and its Ctx door take under a valid-time filter, and the
+  store's by-type, by-property and all-relationship doors under a window go through it. Sigma's hourly source
+  probes opened every past day shard of the run; now they open the days whose edges of the type can meet the window.
+  Tests `TestValidEndRange_PropertyLookupSkipsEndedShards`, `TestValidStartRange_ReadsOnlyMeetingShards`,
+  `TestRelValidHull_TrackedAsWritten`.
 
 ### Changed
 

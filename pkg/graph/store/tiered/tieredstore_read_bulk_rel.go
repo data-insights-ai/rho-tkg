@@ -19,7 +19,7 @@ func (ts *Store) AllRelationships(opts QueryOpts) ([]*types.Relationship, error)
 		return nil, err
 	}
 	ts.mu.RLock()
-	eventShards := ts.eventShardsToRead(opts.Depth)
+	eventShards := ts.relShardsToRead(opts.Depth, relQueryOf(0, opts))
 	ts.mu.RUnlock()
 
 	move := ts.lockMoveRead() // a node moved mid-read would show twice or not at all
@@ -241,7 +241,7 @@ func (ts *Store) AllRelIDs(opts QueryOpts) ([]types.RelID, error) {
 		return nil, err
 	}
 	ts.mu.RLock()
-	eventShards := ts.eventShardsToRead(opts.Depth)
+	eventShards := ts.relShardsToRead(opts.Depth, relQueryOf(0, opts))
 	ts.mu.RUnlock()
 
 	move := ts.lockMoveRead() // a node moved mid-read would show twice or not at all

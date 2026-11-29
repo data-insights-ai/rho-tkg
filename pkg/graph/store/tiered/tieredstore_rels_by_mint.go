@@ -152,25 +152,26 @@ func (ts *Store) mintFanOut(shard *BadgerStore) bool {
 // hold a rel of typeToken (0: any type), pinned. A cold one is opened for the
 // read (Config.MaxOpenColdShards keeps it).
 func (ts *Store) forEachMintShard(depth ShardDepth, typeToken uint16, fn func(*BadgerStore) error) error {
-	return ts.forEachMintShardCharged(depth, typeToken, nil, nil, fn)
+	return ts.forEachMintShardCharged(depth, relShardQuery{tok: typeToken}, nil, fn)
 }
 
 // forEachMintShardCharged is forEachMintShard under a read budget (RH list
 // R2): each closed shard's open is charged to opens before it (nil: none), and
 // once the read's meter refused no further shard is opened. A closed shard
-// sealed without a rel of typeToken holds no mint-placed leg of it and is
-// neither opened nor checked out (CUTCOST: a typed adjacency read of a
-// reference node opened every cold shard), nor is one whose sealed range of
-// relationship starts misses starts (nil: none; VALIDSTART).
-func (ts *Store) forEachMintShardCharged(depth ShardDepth, typeToken uint16, starts *storecontract.ValidStartRange, opens *storecontract.ReadTally, fn func(*BadgerStore) error) error {
+// sealed without a current rel of q's type holds no mint-placed leg of it and
+// is neither opened nor checked out (CUTCOST: a typed adjacency read of a
+// reference node opened every cold shard), nor is one the shard predicate
+// leaves out for q (eventShardsWithRelType; VALIDSTART: the valid-start
+// filter).
+func (ts *Store) forEachMintShardCharged(depth ShardDepth, q relShardQuery, opens *storecontract.ReadTally, fn func(*BadgerStore) error) error {
 	ts.mu.RLock()
-	shards := ts.mintShardsToRead(depth, typeToken)
+	shards := ts.eventShardsWithRelType(depth, q)
 	ts.mu.RUnlock()
 	for _, es := range shards {
 		if ts.sealedBeforeCreated(es) {
 			continue // a rollback's created node has no leg on a shard not written since
 		}
-		s, release, err := es.checkoutMintShard(ts, typeToken, starts, opens)
+		s, release, err := es.checkoutMintShard(ts, q, opens)
 		if err != nil {
 			return err
 		}
@@ -186,14 +187,14 @@ func (ts *Store) forEachMintShardCharged(depth ShardDepth, typeToken uint16, sta
 	return nil
 }
 
-// checkoutMintShard pins es for a mint fan-out of typeToken (0: any) under the
-// valid-start filter starts (nil: none): the open store as it is; a closed
-// shard only when its seal may hold a rel of the type and a row starting in
-// starts (charged to opens before the open), else nil. A shard is sealed under
-// its lock before it closes, so one that closed after the fan-out listed it is
-// judged by that seal and not opened for rels it does not hold.
-func (es *EventShard) checkoutMintShard(ts *Store, typeToken uint16, starts *storecontract.ValidStartRange, opens *storecontract.ReadTally) (*BadgerStore, func(), error) {
-	if typeToken != 0 || starts != nil {
+// checkoutMintShard pins es for a mint fan-out under q: the open store as it
+// is; a closed shard only when its seal may hold a current rel of q's type
+// (0: any) and the shard predicate keeps it for q (sealedWithoutRelFor),
+// charged to opens before the open, else nil. A shard is sealed under its lock
+// before it closes, so one that closed after the fan-out listed it is judged
+// by that seal and not opened for rels it does not hold.
+func (es *EventShard) checkoutMintShard(ts *Store, q relShardQuery, opens *storecontract.ReadTally) (*BadgerStore, func(), error) {
+	if q.tok != 0 || q.bounded() {
 		if err := opens.Exceeded(); err != nil {
 			return nil, func() {}, err
 		}
@@ -201,21 +202,11 @@ func (es *EventShard) checkoutMintShard(ts *Store, typeToken uint16, starts *sto
 		if err != nil || open {
 			return s, release, err
 		}
-		if typeToken != 0 && es.sealedWithoutRelType(typeToken) || starts != nil && es.sealedWithoutRelStart(*starts) {
+		if q.tok != 0 && es.sealedWithoutRelType(q.tok) || es.sealedWithoutRelFor(q) {
 			return nil, func() {}, nil
 		}
 	}
 	return es.checkoutBudgeted(ts, opens)
-}
-
-// mintShardsToRead is the event shards a mint fan-out for typeToken reads:
-// eventShardsWithRelType, or every shard with rows for any type (0). Caller
-// holds ts.mu.
-func (ts *Store) mintShardsToRead(depth ShardDepth, typeToken uint16) []*EventShard {
-	if typeToken == 0 {
-		return ts.eventShardsToRead(depth)
-	}
-	return ts.eventShardsWithRelType(depth, typeToken)
 }
 
 // mintLegIDs is nid's typed adjacency on an event shard: the legs of its
@@ -253,7 +244,7 @@ func (ts *Store) mintRelsTallied(nids []types.NodeID, typeToken uint16, incoming
 	if t != nil {
 		via = func(s *BadgerStore) shardRelReads { return meteredShard{s, t} }
 	}
-	err := ts.forEachMintShardCharged(depth, typeToken, starts, t, func(s *BadgerStore) error {
+	err := ts.forEachMintShardCharged(depth, relShardQuery{tok: typeToken, starts: starts}, t, func(s *BadgerStore) error {
 		for _, nid := range nids {
 			legs, err := mintLegIDsTallied(s, nid, typeToken, incoming, t)
 			if err != nil {
@@ -422,7 +413,7 @@ func (ts *Store) forEachExAdjacentRelIDCharged(nid types.NodeID, incoming bool, 
 		return err
 	}
 	if refSide {
-		if err := ts.forEachMintShardCharged(depth, 0, starts, opens, func(s *BadgerStore) error {
+		if err := ts.forEachMintShardCharged(depth, relShardQuery{starts: starts}, opens, func(s *BadgerStore) error {
 			return appendExAdjacentIDs(s, nid, incoming, opens, &ids)
 		}); err != nil {
 			return err

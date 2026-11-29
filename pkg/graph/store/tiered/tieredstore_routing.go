@@ -596,9 +596,28 @@ func (ts *Store) eventShardsWithLabel(depth ShardDepth, token uint16) []*EventSh
 	return slices.DeleteFunc(ts.eventShardsToRead(depth), func(es *EventShard) bool { return es.sealedWithoutLabel(token) })
 }
 
-// eventShardsWithRelType is eventShardsWithLabel for one relationship type.
-func (ts *Store) eventShardsWithRelType(depth ShardDepth, token uint16) []*EventShard {
-	return slices.DeleteFunc(ts.eventShardsToRead(depth), func(es *EventShard) bool { return es.sealedWithoutRelType(token) })
+// relShardsToRead is THE event-shard pick of a relationship read under q:
+// eventShardsToRead without the closed shards the shard predicate leaves out
+// (sealedWithoutRelFor: no row answers q's valid-time window or valid-start
+// filter; VALIDSTART, VALIDEND). Every relationship fan-out over the event
+// shards picks them here, or passes q.skip to allShardsBut.
+func (ts *Store) relShardsToRead(depth ShardDepth, q relShardQuery) []*EventShard {
+	shards := ts.eventShardsToRead(depth)
+	if skip := q.skip(); skip != nil {
+		shards = slices.DeleteFunc(shards, skip)
+	}
+	return shards
+}
+
+// eventShardsWithRelType is relShardsToRead for a read of the current rels of
+// q's type (0: any): a cold shard sealed with no current rel of the type is
+// neither opened nor checked out either.
+func (ts *Store) eventShardsWithRelType(depth ShardDepth, q relShardQuery) []*EventShard {
+	shards := ts.relShardsToRead(depth, q)
+	if q.tok == 0 {
+		return shards
+	}
+	return slices.DeleteFunc(shards, func(es *EventShard) bool { return es.sealedWithoutRelType(q.tok) })
 }
 
 // shardWindowName computes the canonical name for a time window.

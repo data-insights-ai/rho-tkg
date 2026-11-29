@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"sort"
 	"sync/atomic"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
+	badger "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/badger"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
@@ -31,8 +33,8 @@ type shardCounts struct {
 	rels      int
 	byLabel   map[uint16]int
 	byRelType map[uint16]int
-	relIDs    *sealedRange[snowflake.ID]  // nil: not recorded (sealed before v4.108, or the probe failed)
-	relStarts *sealedRange[types.Instant] // nil: not recorded (VALIDSTART: the store did not know it)
+	relIDs    *sealedRange[snowflake.ID] // nil: not recorded (sealed before v4.108, or the probe failed)
+	relHull   *badger.RelValidHull       // nil: not recorded (VALIDSTART, VALIDEND: the store did not know it)
 	// formerLabels is the set of label tokens the shard holds former members
 	// of (BadgerStore.FormerLabelTokens); nil: not known yet (no read built
 	// the shard's membership sidecar while it was open, its last close walked
@@ -68,8 +70,7 @@ func tokenSet(tokens []uint16) map[uint16]struct{} {
 
 // sealedRange is the span [lo, hi] of the values a sealed shard holds; any
 // false: none. The relationship IDs it holds a current or history row of
-// (BadgerStore.RelIDRange) and the effective valid starts of those rows
-// (BadgerStore.RelStartRange) are recorded as one each.
+// (BadgerStore.RelIDRange) are recorded as one.
 type sealedRange[T cmp.Ordered] struct {
 	lo, hi T
 	any    bool
@@ -91,34 +92,135 @@ func (es *EventShard) sealedWithoutRelID(id snowflake.ID) bool {
 	return c != nil && c.relIDs.misses(id, id)
 }
 
-// sealedWithoutRelStart reports that the closed shard holds no current or
-// history relationship row whose effective valid start lies in starts
-// (VALIDSTART): its sealed start range misses it. The bounded adjacency reads
-// (store.AdjacencyValidStartCapability) skip such a shard instead of opening
-// it; a shard sealed without a known range is read.
-func (es *EventShard) sealedWithoutRelStart(starts storecontract.ValidStartRange) bool {
-	c := es.cachedCounts()
-	return c != nil && c.relStarts.misses(starts.From, starts.To)
+// relShardQuery is what a relationship read asks of the event shards it
+// fans over (VALIDSTART, VALIDEND): rels of type tok (0: any), each read
+// version meeting the valid-time window (window false: none) and starting in
+// starts (nil: no valid-start filter).
+type relShardQuery struct {
+	tok              uint16
+	window           bool
+	startMax, endMin types.Instant // a row [from, to) meets the window only when from <= startMax and to >= endMin
+	starts           *storecontract.ValidStartRange
 }
 
-// storeRelStarts is store's range of relationship starts
-// (BadgerStore.RelStartRange), nil when it does not know it.
-func storeRelStarts(store *BadgerStore) *sealedRange[types.Instant] {
-	lo, hi, any, known := store.RelStartRange()
+// withWindow is q under the half-open valid-time window [start, end), which a
+// row [from, to) meets when from < end and to > start (storeutil.IntervalMeets;
+// a point filter at is [at, at+1), storeutil.IntervalCovers). A bound at the
+// end of the int64 range bounds nothing.
+func (q relShardQuery) withWindow(start, end types.Instant) relShardQuery {
+	q.window, q.startMax, q.endMin = true, math.MaxInt64, math.MinInt64
+	if end != math.MinInt64 {
+		q.startMax = end - 1
+	}
+	if start != math.MaxInt64 {
+		q.endMin = start + 1
+	}
+	return q
+}
+
+// relQueryOf is the shard query of a read of rels of type tok (0: any) under
+// opts' valid-time filter, by the rule storeutil.MatchesTemporalFilter applies
+// to every row a shard returns: ValidAt, else the interval [ValidStart,
+// ValidEnd).
+func relQueryOf(tok uint16, opts QueryOpts) relShardQuery {
+	q := relShardQuery{tok: tok}
+	switch {
+	case opts.HasValidAt():
+		return q.withWindow(opts.ValidAt, opts.ValidAt+1) // at+1 past the range: no start bound
+	case opts.HasValidInterval():
+		return q.withWindow(opts.ValidStart, opts.ValidEnd)
+	}
+	return q
+}
+
+// relMemberQuery is the shard query of a windowed membership enumeration of
+// rels of type tok (window nil: unbounded). A shard names a member only for a
+// row of its own that carries the value and whose span meets [ValidStart,
+// ValidEnd) at the pin (the sidecar's envelope, a reopened tombstone
+// included), so a shard the predicate leaves out names none.
+func relMemberQuery(tok uint16, window *storecontract.PropertyTxMemberWindow) relShardQuery {
+	q := relShardQuery{tok: tok}
+	if window == nil {
+		return q
+	}
+	return q.withWindow(window.ValidStart, window.ValidEnd)
+}
+
+// bounded reports whether q can leave a shard out: it carries a window or a
+// valid-start filter.
+func (q relShardQuery) bounded() bool { return q.window || q.starts != nil }
+
+// skip is q as an event-shard skip (sealedWithoutRelFor), nil when q bounds
+// nothing.
+func (q relShardQuery) skip() func(*EventShard) bool {
+	if !q.bounded() {
+		return nil
+	}
+	return func(es *EventShard) bool { return es.sealedWithoutRelFor(q) }
+}
+
+// sealedWithoutRelFor is THE shard predicate of the bounded relationship
+// reads: the closed shard's sealed valid hull (badger.RelValidHull) proves
+// that no current or history relationship row on it answers q. It holds no
+// relationship row; or q's valid-start filter misses every start; or q's
+// window ends at or before every start, or (of type tok, of any type for 0)
+// starts at or after every end, an open-ended row's types.InfiniteValidTo
+// among them. The hull widens with every row written at any transaction time
+// and narrows with none, so no version an as-of read could resolve on the
+// shard answers either. The starts are the shard's over every type, the ends
+// per type: an open-ended row of another type does not keep the shard in a
+// read of tok. A shard open now, or sealed without a known hull, is read.
+func (es *EventShard) sealedWithoutRelFor(q relShardQuery) bool {
+	if !q.bounded() {
+		return false
+	}
+	c := es.cachedCounts()
+	if c == nil || c.relHull == nil {
+		return false
+	}
+	h := c.relHull
+	if !h.Any {
+		return true
+	}
+	if q.starts != nil && (q.starts.To < h.StartLo || q.starts.From > h.StartHi) {
+		return true
+	}
+	if !q.window {
+		return false
+	}
+	if h.StartLo > q.startMax {
+		return true
+	}
+	if q.tok != 0 {
+		end, ok := h.Ends[q.tok]
+		return !ok || end < q.endMin
+	}
+	for _, end := range h.Ends {
+		if end >= q.endMin {
+			return false
+		}
+	}
+	return true
+}
+
+// storeRelHull is store's valid hull (BadgerStore.RelValidHull), nil when it
+// does not know it.
+func storeRelHull(store *BadgerStore) *badger.RelValidHull {
+	h, known := store.RelValidHull()
 	if !known {
 		return nil
 	}
-	return &sealedRange[types.Instant]{lo: lo, hi: hi, any: any}
+	return &h
 }
 
-// seedRelStarts seeds store, just opened on a shard whose directory holds the
-// starts seed (EventShard.relStarts), before it is installed and written
-// (BadgerStore.SeedRelStartRange): its writes widen it, and the next seal
-// records the wider range. nil seeds nothing and the store's range stays what
+// seedRelHull seeds store, just opened on es's directory, with the hull that
+// directory holds (EventShard.relHull) before it is installed and written
+// (BadgerStore.SeedRelValidHull): its writes widen it, and the next seal
+// records the wider hull. A nil hull seeds nothing and the store's stays what
 // its open found.
-func seedRelStarts(store *BadgerStore, seed *sealedRange[types.Instant]) {
-	if seed != nil {
-		store.SeedRelStartRange(seed.lo, seed.hi, seed.any)
+func (es *EventShard) seedRelHull(store *BadgerStore) {
+	if es.relHull != nil {
+		store.SeedRelValidHull(*es.relHull)
 	}
 }
 
@@ -205,9 +307,9 @@ func (es *EventShard) sealCountsLocked(ts *Store, store *BadgerStore, walk func(
 		ids = &sealedRange[snowflake.ID]{lo: lo, hi: hi, any: any}
 	}
 	if store != es.store {
-		seedRelStarts(store, es.relStarts) // the sweep's own handle; an installed one was seeded at its install
+		es.seedRelHull(store) // the sweep's own handle; an installed one was seeded at its install
 	}
-	starts := storeRelStarts(store)
+	hull := storeRelHull(store)
 	var former map[uint16]struct{}
 	formerTokens, formerKnown := store.FormerLabelTokens()
 	if !formerKnown {
@@ -234,7 +336,7 @@ func (es *EventShard) sealCountsLocked(ts *Store, store *BadgerStore, walk func(
 		byLabel:   byLabel,
 		byRelType: byRelType,
 		relIDs:    ids,
-		relStarts: starts,
+		relHull:   hull,
 
 		formerLabels: former,
 	})
@@ -242,7 +344,7 @@ func (es *EventShard) sealCountsLocked(ts *Store, store *BadgerStore, walk func(
 		es.sealedSeq.Store(ts.sealSeq.Add(1))
 	}
 	sealed := ts.catalog.SealShardCounts(es.name, nodes, rels, byLabel, byRelType)
-	sealed = ts.catalog.SetShardRelRanges(es.name, ids, starts) || sealed
+	sealed = ts.catalog.SetShardRelRanges(es.name, ids, hull) || sealed
 	sealed = ts.catalog.SetShardFormerLabels(es.name, formerTokens, formerKnown) || sealed
 	none, err := store.HoldsNoRows()
 	if err != nil {
@@ -283,8 +385,9 @@ func (es *EventShard) adoptSealedCounts(entry ShardEntry) {
 	if !entry.CountsSealed {
 		return
 	}
-	if r := entry.relStartRange(); r != nil {
-		es.relStarts = r // a sealed directory holds what its seal recorded: the next handle is seeded with it
+	if h := entry.RelHull; h != nil {
+		c := h.Clone()
+		es.relHull = &c // a sealed directory holds what its seal recorded: the next handle is seeded with it
 	}
 	byLabel, okLabels := tokenCountsFromJSON(entry.NodeCountsByLabel)
 	byRelType, okTypes := tokenCountsFromJSON(entry.RelCountsByType)
@@ -297,7 +400,7 @@ func (es *EventShard) adoptSealedCounts(entry ShardEntry) {
 		byLabel:   byLabel,
 		byRelType: byRelType,
 		relIDs:    entry.relIDRange(),
-		relStarts: entry.relStartRange(),
+		relHull:   entry.relHull(),
 
 		formerLabels: entry.formerLabels(),
 	})

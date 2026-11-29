@@ -127,7 +127,7 @@ func (ts *Store) RelationshipsByType(token uint16, opts QueryOpts) ([]*types.Rel
 		return nil, err
 	}
 	ts.mu.RLock()
-	eventShards := ts.eventShardsWithRelType(opts.Depth, token)
+	eventShards := ts.eventShardsWithRelType(opts.Depth, relQueryOf(token, opts))
 	ts.mu.RUnlock()
 
 	move := ts.lockMoveRead() // a node moved mid-read would show twice or not at all

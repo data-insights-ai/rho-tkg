@@ -150,7 +150,7 @@ func (bs *Store) appendOpsLoggedRoutedRaising(marker uint16, tag storecontract.C
 		bs.putPendingLocked(op)
 		bs.noteHistoryKey(op)
 		bs.noteValidEndOp(op)
-		bs.noteRelStartOp(op)
+		bs.noteRelValidOp(op)
 	}
 	bs.raiseFormatMarkerPendingLocked(marker)
 	if !bs.logEnabled.Load() {

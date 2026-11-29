@@ -265,14 +265,14 @@ func TestValidStartRange_ReadsOnlyMeetingShards(t *testing.T) {
 		t.Fatalf("no shard for day %d", d)
 		return tieredpkg.ShardEntry{}
 	}
-	if e := entry(0); e.RelStarts {
-		t.Fatalf("day 0 (hot at the restart) recorded starts %d..%d, want none", e.RelStartLo, e.RelStartHi)
+	if e := entry(0); e.RelHull != nil {
+		t.Fatalf("day 0 (hot at the restart) recorded the hull %+v, want none", *e.RelHull)
 	}
-	if e := entry(1); !e.RelStarts || e.RelStartLo != int64(vsDay(1, 1)) || e.RelStartHi != int64(vsDay(1, 22)) {
-		t.Fatalf("day 1 resealed with starts %v %d..%d, want %d..%d (the late writes widened it)", e.RelStarts, e.RelStartLo, e.RelStartHi, vsDay(1, 1), vsDay(1, 22))
+	if e := entry(1); e.RelHull == nil || e.RelHull.StartLo != vsDay(1, 1) || e.RelHull.StartHi != vsDay(1, 22) {
+		t.Fatalf("day 1 resealed with the hull %+v, want starts %d..%d (the late writes widened it)", e.RelHull, vsDay(1, 1), vsDay(1, 22))
 	}
-	if e := entry(2); !e.RelStarts || e.RelStartHi != int64(vsDay(4, 9)) {
-		t.Fatalf("day 2 sealed with starts %v ..%d, want its history row's day-4 start", e.RelStarts, e.RelStartHi)
+	if e := entry(2); e.RelHull == nil || e.RelHull.StartHi != vsDay(4, 9) {
+		t.Fatalf("day 2 sealed with the hull %+v, want its history row's day-4 start", e.RelHull)
 	}
 	for _, c := range []struct {
 		name     string

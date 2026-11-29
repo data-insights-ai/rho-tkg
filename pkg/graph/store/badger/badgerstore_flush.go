@@ -33,7 +33,7 @@ func (bs *Store) appendOpsRaising(marker uint16, ops ...writeOp) {
 		bs.putPendingLocked(op)
 		bs.noteHistoryKey(op)
 		bs.noteValidEndOp(op)
-		bs.noteRelStartOp(op)
+		bs.noteRelValidOp(op)
 	}
 	bs.raiseFormatMarkerPendingLocked(marker)
 	bs.wbMu.Unlock()
@@ -49,7 +49,7 @@ func (bs *Store) appendPurgeOps(ops []writeOp, nodes, rels []snowflake.ID) {
 		bs.putPendingLocked(op)
 		bs.noteHistoryKey(op)
 		bs.noteValidEndOp(op)
-		bs.noteRelStartOp(op)
+		bs.noteRelValidOp(op)
 	}
 	bs.histNodePresence.forget(nodes)
 	bs.histNodeStamps.forget(nodes)

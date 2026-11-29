@@ -81,7 +81,7 @@ func (p *declineProbe) read(tally *storecontract.ReadTally) (handed int, err err
 		return bs.PropertyIndexOptions(declineSignal, declineKey)
 	}
 	var mu sync.Mutex
-	err = unionPropertyTxMembers(p.ts, tally, options, each, func(types.NodeID, types.Instant) bool {
+	err = unionPropertyTxMembers(p.ts, nil, tally, options, each, func(types.NodeID, types.Instant) bool {
 		mu.Lock()
 		handed++
 		mu.Unlock()

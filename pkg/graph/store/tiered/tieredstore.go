@@ -19,7 +19,6 @@ import (
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/valuedict"
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 	badger "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/badger"
-	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 	badgerv4 "github.com/dgraph-io/badger/v4"
 	"github.com/dgraph-io/badger/v4/options"
 )
@@ -351,11 +350,12 @@ type EventShard struct {
 	readOnly  bool       // warm/cold tier marker; Badger handles remain writable for owner-shard mutations
 	path      string     // relative path for lazy-open (e.g., "events/2026-W10")
 	shardMu   sync.Mutex // protects lazy open/close
-	// relStarts (shardMu) is the range of relationship starts of the shard's
-	// directory as its last writable handle left it, or as its seal recorded
-	// (VALIDSTART); nil: unknown. Every handle installed is seeded with it
-	// (installStoreLocked): nothing writes the directory without a handle.
-	relStarts         *sealedRange[types.Instant]
+	// relHull (shardMu) is the valid hull of the relationship rows of the
+	// shard's directory as its last writable handle left it, or as its seal
+	// recorded (VALIDSTART, VALIDEND); nil: unknown. Every handle installed is
+	// seeded with it (installStoreLocked): nothing writes the directory without
+	// a handle.
+	relHull           *badger.RelValidHull
 	activeReqs        atomic.Int64     // outstanding read requests; blocks idle-close
 	accesses          [3]atomic.Uint64 // checkouts while hot, warm, cold (ShardAccessStats); beside activeReqs, whose cache line a checkout already writes
 	writes            [3]atomic.Uint64 // writable checkouts while hot, warm, cold (ShardAccessStats)
