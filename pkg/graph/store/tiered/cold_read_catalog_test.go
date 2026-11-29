@@ -151,3 +151,45 @@ func TestShardCatalog_SealReportsOnlyAChange(t *testing.T) {
 		t.Error("sealing an unsealed entry reported no change")
 	}
 }
+
+// TestColdRead_TransientCloseSealsNothingSealedAlready: reads of a closed,
+// sealed cold shard through transient read-only handles seal no counts at their
+// check-ins (the snapshot and ID-range scans a seal makes were most of such a
+// read), and the shard's counts and by-ID reads answer as before. A late write
+// opens it writable, and that handle's close seals again.
+func TestColdRead_TransientCloseSealsNothingSealedAlready(t *testing.T) {
+	testtier.Slow(t)
+	t.Parallel()
+	ts, _, name, n, late := coldReadFixture(t)
+	nodes := ts.CatalogForTest()
+	before := catalogEntry(t, nodes, name)
+	seals := ts.SealsForTest()
+	const reads = 6
+	for i := range reads {
+		if _, err := ts.GetNode(n); err != nil {
+			t.Fatalf("GetNode %d: %v", i+1, err)
+		}
+	}
+	if got := coldOpensOf(t, ts, name); got != reads {
+		t.Fatalf("ColdOpens = %d after %d reads, want one open per read: the test does not exercise the transient close", got, reads)
+	}
+	if got := ts.SealsForTest() - seals; got != 0 {
+		t.Fatalf("%d seals at %d read-only check-ins of a sealed shard, want none", got, reads)
+	}
+	if after := catalogEntry(t, nodes, name); after.ApproxNodes != before.ApproxNodes || !after.CountsSealed || !after.RelIDs {
+		t.Fatalf("catalog entry after the reads %+v, before %+v: want it unchanged and sealed", after, before)
+	}
+	if err := ts.PutNode(types.NewNode(late, mintSignalTok, nil)); err != nil {
+		t.Fatalf("late write: %v", err)
+	}
+	seals = ts.SealsForTest()
+	ts.SetIdleTimeoutForTest(time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
+	ts.CloseIdleShardsForTest()
+	if ts.SealsForTest() == seals {
+		t.Fatal("the writable handle's close sealed nothing")
+	}
+	if e := catalogEntry(t, nodes, name); !e.CountsSealed || e.ApproxNodes != 2 {
+		t.Fatalf("entry after the late write sealed %v with %d nodes, want sealed with 2", e.CountsSealed, e.ApproxNodes)
+	}
+}

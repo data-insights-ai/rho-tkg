@@ -677,7 +677,14 @@ func (es *EventShard) checkinReadStore(ts *Store) {
 	// still open, so the shard can be counted afterwards without reopening.
 	// A former-label set this read did not build stays unknown here, on the
 	// reader's path; the close below queues the shard for the handle sweep.
-	sealedCounts := es.snapshotCountsNoBuildLocked(ts)
+	// A read-only handle on a shard whose counts and ID range the catalog
+	// holds sealed changed nothing, so it seals nothing: the seal's count
+	// snapshot and ID-range scans were most of a by-ID read of a closed day
+	// shard (Sigma's run log reading every output row, 29 Nov).
+	sealedCounts := false
+	if !es.storeRO || !es.adoptSealedLocked(ts) {
+		sealedCounts = es.snapshotCountsNoBuildLocked(ts)
+	}
 	if !es.storeRO {
 		es.wroteAt = time.Now().UnixMilli() // a write's close: the build waits for the writes to stop
 	}

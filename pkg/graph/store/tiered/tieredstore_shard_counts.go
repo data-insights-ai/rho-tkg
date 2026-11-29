@@ -153,6 +153,7 @@ func (es *EventShard) snapshotCountsNoBuildLocked(ts *Store) bool {
 // tokens only, so a seal holds the same memory whatever the shard holds.
 // Caller holds es.shardMu.
 func (es *EventShard) sealCountsLocked(ts *Store, store *BadgerStore, walk func() ([]uint16, error)) bool {
+	ts.seals.Add(1)
 	nodes, rels, byLabel, byRelType, err := store.CountSnapshot()
 	if err != nil {
 		// The store is already unusable; leaving the previous snapshot in
@@ -343,4 +344,18 @@ func (ts *Store) enforceColdShardCap() {
 	if sealed {
 		ts.saveCatalogBestEffort("seal shard counts on cap-close")
 	}
+}
+
+// adoptSealedLocked adopts es's counts from the catalog (adoptSealedCounts) when
+// the catalog holds them sealed with the relationship ID range recorded, and
+// reports whether it did: the close of a read-only handle on such a shard then
+// seals nothing (checkinReadStore, the held shard's close), as the handle wrote
+// nothing. Caller holds es.shardMu.
+func (es *EventShard) adoptSealedLocked(ts *Store) bool {
+	e, ok := ts.catalog.GetShard(es.name)
+	if !ok || !e.CountsSealed || !e.RelIDs {
+		return false
+	}
+	es.adoptSealedCounts(*e)
+	return es.counts.Load() != nil
 }

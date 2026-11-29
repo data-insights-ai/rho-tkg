@@ -464,6 +464,8 @@ type Store struct {
 	// sealSeq counts the seals that followed a writable handle; createdSince is
 	// the write stamp + 1 of the created-entity rollback in progress (0: none).
 	sealSeq, createdSince atomic.Uint64
+	// seals counts the shard count seals (sealCountsLocked) since New.
+	seals atomic.Int64
 	// heldWindows are the calendar windows without a shard that a meter holds
 	// (HoldShardsAt), by window start; under heldWinMu, taken after mu.
 	heldWinMu         sync.Mutex

@@ -412,3 +412,6 @@ type historyMetaCopyCounts struct {
 }
 
 var historyMetaCopies atomic.Pointer[historyMetaCopyCounts]
+
+// SealsForTest is the number of shard count seals since New.
+func (ts *Store) SealsForTest() int64 { return ts.seals.Load() }
