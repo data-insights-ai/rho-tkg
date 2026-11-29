@@ -131,7 +131,10 @@ type QueryOpts struct {
 	// ValidStartFrom..ValidStartTo (VALIDSTART) keeps only the versions whose
 	// effective valid start (storeutil.RelValidFrom on the graph's axis: the
 	// claimed valid-from, else the transaction time) lies in [ValidStartFrom,
-	// ValidStartTo], both ends included, AND every other filter. Present only
+	// ValidStartTo], both ends included, AND every other filter: the versions
+	// resolve among the ones starting in the range, so a relationship whose
+	// later version starts outside it answers with an older one inside it that
+	// meets the other filters. Present only
 	// with ValidStartRangeSet (HasValidStartRange). Only the graph's
 	// version-aware adjacency doors take it (Rels().ForEachAdjacentEndpointAt,
 	// its Ctx form and ForEachAdjacentRelAt), together with a temporal filter;

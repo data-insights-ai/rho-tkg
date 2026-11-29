@@ -9,14 +9,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **A valid-start filter bounds the adjacency probes** — `QueryOpts.ValidStartFrom`..`ValidStartTo` with
-  `ValidStartRangeSet` (`HasValidStartRange()`) keeps the versions whose effective valid start lies in the closed range.
+  `ValidStartRangeSet` (`HasValidStartRange()`) keeps the versions whose effective valid start lies in the closed range:
+  a relationship answers when one of its versions visible under the read's options starts in the range and meets the
+  window or instant, with the version the read resolves among those (an older version starting in the range answers
+  when a later one outside it also meets the window; the live-row and single-version shortcuts test the same rule).
   `Rels().ForEachAdjacentEndpointAt`, its Ctx door and `ForEachAdjacentRelAt` take it with a temporal filter, on every
   store; every other door refuses it (`ErrValidStartRangeUnsupported`). New `store.AdjacencyValidStartCapability`
   (tiered): the mint fan-out and the ex-adjacency skip each closed shard whose sealed range of relationship starts
   misses the filter, by the shard's valid hull (below); a shard holding rows at a restart while open stays unknown and
   is always read.
   Sigma's source probes read every day shard holding PROCESS (2 s to 108–196 s over a 12-day run); with the filter a
-  probe opens only the days whose starts meet it. Tests `TestValidStartRange_AnswerEqualsFilteredOverlap`,
+  probe opens only the days whose starts meet it. Tests `TestValidStartRange_AnswerEqualsFilteredOverlap` (memory,
+  badger, tiered; the oracle from every version), `TestValidStartRange_OlderVersionAnswers`,
   `TestValidStartRange_ReadsOnlyMeetingShards`, `TestValidStartRange_RefusedElsewhere`.
 
 - **One valid hull per shard bounds every windowed relationship read** — each badger shard tracks one hull of its

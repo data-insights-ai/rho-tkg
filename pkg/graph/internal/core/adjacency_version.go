@@ -51,10 +51,14 @@ import (
 // version check reads through the same reads.
 //
 // With a valid-start filter (starts not nil: QueryOpts.ValidStartFrom..
-// ValidStartTo, taken by the door) only the versions whose effective valid
-// start (storeutil.RelValidFrom) lies in it are handed to fn, and a store with
-// store.AdjacencyValidStartCapability reads the adjacency and ex-adjacency
-// bounded by it (adjacencyValidStart).
+// ValidStartTo, taken by the door) the start check is part of the version
+// predicate: a relationship is answered when some version visible under opts
+// has its effective valid start (storeutil.RelValidFrom) in the range, and the
+// version handed to fn is the one opts resolves among those versions (an older
+// in-range version is answered when a later one, out of range, also meets the
+// window). The live-row and single-version shortcuts test the same predicate.
+// A store with store.AdjacencyValidStartCapability reads the adjacency and
+// ex-adjacency bounded by it (adjacencyValidStart).
 func (c *Core) forEachAdjacentRelVersionLocked(run *scanRun, nodeID types.NodeID, typeName string, incoming bool, opts storepkg.QueryOpts, starts *storepkg.ValidStartRange, fn func(*types.Relationship) bool) error {
 	rd, release := c.meteredEntityReads(run.tally())
 	defer release()
@@ -132,6 +136,9 @@ func (c *Core) forEachAdjacentRelVersionLocked(run *scanRun, nodeID types.NodeID
 		if tok != 0 && !r.HasTypeTokenRaw(tok) {
 			return false
 		}
+		if starts != nil && !starts.Contains(storeutil.RelValidFrom(c.axis(), r)) {
+			return false
+		}
 		if incoming {
 			return r.EndNodeID() == nodeID
 		}
@@ -152,7 +159,12 @@ func (c *Core) forEachAdjacentRelVersionLocked(run *scanRun, nodeID types.NodeID
 		if next < len(rows) && rows[next].ID() == id {
 			cur = rows[next]
 		}
-		if cur != nil && opts.HasValidAt() && c.relCurrentAnswersAt(cur, opts.ValidAt, txAtOf(opts)) && pred(cur) {
+		if cur != nil && opts.HasValidAt() && c.relCurrentAnswersAt(cur, opts.ValidAt, txAtOf(opts)) {
+			// The live row is the version at the point: it answers or
+			// nothing does (the full path tests pred on the same row).
+			if !pred(cur) {
+				continue
+			}
 			r = cur
 		} else if r1, decided, serr := single.resolve(cur, pred); serr != nil {
 			return serr
@@ -170,9 +182,6 @@ func (c *Core) forEachAdjacentRelVersionLocked(run *scanRun, nodeID types.NodeID
 				}
 				return rerr
 			}
-		}
-		if starts != nil && !starts.Contains(storeutil.RelValidFrom(c.axis(), r)) {
-			continue
 		}
 		if !fn(r) {
 			return nil
