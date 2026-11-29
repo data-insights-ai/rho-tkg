@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.24] - 2026-11-29
+
 ### Changed
 
 - **badger's ZSTD encoder is capped, and its and the table builders' bytes are reported** — badger compresses every
