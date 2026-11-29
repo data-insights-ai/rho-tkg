@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.23] - 2026-11-29
+
 ### Added
 
 - **A valid-start filter bounds the adjacency probes** — `QueryOpts.ValidStartFrom`..`ValidStartTo` with
