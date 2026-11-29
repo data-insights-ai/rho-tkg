@@ -38,6 +38,10 @@ var (
 	// other than a current ByLabelAndProperty / ByLabelAndPropertyValues, or
 	// with a time filter (VALIDENDPRUNE).
 	ErrValidEndAfterUnsupported = errors.New("graph: QueryOpts.ValidEndAfter is taken only by a current ByLabelAndProperty / ByLabelAndPropertyValues")
+	// ErrValidStartRangeUnsupported refuses QueryOpts.ValidStartFrom..ValidStartTo
+	// on a door other than the version-aware adjacency doors with a temporal
+	// filter (VALIDSTART).
+	ErrValidStartRangeUnsupported = errors.New("graph: QueryOpts.ValidStartFrom..ValidStartTo is taken only by the version-aware adjacency doors with a temporal filter")
 	// ErrPropertyIndexCurrentOnly refuses a pinned or windowed read (a
 	// transaction-time pin, a valid-time window, a membership door) on a node
 	// property index whose label is in PropertyIndexCurrentOnlyLabels: it keeps

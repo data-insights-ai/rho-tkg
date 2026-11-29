@@ -187,7 +187,10 @@ func (r *RelOps) adjacentCtx(ctx context.Context, nodeID types.NodeID, typeName 
 // it. Refused before any read (limit "unsupported"): a read without a temporal
 // filter (Rels().OutgoingCtx / IncomingCtx read the live adjacency under a
 // budget) and a Depth other than DepthAll (a depth-scoped read cannot count its
-// opens). Without a budget it is ForEachAdjacentEndpointAt after a ctx check.
+// opens). A valid-start filter is taken as by ForEachAdjacentEndpointAt; on
+// tiered the closed shards whose sealed starts miss it are neither opened nor
+// read (store.AdjacencyValidStartCapability). Without a budget it is
+// ForEachAdjacentEndpointAt after a ctx check.
 func (r *RelOps) ForEachAdjacentEndpointAtCtx(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, opts storepkg.QueryOpts, fn func(rel types.RelID, other types.NodeID) bool) error {
 	const door = "ForEachAdjacentEndpointAt"
 	c := r.c
@@ -198,14 +201,18 @@ func (r *RelOps) ForEachAdjacentEndpointAtCtx(ctx context.Context, nodeID types.
 	if run == nil {
 		return r.ForEachAdjacentEndpointAt(nodeID, typeName, incoming, opts, fn)
 	}
+	starts := takeValidStartRange(&opts)
 	if err := c.validateEndpointAtArgs(nodeID, typeName, opts, fn == nil); err != nil {
 		return err
 	}
 	if opts.Depth != storepkg.DepthAll || !hasTemporalFilter(opts) {
 		return &storepkg.ReadBudgetError{Door: door, Limit: "unsupported", Work: run.meter.Work()}
 	}
+	if err := checkValidStartRange(starts, opts); err != nil {
+		return err
+	}
 	return c.readUnderRLock(func() error {
-		return c.forEachAdjacentRelVersionLocked(run, nodeID, typeName, incoming, opts, func(rel *types.Relationship) bool {
+		return c.forEachAdjacentRelVersionLocked(run, nodeID, typeName, incoming, opts, starts, func(rel *types.Relationship) bool {
 			if incoming {
 				return fn(rel.InternalID(), rel.StartNodeID())
 			}

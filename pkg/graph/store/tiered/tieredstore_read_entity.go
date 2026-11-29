@@ -655,7 +655,7 @@ func (ts *Store) OutgoingRelationships(nid types.NodeID, typeToken uint16) ([]*t
 // OutgoingRelationships with a reference-side node's mint-placed rels
 // (Config.RelsByMint) read from the event shards depth selects.
 func (ts *Store) OutgoingRelationshipsByDepth(nid types.NodeID, typeToken uint16, depth ShardDepth) ([]*types.Relationship, error) {
-	return ts.outgoingRelationshipsTallied(nid, typeToken, depth, nil)
+	return ts.outgoingRelationshipsTallied(nid, typeToken, depth, nil, nil)
 }
 
 var _ storecontract.AdjacencyMeteredCapability = (*Store)(nil)
@@ -666,12 +666,13 @@ var _ storecontract.AdjacencyMeteredCapability = (*Store)(nil)
 // before it, the adjacency entries count before they are collected and the
 // bytes of each row decoded before the decode. A nil t is the plain door.
 func (ts *Store) OutgoingRelationshipsMetered(nid types.NodeID, typeToken uint16, t *storecontract.ReadTally) ([]*types.Relationship, error) {
-	return ts.outgoingRelationshipsTallied(nid, typeToken, DepthAll, t)
+	return ts.outgoingRelationshipsTallied(nid, typeToken, DepthAll, nil, t)
 }
 
 // outgoingRelationshipsTallied is OutgoingRelationshipsByDepth counting in t
-// (nil: nothing).
-func (ts *Store) outgoingRelationshipsTallied(nid types.NodeID, typeToken uint16, depth ShardDepth, t *storecontract.ReadTally) ([]*types.Relationship, error) {
+// (nil: nothing), its mint fan-out bounded by the valid-start filter starts
+// (nil: none).
+func (ts *Store) outgoingRelationshipsTallied(nid types.NodeID, typeToken uint16, depth ShardDepth, starts *storecontract.ValidStartRange, t *storecontract.ReadTally) ([]*types.Relationship, error) {
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -697,7 +698,7 @@ func (ts *Store) outgoingRelationshipsTallied(nid types.NodeID, typeToken uint16
 	if err != nil || !ts.mintFanOut(shard) {
 		return rels, err
 	}
-	extra, err := ts.mintRelsTallied([]types.NodeID{nid}, typeToken, false, depth, t)
+	extra, err := ts.mintRelsTallied([]types.NodeID{nid}, typeToken, false, depth, starts, t)
 	if err != nil {
 		return nil, err
 	}
@@ -843,19 +844,20 @@ func (ts *Store) IncomingRelationships(nid types.NodeID, typeToken uint16) ([]*t
 // IncomingRelationships with a reference-side node's mint-placed rels read
 // from the event shards depth selects.
 func (ts *Store) IncomingRelationshipsByDepth(nid types.NodeID, typeToken uint16, depth ShardDepth) ([]*types.Relationship, error) {
-	return ts.incomingRelationshipsTallied(nid, typeToken, depth, nil)
+	return ts.incomingRelationshipsTallied(nid, typeToken, depth, nil, nil)
 }
 
 // IncomingRelationshipsMetered is IncomingRelationships under a read budget, as
 // OutgoingRelationshipsMetered; the rel rows of the node's incoming entries may
 // lie on other shards, each charged before its open.
 func (ts *Store) IncomingRelationshipsMetered(nid types.NodeID, typeToken uint16, t *storecontract.ReadTally) ([]*types.Relationship, error) {
-	return ts.incomingRelationshipsTallied(nid, typeToken, DepthAll, t)
+	return ts.incomingRelationshipsTallied(nid, typeToken, DepthAll, nil, t)
 }
 
 // incomingRelationshipsTallied is IncomingRelationshipsByDepth counting in t
-// (nil: nothing).
-func (ts *Store) incomingRelationshipsTallied(nid types.NodeID, typeToken uint16, depth ShardDepth, t *storecontract.ReadTally) ([]*types.Relationship, error) {
+// (nil: nothing), its mint fan-out bounded by the valid-start filter starts
+// (nil: none).
+func (ts *Store) incomingRelationshipsTallied(nid types.NodeID, typeToken uint16, depth ShardDepth, starts *storecontract.ValidStartRange, t *storecontract.ReadTally) ([]*types.Relationship, error) {
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -889,7 +891,7 @@ func (ts *Store) incomingRelationshipsTallied(nid types.NodeID, typeToken uint16
 	}
 	var mint []*types.Relationship
 	if ts.mintFanOut(shard) {
-		extra, err := ts.mintRelsTallied([]types.NodeID{nid}, typeToken, true, depth, t)
+		extra, err := ts.mintRelsTallied([]types.NodeID{nid}, typeToken, true, depth, starts, t)
 		if err != nil {
 			checkin()
 			return nil, err

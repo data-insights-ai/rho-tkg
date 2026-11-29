@@ -19,6 +19,7 @@ import (
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/valuedict"
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 	badger "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/badger"
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 	badgerv4 "github.com/dgraph-io/badger/v4"
 	"github.com/dgraph-io/badger/v4/options"
 )
@@ -340,16 +341,21 @@ type Config struct {
 
 // EventShard wraps a BadgerStore with metadata for an event shard.
 type EventShard struct {
-	name              string
-	store             *BadgerStore                // nil when cold + closed (lazy-open)
-	openStore         atomic.Pointer[BadgerStore] // store as of the last noteHandle, read without shardMu (MemoryStats)
-	tier              ShardTier
-	tierCode          atomic.Uint32
-	timeStart         time.Time        // shard window start (inclusive)
-	timeEnd           time.Time        // shard window end (exclusive)
-	readOnly          bool             // warm/cold tier marker; Badger handles remain writable for owner-shard mutations
-	path              string           // relative path for lazy-open (e.g., "events/2026-W10")
-	shardMu           sync.Mutex       // protects lazy open/close
+	name      string
+	store     *BadgerStore                // nil when cold + closed (lazy-open)
+	openStore atomic.Pointer[BadgerStore] // store as of the last noteHandle, read without shardMu (MemoryStats)
+	tier      ShardTier
+	tierCode  atomic.Uint32
+	timeStart time.Time  // shard window start (inclusive)
+	timeEnd   time.Time  // shard window end (exclusive)
+	readOnly  bool       // warm/cold tier marker; Badger handles remain writable for owner-shard mutations
+	path      string     // relative path for lazy-open (e.g., "events/2026-W10")
+	shardMu   sync.Mutex // protects lazy open/close
+	// relStarts (shardMu) is the range of relationship starts of the shard's
+	// directory as its last writable handle left it, or as its seal recorded
+	// (VALIDSTART); nil: unknown. Every handle installed is seeded with it
+	// (installStoreLocked): nothing writes the directory without a handle.
+	relStarts         *sealedRange[types.Instant]
 	activeReqs        atomic.Int64     // outstanding read requests; blocks idle-close
 	accesses          [3]atomic.Uint64 // checkouts while hot, warm, cold (ShardAccessStats); beside activeReqs, whose cache line a checkout already writes
 	writes            [3]atomic.Uint64 // writable checkouts while hot, warm, cold (ShardAccessStats)

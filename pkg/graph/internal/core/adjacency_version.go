@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/storeutil"
@@ -48,7 +49,13 @@ import (
 // history and rows that resolution reads (the run's metered entity reads, the
 // single-version shortcut's presence probe among them). A deleted node's
 // version check reads through the same reads.
-func (c *Core) forEachAdjacentRelVersionLocked(run *scanRun, nodeID types.NodeID, typeName string, incoming bool, opts storepkg.QueryOpts, fn func(*types.Relationship) bool) error {
+//
+// With a valid-start filter (starts not nil: QueryOpts.ValidStartFrom..
+// ValidStartTo, taken by the door) only the versions whose effective valid
+// start (storeutil.RelValidFrom) lies in it are handed to fn, and a store with
+// store.AdjacencyValidStartCapability reads the adjacency and ex-adjacency
+// bounded by it (adjacencyValidStart).
+func (c *Core) forEachAdjacentRelVersionLocked(run *scanRun, nodeID types.NodeID, typeName string, incoming bool, opts storepkg.QueryOpts, starts *storepkg.ValidStartRange, fn func(*types.Relationship) bool) error {
 	rd, release := c.meteredEntityReads(run.tally())
 	defer release()
 	var tok uint16
@@ -70,7 +77,15 @@ func (c *Core) forEachAdjacentRelVersionLocked(run *scanRun, nodeID types.NodeID
 		rows []*types.Relationship
 		err  error
 	)
-	rows, err = c.storeAdjacentRelsTallied(nodeID, tok, incoming, opts.Depth, run.tally())
+	bounded := c.adjacencyValidStart(starts, opts.Depth, run.tally())
+	switch {
+	case bounded != nil && incoming:
+		rows, err = bounded.IncomingRelationshipsValidStart(nodeID, tok, *starts, run.tally())
+	case bounded != nil:
+		rows, err = bounded.OutgoingRelationshipsValidStart(nodeID, tok, *starts, run.tally())
+	default:
+		rows, err = c.storeAdjacentRelsTallied(nodeID, tok, incoming, opts.Depth, run.tally())
+	}
 	if err != nil {
 		if !errors.Is(err, storepkg.ErrNodeNotFound) {
 			return err
@@ -108,7 +123,7 @@ func (c *Core) forEachAdjacentRelVersionLocked(run *scanRun, nodeID types.NodeID
 		currentIDs = slices.Clone(currentIDs)
 		slices.Sort(currentIDs)
 	}
-	ids, err := c.relAdjacencyCandidateIDsSorted(run, nodeID, adjDirsOf(!incoming), currentIDs, opts.Depth)
+	ids, err := c.relAdjacencyCandidateIDsSorted(run, nodeID, adjDirsOf(!incoming), currentIDs, opts.Depth, starts)
 	if err != nil {
 		return err
 	}
@@ -156,11 +171,53 @@ func (c *Core) forEachAdjacentRelVersionLocked(run *scanRun, nodeID types.NodeID
 				return rerr
 			}
 		}
+		if starts != nil && !starts.Contains(storeutil.RelValidFrom(c.axis(), r)) {
+			continue
+		}
 		if !fn(r) {
 			return nil
 		}
 	}
 	return nil
+}
+
+// takeValidStartRange clears opts' valid-start filter and returns it (nil:
+// none): the doors that take it validate the rest without it
+// (storepkg.ValidateQueryOpts refuses it everywhere).
+func takeValidStartRange(opts *storepkg.QueryOpts) *storepkg.ValidStartRange {
+	r, ok := opts.ValidStartRange()
+	opts.ValidStartFrom, opts.ValidStartTo, opts.ValidStartRangeSet = 0, 0, false
+	if !ok {
+		return nil
+	}
+	return &r
+}
+
+// checkValidStartRange refuses a valid-start filter without a temporal filter
+// (the door then reads the live adjacency, which takes none) and an empty one.
+func checkValidStartRange(starts *storepkg.ValidStartRange, opts storepkg.QueryOpts) error {
+	switch {
+	case starts == nil:
+		return nil
+	case !hasTemporalFilter(opts):
+		return fmt.Errorf("%w: without a temporal filter", storepkg.ErrValidStartRangeUnsupported)
+	case starts.From > starts.To:
+		return fmt.Errorf("%w: valid start from %d > to %d", storepkg.ErrInvalidTimeRange, starts.From, starts.To)
+	}
+	return nil
+}
+
+// adjacencyValidStart is the store's bounded adjacency for a valid-start
+// filter (store.AdjacencyValidStartCapability), nil when there is no filter,
+// the read is depth-scoped, or the store is a wrapper or (under a budget,
+// tally not nil) cannot count its reads: the read is then unbounded and
+// forEachAdjacentRelVersionLocked filters what it hands out.
+func (c *Core) adjacencyValidStart(starts *storepkg.ValidStartRange, depth storepkg.ShardDepth, tally *storepkg.ReadTally) storepkg.AdjacencyValidStartCapability {
+	if starts == nil || depth != storepkg.DepthAll || tally != nil && !c.meterableStore() {
+		return nil
+	}
+	return nativeCapability[storepkg.AdjacencyValidStartCapability](c.store,
+		"OutgoingRelationshipsValidStart", "IncomingRelationshipsValidStart", "ForEachExAdjacentRelIDValidStart")
 }
 
 // singleVersionAdjacency answers, inside forEachAdjacentRelVersionLocked, a
@@ -280,17 +337,31 @@ func (s singleVersionAdjacencyResolver) resolve(cur *types.Relationship, pred fu
 // currentIDs itself, building no set. Under a read budget (run) each
 // ex-adjacent entry is charged by the store as it is produced, and 8 buffer
 // bytes before it joins the list; the united list is charged before it is
-// built.
-func (c *Core) relAdjacencyCandidateIDsSorted(run *scanRun, nodeID types.NodeID, dirs adjDirs, currentIDs []types.RelID, depth storepkg.ShardDepth) ([]types.RelID, error) {
+// built. Under a valid-start filter (starts not nil) a store with
+// store.AdjacencyValidStartCapability lists the ex-adjacency bounded by it.
+func (c *Core) relAdjacencyCandidateIDsSorted(run *scanRun, nodeID types.NodeID, dirs adjDirs, currentIDs []types.RelID, depth storepkg.ShardDepth, starts *storepkg.ValidStartRange) ([]types.RelID, error) {
 	var off []types.RelID
 	var refused error
-	if err := c.forEachRelExAdjacentIDRun(run, []types.NodeID{nodeID}, dirs, depth, func(id types.RelID) bool {
+	collect := func(id types.RelID) bool {
 		if refused = run.holdList(1); refused != nil {
 			return false
 		}
 		off = append(off, id)
 		return true
-	}); err != nil {
+	}
+	if bounded := c.adjacencyValidStart(starts, depth, run.tally()); bounded != nil && c.exAdj != nil {
+		for _, d := range []adjDirs{adjOut, adjIn} {
+			if dirs&d == 0 {
+				continue
+			}
+			if err := bounded.ForEachExAdjacentRelIDValidStart(nodeID, d == adjIn, *starts, run.tally(), collect); err != nil {
+				return nil, err
+			}
+			if refused != nil {
+				break
+			}
+		}
+	} else if err := c.forEachRelExAdjacentIDRun(run, []types.NodeID{nodeID}, dirs, depth, collect); err != nil {
 		return nil, err
 	}
 	if refused != nil {

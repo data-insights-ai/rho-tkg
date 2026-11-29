@@ -372,10 +372,14 @@ func ValidateShardDepth(depth ShardDepth) error {
 }
 
 // ValidateQueryOpts verifies the shared query-option invariants enforced by
-// every Store query surface.
+// every Store query surface. A valid-start filter is refused: the graph's doors
+// that take it clear it before they validate the rest (HasValidStartRange).
 func ValidateQueryOpts(opts QueryOpts) error {
 	if err := ValidateShardDepth(opts.Depth); err != nil {
 		return err
+	}
+	if opts.HasValidStartRange() {
+		return ErrValidStartRangeUnsupported
 	}
 	if err := ValidatePagination(opts.After, opts.Limit); err != nil {
 		return err

@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A valid-start filter bounds the adjacency probes** — `QueryOpts.ValidStartFrom`..`ValidStartTo` with
+  `ValidStartRangeSet` (`HasValidStartRange()`) keeps the versions whose effective valid start lies in the closed range.
+  `Rels().ForEachAdjacentEndpointAt`, its Ctx door and `ForEachAdjacentRelAt` take it with a temporal filter, on every
+  store; every other door refuses it (`ErrValidStartRangeUnsupported`). New `store.AdjacencyValidStartCapability`
+  (tiered): the mint fan-out and the ex-adjacency skip each closed shard whose sealed range of relationship starts
+  misses the filter. Each badger shard tracks that range as its relationship rows are written (no scan), the seal
+  records it in the catalog (`ShardEntry.RelStarts`, `RelStartLo`, `RelStartHi`, `RelStartNone`), and every handle
+  of the shard is seeded with it; a shard holding rows at a restart while open stays unknown and is always read.
+  Sigma's source probes read every day shard holding PROCESS (2 s to 108–196 s over a 12-day run); with the filter a
+  probe opens only the days whose starts meet it. Tests `TestValidStartRange_AnswerEqualsFilteredOverlap`,
+  `TestValidStartRange_ReadsOnlyMeetingShards`, `TestValidStartRange_RefusedElsewhere`,
+  `TestRelStartRange_TrackedAsWritten`.
+
 ### Changed
 
 - **A read-only close of a sealed cold shard seals nothing** — a transient read-only handle's check-in (`checkinReadStore`) and a held cold shard's close adopt the counts the catalog holds sealed (`adoptSealedCounts`) instead of sealing them again from the store (count snapshot, ID-range scan, no-rows check): a read-only handle wrote nothing. Before, every by-ID read of a closed day shard paid that seal; Sigma's run log reading each output row of a 12-day run spent 63 % of its CPU in it (Flux, 29 Nov). A writable handle's close seals as before. Test `TestColdRead_TransientCloseSealsNothingSealedAlready`.

@@ -152,7 +152,7 @@ func (ts *Store) mintFanOut(shard *BadgerStore) bool {
 // hold a rel of typeToken (0: any type), pinned. A cold one is opened for the
 // read (Config.MaxOpenColdShards keeps it).
 func (ts *Store) forEachMintShard(depth ShardDepth, typeToken uint16, fn func(*BadgerStore) error) error {
-	return ts.forEachMintShardCharged(depth, typeToken, nil, fn)
+	return ts.forEachMintShardCharged(depth, typeToken, nil, nil, fn)
 }
 
 // forEachMintShardCharged is forEachMintShard under a read budget (RH list
@@ -160,8 +160,9 @@ func (ts *Store) forEachMintShard(depth ShardDepth, typeToken uint16, fn func(*B
 // once the read's meter refused no further shard is opened. A closed shard
 // sealed without a rel of typeToken holds no mint-placed leg of it and is
 // neither opened nor checked out (CUTCOST: a typed adjacency read of a
-// reference node opened every cold shard).
-func (ts *Store) forEachMintShardCharged(depth ShardDepth, typeToken uint16, opens *storecontract.ReadTally, fn func(*BadgerStore) error) error {
+// reference node opened every cold shard), nor is one whose sealed range of
+// relationship starts misses starts (nil: none; VALIDSTART).
+func (ts *Store) forEachMintShardCharged(depth ShardDepth, typeToken uint16, starts *storecontract.ValidStartRange, opens *storecontract.ReadTally, fn func(*BadgerStore) error) error {
 	ts.mu.RLock()
 	shards := ts.mintShardsToRead(depth, typeToken)
 	ts.mu.RUnlock()
@@ -169,7 +170,7 @@ func (ts *Store) forEachMintShardCharged(depth ShardDepth, typeToken uint16, ope
 		if ts.sealedBeforeCreated(es) {
 			continue // a rollback's created node has no leg on a shard not written since
 		}
-		s, release, err := es.checkoutMintShard(ts, typeToken, opens)
+		s, release, err := es.checkoutMintShard(ts, typeToken, starts, opens)
 		if err != nil {
 			return err
 		}
@@ -185,13 +186,14 @@ func (ts *Store) forEachMintShardCharged(depth ShardDepth, typeToken uint16, ope
 	return nil
 }
 
-// checkoutMintShard pins es for a mint fan-out of typeToken: the open store
-// as it is; a closed shard only when its seal may hold a rel of the type
-// (charged to opens before the open), else nil. A shard is sealed under its
-// lock before it closes, so one that closed after the fan-out listed it is
-// judged by that seal and not opened for a type it does not hold.
-func (es *EventShard) checkoutMintShard(ts *Store, typeToken uint16, opens *storecontract.ReadTally) (*BadgerStore, func(), error) {
-	if typeToken != 0 {
+// checkoutMintShard pins es for a mint fan-out of typeToken (0: any) under the
+// valid-start filter starts (nil: none): the open store as it is; a closed
+// shard only when its seal may hold a rel of the type and a row starting in
+// starts (charged to opens before the open), else nil. A shard is sealed under
+// its lock before it closes, so one that closed after the fan-out listed it is
+// judged by that seal and not opened for rels it does not hold.
+func (es *EventShard) checkoutMintShard(ts *Store, typeToken uint16, starts *storecontract.ValidStartRange, opens *storecontract.ReadTally) (*BadgerStore, func(), error) {
+	if typeToken != 0 || starts != nil {
 		if err := opens.Exceeded(); err != nil {
 			return nil, func() {}, err
 		}
@@ -199,7 +201,7 @@ func (es *EventShard) checkoutMintShard(ts *Store, typeToken uint16, opens *stor
 		if err != nil || open {
 			return s, release, err
 		}
-		if es.sealedWithoutRelType(typeToken) {
+		if typeToken != 0 && es.sealedWithoutRelType(typeToken) || starts != nil && es.sealedWithoutRelStart(*starts) {
 			return nil, func() {}, nil
 		}
 	}
@@ -237,20 +239,21 @@ func mintLegIDsTallied(s *BadgerStore, nid types.NodeID, typeToken uint16, incom
 // mintRels returns the mint-placed rels of nids on the event shards depth
 // selects, resolved on the shard holding their legs.
 func (ts *Store) mintRels(nids []types.NodeID, typeToken uint16, incoming bool, depth ShardDepth) (map[types.NodeID][]*types.Relationship, error) {
-	return ts.mintRelsTallied(nids, typeToken, incoming, depth, nil)
+	return ts.mintRelsTallied(nids, typeToken, incoming, depth, nil, nil)
 }
 
 // mintRelsTallied is mintRels under a read budget (RH list R2): each event
 // shard's open is charged to t before it, each shard's legs count before they
 // are collected, and the bytes of each row decoded before the decode (nil t:
-// none).
-func (ts *Store) mintRelsTallied(nids []types.NodeID, typeToken uint16, incoming bool, depth ShardDepth, t *storecontract.ReadTally) (map[types.NodeID][]*types.Relationship, error) {
+// none), and the shards are bounded by the valid-start filter starts (nil:
+// none; forEachMintShardCharged).
+func (ts *Store) mintRelsTallied(nids []types.NodeID, typeToken uint16, incoming bool, depth ShardDepth, starts *storecontract.ValidStartRange, t *storecontract.ReadTally) (map[types.NodeID][]*types.Relationship, error) {
 	out := make(map[types.NodeID][]*types.Relationship)
 	via := directRelReads
 	if t != nil {
 		via = func(s *BadgerStore) shardRelReads { return meteredShard{s, t} }
 	}
-	err := ts.forEachMintShardCharged(depth, typeToken, t, func(s *BadgerStore) error {
+	err := ts.forEachMintShardCharged(depth, typeToken, starts, t, func(s *BadgerStore) error {
 		for _, nid := range nids {
 			legs, err := mintLegIDsTallied(s, nid, typeToken, incoming, t)
 			if err != nil {
@@ -377,7 +380,7 @@ func (ts *Store) refSideNode(nid types.NodeID, opens *storecontract.ReadTally) (
 // ForEachExAdjacentRelID with a reference-side node's mint shards limited to
 // the tiers depth selects. An ID may repeat.
 func (ts *Store) ForEachExAdjacentRelIDByDepth(nid types.NodeID, incoming bool, depth ShardDepth, fn func(types.RelID) bool) error {
-	return ts.forEachExAdjacentRelIDCharged(nid, incoming, depth, nil, fn)
+	return ts.forEachExAdjacentRelIDCharged(nid, incoming, depth, nil, nil, fn)
 }
 
 // ForEachExAdjacentRelIDMetered implements store.ExAdjacencyMeteredCapability:
@@ -385,13 +388,14 @@ func (ts *Store) ForEachExAdjacentRelIDByDepth(nid types.NodeID, incoming bool, 
 // event shard of the node's mint time, and for a reference-side node the mint
 // shards) to t before the open.
 func (ts *Store) ForEachExAdjacentRelIDMetered(nid types.NodeID, incoming bool, t *storecontract.ReadTally, fn func(types.RelID) bool) error {
-	return ts.forEachExAdjacentRelIDCharged(nid, incoming, DepthAll, t, fn)
+	return ts.forEachExAdjacentRelIDCharged(nid, incoming, DepthAll, nil, t, fn)
 }
 
 // forEachExAdjacentRelIDCharged is ForEachExAdjacentRelIDByDepth under a read
 // budget (RH list R2, R2-SCANS): each closed shard's open is charged to opens
-// before it (nil: none).
-func (ts *Store) forEachExAdjacentRelIDCharged(nid types.NodeID, incoming bool, depth ShardDepth, opens *storecontract.ReadTally, fn func(types.RelID) bool) error {
+// before it (nil: none), and a reference-side node's mint shards are
+// bounded by the valid-start filter starts (nil: none; forEachMintShardCharged).
+func (ts *Store) forEachExAdjacentRelIDCharged(nid types.NodeID, incoming bool, depth ShardDepth, starts *storecontract.ValidStartRange, opens *storecontract.ReadTally, fn func(types.RelID) bool) error {
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -418,7 +422,7 @@ func (ts *Store) forEachExAdjacentRelIDCharged(nid types.NodeID, incoming bool, 
 		return err
 	}
 	if refSide {
-		if err := ts.forEachMintShardCharged(depth, 0, opens, func(s *BadgerStore) error {
+		if err := ts.forEachMintShardCharged(depth, 0, starts, opens, func(s *BadgerStore) error {
 			return appendExAdjacentIDs(s, nid, incoming, opens, &ids)
 		}); err != nil {
 			return err
@@ -430,4 +434,33 @@ func (ts *Store) forEachExAdjacentRelIDCharged(nid types.NodeID, incoming bool, 
 		}
 	}
 	return nil
+}
+
+var _ storecontract.AdjacencyValidStartCapability = (*Store)(nil)
+
+// OutgoingRelationshipsValidStart implements
+// store.AdjacencyValidStartCapability: OutgoingRelationshipsMetered with a
+// reference-side node's mint fan-out leaving out each closed shard whose
+// sealed range of relationship starts misses starts (VALIDSTART). The node's
+// own shard, the hot shard, every open shard and a shard sealed without a
+// range are read.
+func (ts *Store) OutgoingRelationshipsValidStart(nid types.NodeID, typeToken uint16, starts storecontract.ValidStartRange, t *storecontract.ReadTally) ([]*types.Relationship, error) {
+	return ts.outgoingRelationshipsTallied(nid, typeToken, DepthAll, &starts, t)
+}
+
+// IncomingRelationshipsValidStart is OutgoingRelationshipsValidStart for the
+// incoming adjacency.
+func (ts *Store) IncomingRelationshipsValidStart(nid types.NodeID, typeToken uint16, starts storecontract.ValidStartRange, t *storecontract.ReadTally) ([]*types.Relationship, error) {
+	return ts.incomingRelationshipsTallied(nid, typeToken, DepthAll, &starts, t)
+}
+
+// ForEachExAdjacentRelIDValidStart implements
+// store.AdjacencyValidStartCapability: ForEachExAdjacentRelIDMetered with a
+// reference-side node's mint shards bounded as OutgoingRelationshipsValidStart
+// bounds them. A mint shard's ex-adjacency names the rels whose rows it holds
+// (the shard that drops a leg records it; a history row's other endpoints are
+// recorded on their own shards), so a shard whose starts miss the filter
+// holds no version the filter keeps.
+func (ts *Store) ForEachExAdjacentRelIDValidStart(nid types.NodeID, incoming bool, starts storecontract.ValidStartRange, t *storecontract.ReadTally, fn func(types.RelID) bool) error {
+	return ts.forEachExAdjacentRelIDCharged(nid, incoming, DepthAll, &starts, t, fn)
 }

@@ -1156,14 +1156,22 @@ type relEndpointScannerAt interface {
 // under a temporal filter: a stamp only proves the LIVE row out-of-window.
 //
 // DECLARED view under a temporal filter, as ByType (not masked by endpoint validity).
+//
+// A valid-start filter (QueryOpts.ValidStartFrom..ValidStartTo) is taken with
+// a temporal filter and keeps the versions whose effective valid start lies in
+// it; without one it is refused (ErrValidStartRangeUnsupported).
 func (r *RelOps) ForEachAdjacentEndpointAt(nodeID types.NodeID, typeName string, incoming bool, opts storepkg.QueryOpts, fn func(rel types.RelID, other types.NodeID) bool) error {
 	c := r.c
+	starts := takeValidStartRange(&opts)
 	if err := c.validateEndpointAtArgs(nodeID, typeName, opts, fn == nil); err != nil {
+		return err
+	}
+	if err := checkValidStartRange(starts, opts); err != nil {
 		return err
 	}
 	if hasTemporalFilter(opts) {
 		return c.readUnderRLock(func() error {
-			return c.forEachAdjacentRelVersionLocked(nil, nodeID, typeName, incoming, opts, func(rel *types.Relationship) bool {
+			return c.forEachAdjacentRelVersionLocked(nil, nodeID, typeName, incoming, opts, starts, func(rel *types.Relationship) bool {
 				other := rel.EndNodeID()
 				if incoming {
 					other = rel.StartNodeID()
@@ -1248,9 +1256,11 @@ type relRelScannerAt interface {
 // ForEachAdjacentEndpointAt). Without one it is ForEachOutgoing/Incoming. fn
 // returning false stops the scan.
 //
-// DECLARED view under a temporal filter, as ByType (not masked by endpoint validity).
+// DECLARED view under a temporal filter, as ByType (not masked by endpoint
+// validity). A valid-start filter is taken as by ForEachAdjacentEndpointAt.
 func (r *RelOps) ForEachAdjacentRelAt(nodeID types.NodeID, typeName string, incoming bool, opts storepkg.QueryOpts, fn func(*types.Relationship) bool) error {
 	c := r.c
+	starts := takeValidStartRange(&opts)
 	if err := c.checkOpen(); err != nil {
 		return err
 	}
@@ -1268,9 +1278,12 @@ func (r *RelOps) ForEachAdjacentRelAt(nodeID types.NodeID, typeName string, inco
 	if err := c.validateTemporalQueryOptsScan(opts, c.relTypeRetentionScope(typeName)); err != nil {
 		return err
 	}
+	if err := checkValidStartRange(starts, opts); err != nil {
+		return err
+	}
 	if hasTemporalFilter(opts) {
 		return c.readUnderRLock(func() error {
-			return c.forEachAdjacentRelVersionLocked(nil, nodeID, typeName, incoming, opts, fn)
+			return c.forEachAdjacentRelVersionLocked(nil, nodeID, typeName, incoming, opts, starts, fn)
 		})
 	}
 

@@ -261,6 +261,22 @@ type AdjacencyMeteredCapability interface {
 	IncomingRelationshipsMetered(nodeID types.NodeID, typeToken uint16, t *ReadTally) ([]*types.Relationship, error)
 }
 
+// AdjacencyValidStartCapability is OPTIONAL (VALIDSTART): the reads of the
+// version-aware adjacency doors under a valid-start filter
+// (QueryOpts.ValidStartFrom..ValidStartTo), each bounded by it. The
+// relationship doors are OutgoingRelationshipsMetered / Incoming... and the
+// ex-adjacency door ForEachExAdjacentRelIDMetered (a nil t: the plain door),
+// except that they may leave out a relationship no current or history row of
+// which starts in starts: the graph applies the filter to every version it
+// hands out, so the store only bounds the work. Tiered skips each closed shard
+// whose sealed range of relationship starts misses starts; the hot shard, an
+// open shard and a shard without a recorded range are read.
+type AdjacencyValidStartCapability interface {
+	OutgoingRelationshipsValidStart(nodeID types.NodeID, typeToken uint16, starts ValidStartRange, t *ReadTally) ([]*types.Relationship, error)
+	IncomingRelationshipsValidStart(nodeID types.NodeID, typeToken uint16, starts ValidStartRange, t *ReadTally) ([]*types.Relationship, error)
+	ForEachExAdjacentRelIDValidStart(nodeID types.NodeID, incoming bool, starts ValidStartRange, t *ReadTally, fn func(types.RelID) bool) error
+}
+
 // DegreeCapability is OPTIONAL: a node's type-filtered relationship count from
 // the adjacency index, without materializing. Equals the length of the matching
 // AdjacencyCapability result except for transient crash-induced orphan index

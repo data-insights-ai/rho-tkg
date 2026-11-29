@@ -469,7 +469,7 @@ func TestReadBudget_AdjacencyCandidateListsHeld(t *testing.T) {
 			var ids []types.RelID
 			lists := bufferOf(func(run *scanRun) error {
 				var err error
-				ids, err = g.relAdjacencyCandidateIDsSorted(run, s, adjOut, current, storepkg.DepthAll)
+				ids, err = g.relAdjacencyCandidateIDsSorted(run, s, adjOut, current, storepkg.DepthAll, nil)
 				return err
 			})
 			walk := bufferOf(func(run *scanRun) error {

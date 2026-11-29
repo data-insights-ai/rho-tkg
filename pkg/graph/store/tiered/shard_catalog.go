@@ -14,6 +14,7 @@ import (
 	"time"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
 // ShardKind describes the functional role of a shard.
@@ -83,6 +84,15 @@ type ShardEntry struct {
 	RelIDNone bool  `json:"rel_id_none,omitempty"`
 	RelIDLo   int64 `json:"rel_id_lo,omitempty"`
 	RelIDHi   int64 `json:"rel_id_hi,omitempty"`
+	// RelStarts marks a sealed shard whose range of relationship starts is
+	// recorded (VALIDSTART): RelStartLo..RelStartHi spans the effective valid
+	// start of every current and history relationship row it holds, and
+	// RelStartNone says it holds none. The bounded adjacency reads skip a shard
+	// whose range misses their valid-start filter. Cleared with the seal.
+	RelStarts    bool  `json:"rel_starts,omitempty"`
+	RelStartNone bool  `json:"rel_start_none,omitempty"`
+	RelStartLo   int64 `json:"rel_start_lo,omitempty"`
+	RelStartHi   int64 `json:"rel_start_hi,omitempty"`
 	// FormerLabelsKnown marks a sealed shard whose FormerLabels (label tokens
 	// it holds former members of) were recorded; the label membership
 	// enumerations skip it for any other token. Cleared with the seal.
@@ -136,6 +146,7 @@ func (e *ShardEntry) keepDerived(cur ShardEntry) {
 	e.CountsSealed, e.NoRows = cur.CountsSealed, cur.NoRows
 	e.NodeCountsByLabel, e.RelCountsByType = maps.Clone(cur.NodeCountsByLabel), maps.Clone(cur.RelCountsByType)
 	e.RelIDs, e.RelIDNone, e.RelIDLo, e.RelIDHi = cur.RelIDs, cur.RelIDNone, cur.RelIDLo, cur.RelIDHi
+	e.RelStarts, e.RelStartNone, e.RelStartLo, e.RelStartHi = cur.RelStarts, cur.RelStartNone, cur.RelStartLo, cur.RelStartHi
 	e.FormerLabelsKnown, e.FormerLabels = cur.FormerLabelsKnown, slices.Clone(cur.FormerLabels)
 	if cur.CountsSealed && !sameSeal {
 		e.ApproxNodes, e.ApproxRels = cur.ApproxNodes, cur.ApproxRels // the new seal's totals
@@ -152,11 +163,20 @@ func (e ShardEntry) formerLabels() map[uint16]struct{} {
 }
 
 // relIDRange is the entry's recorded relationship ID range, nil when none is.
-func (e ShardEntry) relIDRange() *relIDRange {
+func (e ShardEntry) relIDRange() *sealedRange[snowflake.ID] {
 	if !e.RelIDs {
 		return nil
 	}
-	return &relIDRange{lo: snowflake.ID(e.RelIDLo), hi: snowflake.ID(e.RelIDHi), any: !e.RelIDNone}
+	return &sealedRange[snowflake.ID]{lo: snowflake.ID(e.RelIDLo), hi: snowflake.ID(e.RelIDHi), any: !e.RelIDNone}
+}
+
+// relStartRange is the entry's recorded range of relationship starts, nil
+// when none is.
+func (e ShardEntry) relStartRange() *sealedRange[types.Instant] {
+	if !e.RelStarts {
+		return nil
+	}
+	return &sealedRange[types.Instant]{lo: types.Instant(e.RelStartLo), hi: types.Instant(e.RelStartHi), any: !e.RelStartNone}
 }
 
 // ShardCatalog tracks all shards in a tiered store. It is persisted as JSON.
@@ -764,9 +784,10 @@ func (sc *ShardCatalog) SealShardCounts(name string, nodes, rels int, byLabel, b
 	return false
 }
 
-// SetShardRelIDRange records a sealed shard's relationship ID range (nil: not
-// known). Returns true if the entry changed.
-func (sc *ShardCatalog) SetShardRelIDRange(name string, r *relIDRange) bool {
+// SetShardRelRanges records a sealed shard's relationship ID range and its
+// range of relationship starts (nil: not known). Returns true if the entry
+// changed.
+func (sc *ShardCatalog) SetShardRelRanges(name string, ids *sealedRange[snowflake.ID], starts *sealedRange[types.Instant]) bool {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 	for i := range sc.Shards {
@@ -775,16 +796,23 @@ func (sc *ShardCatalog) SetShardRelIDRange(name string, r *relIDRange) bool {
 			continue
 		}
 		before := *e
-		e.RelIDs, e.RelIDNone, e.RelIDLo, e.RelIDHi = false, false, 0, 0
-		if r != nil {
-			e.RelIDs, e.RelIDNone = true, !r.any
-			if r.any {
-				e.RelIDLo, e.RelIDHi = int64(r.lo), int64(r.hi)
-			}
-		}
-		return e.RelIDs != before.RelIDs || e.RelIDNone != before.RelIDNone || e.RelIDLo != before.RelIDLo || e.RelIDHi != before.RelIDHi
+		e.RelIDs, e.RelIDNone, e.RelIDLo, e.RelIDHi = recordRange(ids)
+		e.RelStarts, e.RelStartNone, e.RelStartLo, e.RelStartHi = recordRange(starts)
+		return e.RelIDs != before.RelIDs || e.RelIDNone != before.RelIDNone || e.RelIDLo != before.RelIDLo || e.RelIDHi != before.RelIDHi ||
+			e.RelStarts != before.RelStarts || e.RelStartNone != before.RelStartNone || e.RelStartLo != before.RelStartLo || e.RelStartHi != before.RelStartHi
 	}
 	return false
+}
+
+// recordRange is r as an entry records it: recorded, none, lo, hi.
+func recordRange[T ~int64](r *sealedRange[T]) (recorded, none bool, lo, hi int64) {
+	if r == nil {
+		return false, false, 0, 0
+	}
+	if !r.any {
+		return true, true, 0, 0
+	}
+	return true, false, int64(r.lo), int64(r.hi)
 }
 
 // SetShardFormerLabels records a sealed shard's former-member label tokens
@@ -850,6 +878,7 @@ func (sc *ShardCatalog) UnsealShardCounts(name string) bool {
 		sc.Shards[i].sealGen++
 		sc.Shards[i].NoRows = false
 		sc.Shards[i].RelIDs, sc.Shards[i].RelIDNone, sc.Shards[i].RelIDLo, sc.Shards[i].RelIDHi = false, false, 0, 0
+		sc.Shards[i].RelStarts, sc.Shards[i].RelStartNone, sc.Shards[i].RelStartLo, sc.Shards[i].RelStartHi = false, false, 0, 0
 		sc.Shards[i].FormerLabelsKnown, sc.Shards[i].FormerLabels = false, nil
 		sc.Shards[i].NodeCountsByLabel = nil
 		sc.Shards[i].RelCountsByType = nil

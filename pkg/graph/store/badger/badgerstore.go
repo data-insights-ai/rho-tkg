@@ -752,6 +752,9 @@ type Store struct {
 	// Map keyed by string(op.key) for last-write-wins deduplication.
 	wbMu    sync.Mutex
 	pending map[string]writeOp
+	// relStarts is the span of the relationship rows' valid starts
+	// (badgerstore_rel_start_range.go), guarded by wbMu.
+	relStarts relStartRange
 	// pendingBytes is the badger transaction size of pending and pendingLog
 	// (pendingTxnSize per entry), guarded by wbMu. It counts every insertion, a
 	// coalesced key's earlier value too, so it can only overstate: an async
@@ -1572,6 +1575,7 @@ func New(cfg Config) (*Store, error) {
 	// apply or discard, index repairs and backfills). A read-only handle gets
 	// one too: its indexed reads pin it.
 	bs.refreshAsOfSnap(false)
+	bs.initRelStartRange() // after every write the open makes
 
 	// Start background goroutines (skip when read-only or no flush interval).
 	if flushInt > 0 && !cfg.ReadOnly {
@@ -2928,6 +2932,7 @@ func (bs *Store) Clear() (err error) {
 	bs.histRelStamps.resetLocked()
 	bs.histNodeEpochs.NoteAll()
 	bs.histRelEpochs.NoteAll()
+	bs.relStarts = relStartRange{known: true} // the wiped store holds no relationship row
 	// Drop any snapshot a just-completed flush parked, or rangePending would resurface
 	// pre-Clear history keys as phantom IDs.
 	bs.dropFlushingLocked()

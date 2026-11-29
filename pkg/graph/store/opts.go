@@ -128,6 +128,20 @@ type QueryOpts struct {
 	ValidEndAfter    types.Instant
 	ValidEndAfterSet bool
 
+	// ValidStartFrom..ValidStartTo (VALIDSTART) keeps only the versions whose
+	// effective valid start (storeutil.RelValidFrom on the graph's axis: the
+	// claimed valid-from, else the transaction time) lies in [ValidStartFrom,
+	// ValidStartTo], both ends included, AND every other filter. Present only
+	// with ValidStartRangeSet (HasValidStartRange). Only the graph's
+	// version-aware adjacency doors take it (Rels().ForEachAdjacentEndpointAt,
+	// its Ctx form and ForEachAdjacentRelAt), together with a temporal filter;
+	// every other door refuses it (ErrValidStartRangeUnsupported). A store with
+	// store.AdjacencyValidStartCapability leaves out the shards that hold no
+	// row starting in the range (tiered).
+	ValidStartFrom     types.Instant
+	ValidStartTo       types.Instant
+	ValidStartRangeSet bool
+
 	// meter and meterDoor: the read budget a Ctx door took from its context
 	// (WithReadBudget), counted by the internal steps the options reach.
 	// hold: the read's hold scope (Held), shared by the gathers of one read.
@@ -179,6 +193,32 @@ func (o QueryOpts) AddBufferBytes(n int) error { return o.meter.AddBufferBytes(o
 // or a non-zero ValidEndAfter.
 func (o QueryOpts) HasValidEndAfter() bool {
 	return o.ValidEndAfterSet || o.ValidEndAfter != 0
+}
+
+// HasValidStartRange reports whether [ValidStartFrom, ValidStartTo] is a
+// valid-start filter: ValidStartRangeSet.
+func (o QueryOpts) HasValidStartRange() bool { return o.ValidStartRangeSet }
+
+// ValidStartRange returns the valid-start filter and whether it is present
+// (HasValidStartRange).
+func (o QueryOpts) ValidStartRange() (ValidStartRange, bool) {
+	return ValidStartRange{From: o.ValidStartFrom, To: o.ValidStartTo}, o.HasValidStartRange()
+}
+
+// ValidStartRange is a closed range of valid starts [From, To], both ends
+// included (QueryOpts.ValidStartFrom..ValidStartTo).
+type ValidStartRange struct {
+	From, To types.Instant
+}
+
+// Contains reports whether start lies in r.
+func (r ValidStartRange) Contains(start types.Instant) bool {
+	return r.From <= start && start <= r.To
+}
+
+// Meets reports whether r and the closed range [lo, hi] share an instant.
+func (r ValidStartRange) Meets(lo, hi types.Instant) bool {
+	return lo <= r.To && r.From <= hi
 }
 
 // The Has* methods are the one presence rule for the time filters: every door
