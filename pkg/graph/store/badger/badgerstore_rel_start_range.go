@@ -39,8 +39,9 @@ func (r *relStartRange) widen(start types.Instant) {
 	r.any = true
 }
 
-// initRelStartRange sets the range at open: known and empty when the store
-// holds no relationship row, else unknown.
+// initRelStartRange sets a writable open's range: known and empty when the
+// store holds no relationship row, else unknown (a read-only open leaves it
+// unknown unless seeded: it writes nothing).
 func (bs *Store) initRelStartRange() {
 	_, _, any, err := bs.RelIDRange()
 	bs.wbMu.Lock()

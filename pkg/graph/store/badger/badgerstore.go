@@ -1575,7 +1575,9 @@ func New(cfg Config) (*Store, error) {
 	// apply or discard, index repairs and backfills). A read-only handle gets
 	// one too: its indexed reads pin it.
 	bs.refreshAsOfSnap(false)
-	bs.initRelStartRange() // after every write the open makes
+	if !bs.readOnly { // a read-only handle writes nothing: its range stays unknown unless seeded (its seeks at every transient cold open were 57 % of serve CPU at a 12-day run's end)
+		bs.initRelStartRange() // after every write the open makes
+	}
 
 	// Start background goroutines (skip when read-only or no flush interval).
 	if flushInt > 0 && !cfg.ReadOnly {
