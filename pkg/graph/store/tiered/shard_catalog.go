@@ -783,9 +783,23 @@ func (sc *ShardCatalog) SealShardCounts(name string, nodes, rels int, byLabel, b
 	return false
 }
 
+// relIDRange is a sealed shard's relationship ID range.
+type relIDRange = sealedRange[snowflake.ID]
+
+// SetShardRelIDRange records a sealed shard's relationship ID range (nil:
+// not known) and leaves its valid hull. Returns true if the entry changed.
+func (sc *ShardCatalog) SetShardRelIDRange(name string, ids *relIDRange) bool {
+	return sc.setRelRanges(name, ids, nil, false)
+}
+
 // SetShardRelRanges records a sealed shard's relationship ID range and its
 // valid hull (nil: not known). Returns true if the entry changed.
 func (sc *ShardCatalog) SetShardRelRanges(name string, ids *sealedRange[snowflake.ID], hull *badger.RelValidHull) bool {
+	return sc.setRelRanges(name, ids, hull, true)
+}
+
+// setRelRanges records name's ID range and, when withHull, its valid hull.
+func (sc *ShardCatalog) setRelRanges(name string, ids *sealedRange[snowflake.ID], hull *badger.RelValidHull, withHull bool) bool {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 	for i := range sc.Shards {
@@ -795,6 +809,9 @@ func (sc *ShardCatalog) SetShardRelRanges(name string, ids *sealedRange[snowflak
 		}
 		before := *e
 		e.RelIDs, e.RelIDNone, e.RelIDLo, e.RelIDHi = recordRange(ids)
+		if !withHull {
+			return e.RelIDs != before.RelIDs || e.RelIDNone != before.RelIDNone || e.RelIDLo != before.RelIDLo || e.RelIDHi != before.RelIDHi
+		}
 		e.RelHull = nil
 		if hull != nil {
 			h := hull.Clone()
