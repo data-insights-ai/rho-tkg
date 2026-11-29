@@ -286,7 +286,9 @@ type Config struct {
 	Compression options.CompressionType
 	// ZSTDCompressionLevel sets the ZSTD compression level (1-15).
 	// Only effective when Compression is options.ZSTD.
-	// Zero keeps the Badger default (1).
+	// Zero keeps the Badger default (1). badger keeps one ZSTD encoder per
+	// process, built at its first compression's level, which then holds for
+	// every store: SetProcessZSTDEncoder sets the process's level instead.
 	ZSTDCompressionLevel int
 	// NoCompression writes SSTable blocks uncompressed (options.None), which
 	// Compression cannot select because options.None is its zero value and

@@ -146,7 +146,8 @@ func (a *API) EntityCacheStats() ([]tiered.ShardCacheStats, error) {
 // MemoryStats returns a tiered store's RAM by holder per tier
 // (tiered.ShardMemoryStats, MEMACCT): each open shard's ID sets, revision
 // tables, node hash cache with its hits and misses, statistics sketches and
-// badger arenas; a closed shard adds nothing. It walks each open store's ID
+// badger arenas and table builders' bound; a closed shard adds nothing; and
+// the process's badger ZSTD encoder (ZSTDEncoders). It walks each open store's ID
 // sets (O(live entities / 512)) under that store's index lock, so it is
 // read per cut, not around every call. ErrNotTieredStore on another store.
 func (a *API) MemoryStats() (tiered.ShardMemoryStats, error) {

@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **badger's ZSTD encoder is capped, and its and the table builders' bytes are reported** — badger compresses every
+  ZSTD block of the process through one encoder built on GOMAXPROCS encoders with an 8 MiB window; a block above
+  128 KiB makes each allocate an 8-16 MiB history (8.6 MiB at level 1, 17.6 MiB at level 3, measured), on 32 procs
+  about 275-563 MiB no account named. Its level and encoder count are the process's (badger builds it at its first
+  compression's level). New `badger.SetProcessZSTDEncoder(level, encoders int) error`, called by the host once before
+  it opens any badger store, fills badger's slot with a capped encoder: `encoders` encoders (0: min(GOMAXPROCS, 8)), a
+  1 MiB window (above the largest inline value) and klauspost's lower-memory buffers; another level or count, or a call
+  after badger built its own, returns `ErrProcessZSTDEncoder`; no open installs anything. One encoder holds 1.4 MiB at level 1 and 2.4 MiB at level 3. Frames stay standard zstd, so tables read as before.
+  `BenchmarkZSTDEncoder` (blocks of a store's tables): ratio unchanged (5.63 and 5.71 on 4 KiB blocks, 9.87 and 9.85
+  on 256 KiB, levels 1 and 3); 4 KiB blocks at 4 procs 1.64 against 1.76 GB/s (level 1) and 1.61 against 0.99 GB/s
+  (level 3); at 16 procs the 8-encoder cap gives 1.69 against 2.90 GB/s (level 1) and 2.38 against 1.57 GB/s
+  (level 3), 256 KiB blocks 2.4-3.2 against 6.6-7.6 GB/s. `badger.ZSTDEncoderBytes()` and
+  `tiered.ShardMemoryStats.ZSTDEncoders` report the installed encoder's bound (0 until installed); `badger.MemoryAccount.TableBuildersMax` the
+  bound of a writable store's table builders (the flush, up to 13 builders per compactor, an L0->L0 builder and
+  badger's allocator pool, whose reused allocators hold up to 400 MiB each), from its options and its tables'
+  compression ratio, not in `Bytes()`; `NumCompactors`, `BaseTableSize`, `TableSizeMultiplier` and `MemTableSize`
+  lower it. Tests `TestSetProcessZSTDEncoder`, `TestZSTDSlotRefuses`, `TestZSTDEncoderBytesBound`, `TestTableBuildersMaxFollowsOptions`,
+  `TestShardMemoryIsAccounted`.
+
 ## [4.107.23] - 2026-11-29
 
 ### Added

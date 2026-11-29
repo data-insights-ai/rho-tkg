@@ -147,6 +147,8 @@ type Config struct {
 	Compression options.CompressionType
 	// ZSTDCompressionLevel sets the ZSTD compression level (1-15) for all shards.
 	// Only effective when Compression is options.ZSTD.
+	// badger keeps one ZSTD encoder per process (badger.SetProcessZSTDEncoder,
+	// badger.Config.ZSTDCompressionLevel).
 	// Zero keeps the Badger default (1).
 	ZSTDCompressionLevel int
 	// NoCompression writes every shard's SSTable blocks uncompressed; see

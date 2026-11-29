@@ -7,6 +7,7 @@ import (
 
 	"github.com/data-insights-ai/rho-tkg/v4/internal/testtier"
 	registrypkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/registry"
+	badger "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/badger"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
@@ -48,6 +49,9 @@ func TestShardMemoryIsAccounted(t *testing.T) {
 	if m.MemTableArena < wantArena-int64(1<<10) || m.MemTableArena > wantArena || m.BlockCache <= 0 ||
 		st.Hot.MemTableArena <= 0 || m.Revisions != 2*128<<10 || m.MemTableArenaMax != 7*m.MemTableArena {
 		t.Fatalf("new store: reference %+v, hot %+v; want an arena of about %d B, 7 of them as the bound (NumMemtables 5), a block cache and 256 KiB of revisions", m, st.Hot, wantArena)
+	}
+	if st.ZSTDEncoders != badger.ZSTDEncoderBytes() || m.TableBuildersMax <= 0 {
+		t.Fatalf("new store: ZSTDEncoders %d (badger reports %d), reference TableBuildersMax %d; want the process's encoder bound and a builder bound", st.ZSTDEncoders, badger.ZSTDEncoderBytes(), m.TableBuildersMax)
 	}
 
 	gen := tieredNodeGen(t)
@@ -145,8 +149,8 @@ func TestShardMemoryIsAccounted(t *testing.T) {
 	if _, err := ts.GetNode(sig.ID()); err != nil {
 		t.Fatalf("GetNode: %v", err)
 	}
-	if cold := ts.MemoryStats().Cold; cold.IDSets <= 0 || cold.MemTableArena != 0 || cold.MemTableArenaMax != 0 {
-		t.Fatalf("cold shard opened read-only by a read: account %+v, want its ID sets and no memtable arena", cold)
+	if cold := ts.MemoryStats().Cold; cold.IDSets <= 0 || cold.MemTableArena != 0 || cold.MemTableArenaMax != 0 || cold.TableBuildersMax != 0 {
+		t.Fatalf("cold shard opened read-only by a read: account %+v, want its ID sets and no memtable arena or builders", cold)
 	}
 	if err := ts.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
