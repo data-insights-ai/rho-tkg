@@ -277,6 +277,19 @@ type AdjacencyValidStartCapability interface {
 	ForEachExAdjacentRelIDValidStart(nodeID types.NodeID, incoming bool, starts ValidStartRange, t *ReadTally, fn func(types.RelID) bool) error
 }
 
+// AdjacencyByValidStartCapability is OPTIONAL: a node's live relationships of
+// one type (the rows Outgoing/IncomingRelationships return) whose start on the
+// store's valid axis lies in starts, handed to fn in the order of (start, ID),
+// descending when asked; fn returning false ends the read. The store reads them
+// from an index ordered by start: it counts in t one candidate per entry it
+// visits, and visits fewer than twice the rows it hands to fn plus two. fn runs
+// outside the store's lock and may read the store; rows are frozen. The graph
+// refuses the door on a store without it (ErrAdjacencyByValidStartUnsupported).
+// Memory.
+type AdjacencyByValidStartCapability interface {
+	ForEachAdjacentRelByValidStart(nodeID types.NodeID, typeToken uint16, incoming bool, starts ValidStartRange, descending bool, t *ReadTally, fn func(*types.Relationship) bool) error
+}
+
 // DegreeCapability is OPTIONAL: a node's type-filtered relationship count from
 // the adjacency index, without materializing. Equals the length of the matching
 // AdjacencyCapability result except for transient crash-induced orphan index

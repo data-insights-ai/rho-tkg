@@ -534,8 +534,7 @@ func hasStoredHash(r *types.Relationship) bool {
 func (ms *Store) removeRowFromMemtableLocked(r *types.Relationship) {
 	id := r.ID()
 	ms.removeRelTypeIndex(id, r.TypeToken().Value())
-	removeAdjLocked(ms.outIdx, r.StartNodeID(), id)
-	removeAdjLocked(ms.inIdx, r.EndNodeID(), id)
+	ms.removeAdjOrderLocked(r)
 	delete(ms.rels, id)
 	ms.segAccountLocked(r, -1)
 }
@@ -868,16 +867,7 @@ func (ms *Store) adjacentRowsLocked(nid types.NodeID, typeToken uint16, incoming
 	if incoming {
 		set = ms.inIdx[nid]
 	}
-	var typeSet map[types.RelID]struct{}
-	if typeToken != 0 {
-		typeSet = ms.typeIdx[typeToken]
-	}
-	for id := range set.all() {
-		if typeToken != 0 {
-			if _, ok := typeSet[id]; !ok {
-				continue
-			}
-		}
+	for id := range set.ids(typeToken) {
 		r, ok := ms.rels[id]
 		if !ok {
 			continue
@@ -1002,8 +992,7 @@ func (ms *Store) faultInLocked(id types.RelID) error {
 	ms.segTypes[tok].deadRows++
 	ms.rels[id] = r
 	ms.addRelTypeIndex(id, tok)
-	addAdjLocked(ms.outIdx, r.StartNodeID(), id)
-	addAdjLocked(ms.inIdx, r.EndNodeID(), id)
+	ms.addAdjOrderLocked(r)
 	ms.segAccountLocked(r, 1)
 	return nil
 }
@@ -1205,8 +1194,8 @@ func (ms *Store) shrinkMemtableMapsLocked(tok uint16, outBefore, inBefore int) {
 
 // compactAdj copies an adjacency map's top level into a table sized for its
 // current entries (maps.Clone would keep the old table size).
-func compactAdj(m map[types.NodeID]*adjSet) map[types.NodeID]*adjSet {
-	out := make(map[types.NodeID]*adjSet, len(m))
+func compactAdj(m map[types.NodeID]*adjOrder) map[types.NodeID]*adjOrder {
+	out := make(map[types.NodeID]*adjOrder, len(m))
 	for k, v := range m {
 		out[k] = v
 	}

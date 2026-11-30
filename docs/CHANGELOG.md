@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A node's relationships of one type are read in the order of their valid start (RHO-1013, memory store)** —
+  `Rels().ForEachAdjacentByValidStart(ctx, node, type, incoming, starts, descending, fn)`: the live relationships
+  whose valid start lies in `starts`, in the order of (start, ID); the latest before an instant is a descending read
+  ended after one row. New `store.AdjacencyByValidStartCapability`; a store without it is refused
+  (`ErrAdjacencyByValidStartUnsupported`), the door never scans the node. The memory store's live adjacency is now
+  kept per node in the order of (type, valid start, ID) in chunks of 128 (it was an unordered set of IDs without the
+  type): the door, every read by type and the degree by type read the type's entries, not the node's whole
+  adjacency; 24 B per entry (before: 8 B in a node of at most 64 relationships, about 34 B above). The latest-before
+  read counts 1 candidate at a node of 10, 100 and 1,000 relationships of the type (before: 20 / 200 / 2,000).
+  ai-soc's small program on masked BA medium (194,019 edges): the same findings, live heap 581 MB against 569 MB. Tests
+  `TestAdjacentByValidStart_WorkDoesNotGrowWithTheNode`, `TestAdjacentByValidStart_EqualsSortedFilteredAdjacency`,
+  `TestAdjacentByValidStart_Refusals`, `TestAdjOrder_EqualsSortedSlice`.
+
 ## [4.107.24] - 2026-11-29
 
 ### Changed

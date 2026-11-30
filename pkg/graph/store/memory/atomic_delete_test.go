@@ -460,8 +460,8 @@ func TestDeleteNodeWithHistoryPurgesOrphanAdjacency(t *testing.T) {
 
 	orphan := types.RelID(999)
 	ms.mu.Lock()
-	ms.outIdx[nA.ID()] = newAdjSetOf(orphan)
-	ms.inIdx[nB.ID()] = newAdjSetOf(orphan)
+	ms.outIdx[nA.ID()] = newAdjOrderOf(adjEntry{typ: 7, id: orphan})
+	ms.inIdx[nB.ID()] = newAdjOrderOf(adjEntry{typ: 7, id: orphan})
 	ms.typeIdx[7] = map[types.RelID]struct{}{orphan: {}}
 	ms.mu.Unlock()
 
@@ -474,10 +474,10 @@ func TestDeleteNodeWithHistoryPurgesOrphanAdjacency(t *testing.T) {
 
 	ms.mu.RLock()
 	defer ms.mu.RUnlock()
-	if ok := ms.outIdx[nA.ID()].has(orphan); ok {
+	if ok := adjHas(ms.outIdx[nA.ID()], orphan); ok {
 		t.Fatal("orphan rel remained in outgoing adjacency after delete-with-history")
 	}
-	if ok := ms.inIdx[nB.ID()].has(orphan); ok {
+	if ok := adjHas(ms.inIdx[nB.ID()], orphan); ok {
 		t.Fatal("orphan rel remained in incoming adjacency after delete-with-history")
 	}
 	if _, ok := ms.typeIdx[7][orphan]; ok {

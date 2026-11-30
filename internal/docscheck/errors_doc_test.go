@@ -46,6 +46,7 @@ var storeIndexSentinels = []string{
 	"ErrInvalidQueryCursor",
 	"ErrValidEndAfterUnsupported",
 	"ErrValidStartRangeUnsupported",
+	"ErrAdjacencyByValidStartUnsupported",
 	"ErrPropertyIndexCurrentOnly",
 }
 

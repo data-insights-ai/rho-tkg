@@ -113,13 +113,8 @@ func (ms *Store) forEachAdjacentRel(nid types.NodeID, typeToken uint16, incoming
 			return nil
 		}
 	}
-	ids := make([]types.RelID, 0, set.len())
-	for id := range set.all() {
-		if typeToken != 0 {
-			if _, ok := typeSet[id]; !ok {
-				continue
-			}
-		}
+	ids := make([]types.RelID, 0, set.count(typeToken))
+	for id := range set.ids(typeToken) {
 		ids = append(ids, id)
 	}
 	ms.mu.RUnlock()
@@ -198,14 +193,8 @@ func (ms *Store) forEachAdjacentRelSegmentsRLocked(nid types.NodeID, typeToken u
 	if incoming {
 		set = ms.inIdx[nid]
 	}
-	typeSet := ms.typeIdx[typeToken]
-	refs := make([]sealedIDRef, 0, set.len())
-	for id := range set.all() {
-		if typeToken != 0 {
-			if _, ok := typeSet[id]; !ok {
-				continue
-			}
-		}
+	refs := make([]sealedIDRef, 0, set.count(typeToken))
+	for id := range set.ids(typeToken) {
 		refs = append(refs, sealedIDRef{id: id})
 	}
 	err := ms.forEachSealedAdjacentLocked(nid, typeToken, incoming, func(sg *memSeg, row int, id types.RelID) (bool, error) {

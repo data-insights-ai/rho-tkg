@@ -89,9 +89,10 @@ type Store struct {
 	// RelType index: relTypeToken → set of rel IDs.
 	typeIdx map[uint16]map[types.RelID]struct{}
 
-	// Adjacency indexes — nested hash sets for O(1) insert/delete.
-	outIdx map[types.NodeID]*adjSet // startNodeID → set(relID) (memorystore_adjset.go)
-	inIdx  map[types.NodeID]*adjSet // endNodeID → set(relID)
+	// Live adjacency: per node its relationships in the order of (type, valid
+	// start, ID) (memorystore_adjorder.go).
+	outIdx map[types.NodeID]*adjOrder // startNodeID → its outgoing relationships
+	inIdx  map[types.NodeID]*adjOrder // endNodeID → its incoming relationships
 
 	// Ex-adjacency (memorystore_exadj.go): per node, the
 	// relationships that named it in a row the live adjacency no longer holds.
@@ -377,10 +378,10 @@ func (ms *Store) ensureInitialized() {
 			ms.relColumns = nil // Clear invalidates every rel-type column
 		}
 		if ms.outIdx == nil {
-			ms.outIdx = make(map[types.NodeID]*adjSet)
+			ms.outIdx = make(map[types.NodeID]*adjOrder)
 		}
 		if ms.inIdx == nil {
-			ms.inIdx = make(map[types.NodeID]*adjSet)
+			ms.inIdx = make(map[types.NodeID]*adjOrder)
 		}
 		if ms.nodeHistory == nil {
 			ms.nodeHistory = make(map[types.NodeID]map[uint32]*types.Node)
@@ -459,8 +460,8 @@ func (ms *Store) Clear() error {
 	ms.typeIdx = make(map[uint16]map[types.RelID]struct{})
 	ms.labelOrder.Reset()
 	ms.typeOrder.Reset()
-	ms.outIdx = make(map[types.NodeID]*adjSet)
-	ms.inIdx = make(map[types.NodeID]*adjSet)
+	ms.outIdx = make(map[types.NodeID]*adjOrder)
+	ms.inIdx = make(map[types.NodeID]*adjOrder)
 	ms.exOutIdx, ms.exInIdx = nil, nil
 	ms.nodeHistory = make(map[types.NodeID]map[uint32]*types.Node)
 	ms.relHistory = make(map[types.RelID]map[uint32]*types.Relationship)

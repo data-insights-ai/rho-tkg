@@ -76,11 +76,7 @@ func (ms *Store) putRelationshipRouted(r *types.Relationship, token uint64) erro
 	ms.addRelTypeIndex(id, tv)
 	ms.recordRelTypeMemberLocked(r) // transaction-time rel-type membership
 
-	// Adjacency: outgoing.
-	addAdjLocked(ms.outIdx, startID, id)
-
-	// Adjacency: incoming.
-	addAdjLocked(ms.inIdx, endID, id)
+	ms.addAdjOrderLocked(ms.rels[id])
 
 	indexpkg.AddRelToPropertyIndexes(ms.relPropertyIndexes, r, id.SnowflakeID()) // K3b
 	ms.adjustRelPropertyTypeClassCounts(r, 1)
@@ -174,9 +170,7 @@ func (ms *Store) putRelationshipGeneratedIDWithEndpointHashesRouted(r *types.Rel
 	ms.addRelTypeIndex(id, tv)
 	ms.recordRelTypeMemberLocked(r) // transaction-time rel-type membership
 
-	addAdjLocked(ms.outIdx, startID, id)
-
-	addAdjLocked(ms.inIdx, endID, id)
+	ms.addAdjOrderLocked(ms.rels[id])
 
 	indexpkg.AddRelToPropertyIndexes(ms.relPropertyIndexes, r, id.SnowflakeID()) // K3b
 	ms.adjustRelPropertyTypeClassCounts(r, 1)
@@ -274,6 +268,7 @@ func (ms *Store) replaceRelationshipRouted(r *types.Relationship, token uint64) 
 	indexpkg.RemoveRelFromTemporalIndexes(ms.relTypeTemporalIndexes, old, id.SnowflakeID())
 	ms.segAccountLocked(old, -1)
 	ms.rels[id] = ms.storedRel(r)
+	ms.moveAdjOrderLocked(old, ms.rels[id])
 	ms.noteRelCurrentLocked(r)
 	ms.segAccountLocked(ms.rels[id], 1)
 	ms.bumpRelBeliefWatermarkLocked(id, relTxFrom(r))
@@ -359,10 +354,9 @@ func (ms *Store) removeRelLocked(id types.RelID, exLeg bool) error {
 	// Type index cleanup.
 	ms.removeRelTypeIndex(id, r.TypeToken().Value())
 
-	// Adjacency cleanup — O(1) delete from hash sets; both legs move to the
-	// ex-adjacency unless a create is undone.
-	removeAdjLocked(ms.outIdx, r.StartNodeID(), id)
-	removeAdjLocked(ms.inIdx, r.EndNodeID(), id)
+	// Adjacency cleanup: both legs move to the ex-adjacency unless a create
+	// is undone.
+	ms.removeAdjOrderLocked(r)
 	if exLeg {
 		ms.addExAdjLocked(id, r)
 	}
@@ -400,12 +394,12 @@ func (ms *Store) purgeRelIDFromIndexesLocked(id types.RelID) {
 		}
 	}
 	for nid, set := range ms.outIdx {
-		if set.remove(id) && set.len() == 0 {
+		if set.removeID(id) && set.len() == 0 {
 			delete(ms.outIdx, nid)
 		}
 	}
 	for nid, set := range ms.inIdx {
-		if set.remove(id) && set.len() == 0 {
+		if set.removeID(id) && set.len() == 0 {
 			delete(ms.inIdx, nid)
 		}
 	}
@@ -447,13 +441,8 @@ func (ms *Store) OutgoingRelationships(nid types.NodeID, typeToken uint16) ([]*t
 			return nil, nil
 		}
 	}
-	result := make([]*types.Relationship, 0, set.len())
-	for relID := range set.all() {
-		if typeToken != 0 {
-			if _, ok := typeSet[relID]; !ok {
-				continue
-			}
-		}
+	result := make([]*types.Relationship, 0, set.count(typeToken))
+	for relID := range set.ids(typeToken) {
 		r, ok := ms.rels[relID]
 		if !ok {
 			continue
@@ -514,13 +503,8 @@ func (ms *Store) OutgoingRelationshipsForNodes(typedNodeIDs []types.NodeID, type
 			delete(result, nid)
 			continue
 		}
-		rels := make([]*types.Relationship, 0, set.len())
-		for relID := range set.all() {
-			if typeToken != 0 {
-				if _, ok := typeSet[relID]; !ok {
-					continue
-				}
-			}
+		rels := make([]*types.Relationship, 0, set.count(typeToken))
+		for relID := range set.ids(typeToken) {
 			r, ok := ms.rels[relID]
 			if !ok {
 				continue
@@ -593,26 +577,10 @@ func (ms *Store) IncomingDegree(nid types.NodeID, typeToken uint16) (int, error)
 	return n, nil
 }
 
-// degreeLocked counts entries in an adjacency set, optionally filtered by type
-// token via typeIdx. Caller holds ms.mu.
-func (ms *Store) degreeLocked(set *adjSet, typeToken uint16) int {
-	if set.len() == 0 {
-		return 0
-	}
-	if typeToken == 0 {
-		return set.len()
-	}
-	typeSet := ms.typeIdx[typeToken]
-	if len(typeSet) == 0 {
-		return 0
-	}
-	n := 0
-	for relID := range set.all() {
-		if _, ok := typeSet[relID]; ok {
-			n++
-		}
-	}
-	return n
+// degreeLocked counts the entries of a node's adjacency, of one type when
+// typeToken is not 0. Caller holds ms.mu.
+func (ms *Store) degreeLocked(set *adjOrder, typeToken uint16) int {
+	return set.count(typeToken)
 }
 
 // IncomingRelationships returns relationships ending at the given node.
@@ -650,13 +618,8 @@ func (ms *Store) IncomingRelationships(nid types.NodeID, typeToken uint16) ([]*t
 			return nil, nil
 		}
 	}
-	result := make([]*types.Relationship, 0, set.len())
-	for relID := range set.all() {
-		if typeToken != 0 {
-			if _, ok := typeSet[relID]; !ok {
-				continue
-			}
-		}
+	result := make([]*types.Relationship, 0, set.count(typeToken))
+	for relID := range set.ids(typeToken) {
 		r, ok := ms.rels[relID]
 		if !ok {
 			continue
@@ -716,13 +679,8 @@ func (ms *Store) IncomingRelationshipsForNodes(typedNodeIDs []types.NodeID, type
 			delete(result, nid)
 			continue
 		}
-		rels := make([]*types.Relationship, 0, set.len())
-		for relID := range set.all() {
-			if typeToken != 0 {
-				if _, ok := typeSet[relID]; !ok {
-					continue
-				}
-			}
+		rels := make([]*types.Relationship, 0, set.count(typeToken))
+		for relID := range set.ids(typeToken) {
 			r, ok := ms.rels[relID]
 			if !ok {
 				continue
@@ -810,8 +768,6 @@ func (ms *Store) PutRelationshipsBatch(rels []*types.Relationship) error {
 	// Phase 2: apply — all validated, safe to mutate.
 	for _, r := range rels {
 		id := r.ID()
-		startID := r.StartNodeID()
-		endID := r.EndNodeID()
 
 		ms.rels[id] = ms.storedRel(r)
 		ms.noteRelCurrentLocked(r)
@@ -822,9 +778,7 @@ func (ms *Store) PutRelationshipsBatch(rels []*types.Relationship) error {
 		ms.addRelTypeIndex(id, tv)
 		ms.recordRelTypeMemberLocked(r) // transaction-time rel-type membership
 
-		addAdjLocked(ms.outIdx, startID, id)
-
-		addAdjLocked(ms.inIdx, endID, id)
+		ms.addAdjOrderLocked(ms.rels[id])
 
 		indexpkg.AddRelToPropertyIndexes(ms.relPropertyIndexes, r, id.SnowflakeID()) // K3b
 		ms.adjustRelPropertyTypeClassCounts(r, 1)

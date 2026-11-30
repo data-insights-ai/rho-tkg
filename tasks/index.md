@@ -75,6 +75,7 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-31 | A transaction-time walk by IDs merges across shards | building | 5.20 | - | [rho-read](rho-read.md) |
 | RHO-32 | A page of the as-of door with a valid window does not read one row per member of a cold shard | parked: waits for the maintainer's choice | later | - | [rho-read](rho-read.md) |
 | RHO-1003 | A candidate door bounded by valid start, if the backfill measurement shows the need | idea | later | - | [rho-read](rho-read.md) |
+| RHO-1013 | A node's relationships of one type are read in the order of their valid start, from an index, with work that does not grow with the node | building | next | René | [rho-read](rho-read.md) |
 | RHO-1004 | A pinned timeline stream lends the current relationship instead of copying it | idea | later | - | [rho-read](rho-read.md) |
 | RHO-1006 | The composite, temporal and high-frequency index DDL take the caller's context and meter | idea | 5.18 | - | [rho-read](rho-read.md) |
 | RHO-33 | rho's bytes and commit cost per committed line are measured over a whole run | designed | 5.18 | - | [rho-write](rho-write.md) |

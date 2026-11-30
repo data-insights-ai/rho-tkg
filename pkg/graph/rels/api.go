@@ -1208,6 +1208,32 @@ func (a *API) ByTypeAndPropertyCtx(ctx context.Context, typeName, key string, va
 	return ops.ByTypeAndProperty(typeName, key, value, opts)
 }
 
+// byValidStartOps is the adjacency read in the order of valid start; the
+// graph's own Ops implement it.
+type byValidStartOps interface {
+	ForEachAdjacentByValidStart(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(*types.Relationship) bool) error
+}
+
+// ForEachAdjacentByValidStart hands fn nodeID's live relationships of one type
+// whose valid start lies in the closed range starts, in the order of (start,
+// ID), descending when asked; fn returning false ends the read. The latest
+// relationship before an instant is a descending read of a range ending there,
+// ended after its first row; the next one after it an ascending read. The work
+// is the rows fn takes, not the node's degree: the store reads an index ordered
+// by start, and one without it is refused (ErrAdjacencyByValidStartUnsupported).
+// See core.RelOps.ForEachAdjacentByValidStart.
+func (a *API) ForEachAdjacentByValidStart(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(*types.Relationship) bool) error {
+	ops, err := a.ready()
+	if err != nil {
+		return err
+	}
+	b, ok := ops.(byValidStartOps)
+	if !ok {
+		return storepkg.ErrAdjacencyByValidStartUnsupported
+	}
+	return b.ForEachAdjacentByValidStart(ctx, nodeID, typeName, incoming, starts, descending, fn)
+}
+
 // budgetedAdjacencyOps is the read-budget form of the adjacency doors; the
 // graph's own Ops implement it.
 type budgetedAdjacencyOps interface {

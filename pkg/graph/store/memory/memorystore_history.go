@@ -922,6 +922,7 @@ func (ms *Store) replaceRelWithHistoryRouted(current *types.Relationship, prevVe
 	// Replace current entity.
 	ms.segAccountLocked(old, -1)
 	ms.rels[id] = ms.storedRel(current)
+	ms.moveAdjOrderLocked(old, ms.rels[id])
 	ms.noteRelCurrentLocked(current)
 	ms.segAccountLocked(ms.rels[id], 1)
 	ms.bumpRelBeliefWatermarkLocked(id, relTxFrom(current))

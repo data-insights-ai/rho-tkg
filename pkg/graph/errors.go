@@ -69,26 +69,27 @@ var (
 
 // Index sentinel errors. Returned from the index sub-API.
 var (
-	ErrIndexExists                = storepkg.ErrIndexExists
-	ErrIndexNotFound              = storepkg.ErrIndexNotFound
-	ErrElementsIndexUnsupported   = storepkg.ErrElementsIndexUnsupported
-	ErrTemporalIndexExists        = storepkg.ErrTemporalIndexExists
-	ErrTemporalIndexNotFound      = storepkg.ErrTemporalIndexNotFound
-	ErrVectorIndexExists          = storepkg.ErrVectorIndexExists
-	ErrVectorIndexNotFound        = storepkg.ErrVectorIndexNotFound
-	ErrDimensionMismatch          = storepkg.ErrDimensionMismatch
-	ErrInvalidTemporalIndexConfig = storepkg.ErrInvalidTemporalIndexConfig
-	ErrInvalidVectorIndexConfig   = storepkg.ErrInvalidVectorIndexConfig
-	ErrInvalidVectorValue         = storepkg.ErrInvalidVectorValue
-	ErrInvalidShardDepth          = storepkg.ErrInvalidShardDepth
-	ErrInvalidQueryLimit          = storepkg.ErrInvalidQueryLimit
-	ErrInvalidQueryCursor         = storepkg.ErrInvalidQueryCursor
-	ErrValidEndAfterUnsupported   = storepkg.ErrValidEndAfterUnsupported
-	ErrValidStartRangeUnsupported = storepkg.ErrValidStartRangeUnsupported
-	ErrPropertyIndexCurrentOnly   = storepkg.ErrPropertyIndexCurrentOnly
-	ErrIndexProviderExists        = indexpkg.ErrIndexProviderExists
-	ErrIndexProviderNotFound      = indexpkg.ErrIndexProviderNotFound
-	ErrIndexProviderEmptyName     = indexpkg.ErrIndexProviderEmptyName
+	ErrIndexExists                      = storepkg.ErrIndexExists
+	ErrIndexNotFound                    = storepkg.ErrIndexNotFound
+	ErrElementsIndexUnsupported         = storepkg.ErrElementsIndexUnsupported
+	ErrTemporalIndexExists              = storepkg.ErrTemporalIndexExists
+	ErrTemporalIndexNotFound            = storepkg.ErrTemporalIndexNotFound
+	ErrVectorIndexExists                = storepkg.ErrVectorIndexExists
+	ErrVectorIndexNotFound              = storepkg.ErrVectorIndexNotFound
+	ErrDimensionMismatch                = storepkg.ErrDimensionMismatch
+	ErrInvalidTemporalIndexConfig       = storepkg.ErrInvalidTemporalIndexConfig
+	ErrInvalidVectorIndexConfig         = storepkg.ErrInvalidVectorIndexConfig
+	ErrInvalidVectorValue               = storepkg.ErrInvalidVectorValue
+	ErrInvalidShardDepth                = storepkg.ErrInvalidShardDepth
+	ErrInvalidQueryLimit                = storepkg.ErrInvalidQueryLimit
+	ErrInvalidQueryCursor               = storepkg.ErrInvalidQueryCursor
+	ErrValidEndAfterUnsupported         = storepkg.ErrValidEndAfterUnsupported
+	ErrValidStartRangeUnsupported       = storepkg.ErrValidStartRangeUnsupported
+	ErrPropertyIndexCurrentOnly         = storepkg.ErrPropertyIndexCurrentOnly
+	ErrAdjacencyByValidStartUnsupported = storepkg.ErrAdjacencyByValidStartUnsupported
+	ErrIndexProviderExists              = indexpkg.ErrIndexProviderExists
+	ErrIndexProviderNotFound            = indexpkg.ErrIndexProviderNotFound
+	ErrIndexProviderEmptyName           = indexpkg.ErrIndexProviderEmptyName
 	// ErrOrderedScanTemporal is returned by
 	// g.Nodes().ForEachByLabelPropertyRangeOrdered when temporal QueryOpts are
 	// supplied — the ordered / top-k door is current-state only in v1.

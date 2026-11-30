@@ -745,6 +745,86 @@ In ai-soc first: the backfill of RHO-13's busy key; asserts rows examined at mos
 
 - None.
 
+### RHO-1013 A node's relationships of one type are read in the order of their valid start, from an index, with work that does not grow with the node
+
+- area: RHO
+- kind: feature
+- provides: PERF, MEM
+- state: building
+- release: next
+- owner: René
+- depends: -
+- blocks: ai-soc's rule evaluation from a changed edge (branch `mvp-graph-structure`, `aisoc/cmd/mvpgraph`)
+- links: branch `node-edges-by-time`; ai-soc's red test `TestOneMoreEdgeCostsTheSameAtALongNode`
+- rho/sigma: CPU: a typed read at a node costs the rows it returns, not the node's degree. Memory: 24 B per
+  adjacency entry instead of 8 B (a node of at most 64 relationships) or about 34 B (a larger one).
+
+#### Goal
+
+A rule is evaluated from the edge that changed: it needs that edge's neighbours in time at a node (the latest
+relationship of a type before an instant, the next one after it, those in a span). The work for one more edge
+must be the same at a node of 10 and of 1,000,000 relationships.
+
+#### Current state
+
+Read at v4.107.24 (f88faa8f).
+- The memory store keeps one set of relationship IDs per node and direction, unordered and without the type
+  (`store/memory/memorystore_adjset.go`). A read by type walks the whole set and tests each ID against the type's
+  set (`memorystore_rel.go` `OutgoingRelationships`, `degreeLocked`): its work is the node's degree.
+- The valid-start filter of 4.107.23 (`QueryOpts.ValidStartFrom`..`To`) fetches the node's rows and filters them
+  (`internal/core/adjacency_version.go`); only tiered bounds it, by whole day shards.
+- Badger's disk adjacency key is (direction, node, type, other node, relationship): a seek by type, no order by time.
+- ai-soc's test: one more load at a file with 10 / 100 / 1,000 loads reads 23 / 203 / 2,003 edges.
+
+#### Design
+
+- **The door.** `Rels().ForEachAdjacentByValidStart(ctx, node, type, incoming, starts, descending, fn)`: the node's
+  live relationships of one type (the rows `Outgoing` and `Incoming` return, no version filter) whose start on the
+  store's valid axis (`ValidAxis.RelStart`) lies in the closed range `starts`, in the order of (start, ID),
+  ascending or descending; `fn` returning false ends the read. The latest before an instant is a descending read
+  ending at it, stopped after the first row; the next after it an ascending one. A type is required. The read
+  meter is `ctx`'s.
+- **The bound.** The door charges one candidate per entry it visits (`ReadTally.Candidates`). It gathers 1, 2, 4,
+  ... entries at a time (at most 256), so it visits fewer than twice the rows `fn` took plus two. No part of it
+  walks the node's other entries.
+- **The store capability.** `store.AdjacencyByValidStartCapability`; a store without it refuses the door
+  (`ErrAdjacencyByValidStartUnsupported`), it never falls back to a scan of the node.
+- **The memory store.** The live adjacency (`outIdx`, `inIdx`) changes from `adjSet` to an ordered adjacency
+  (`adjOrder`, `store/memory/memorystore_adjorder.go`): per node and direction the entries (type, start, ID) in
+  order, in chunks of at most 128, so an insert moves at most one chunk and an append in time order moves
+  nothing. It replaces `adjSet` there (which stays for the
+  ex-adjacency, where no read asks for an order): `adjSet` cannot serve because it holds neither the type nor
+  the start. `index.sortedChunks` cannot hold it: its keys are `cmp.Ordered`, this key is a pair. A replaced row
+  whose start moved is taken out and put in again. Every read by type and the degree by type read the type's
+  run instead of the whole set. A store with declared segment types refuses the door (sealed rows are not in
+  the adjacency).
+- **Badger and tiered** get the capability when ai-soc's path puts that graph on disk: a key (direction, node,
+  type, start, relationship) for a seek, and on tiered the shards in the order of their valid hull.
+
+#### Test
+
+In ai-soc first: `TestOneMoreEdgeCostsTheSameAtALongNode` (red today). In rho
+`TestAdjacentByValidStart_WorkDoesNotGrowWithTheNode` (candidates of the latest-before read at a node of 10, 100
+and 1,000 relationships of the type among others: the last at most 1.2 times the first; 20 / 200 / 2,000 on the
+unordered set, 1 / 1 / 1 now), `TestAdjacentByValidStart_EqualsSortedFilteredAdjacency` (the door against
+`Outgoing` / `Incoming` filtered and sorted, both directions and orders, after puts out of order, a moved start
+and deletes) and `TestAdjOrder_EqualsSortedSlice` (the ordered adjacency against a sorted slice).
+
+#### State, 30 Nov
+
+The door, the capability and the memory store are built on branch `node-edges-by-time` (`make dev` green). ai-soc's
+small program, unchanged, on masked BA medium (194,019 edges written; `mvpgraph -in ba-masked-medium.ocsf.zst`,
+three runs each): the same report line for line; live heap after GC 569 to 570 MB on v4.107.24, 580 to 581 MB on
+the branch (+2 %: the entry is 24 B, it was 8 B in a node of at most 64 relationships); reading and writing 7.8 to
+8.5 s before, 7.5 to 8.8 s after, on a loaded host. Open: ai-soc's reasoner and writer call the door (its red test
+goes green there); the review; badger and tiered.
+
+#### Open points
+
+- `ForEachAdjacentEndpointOrdinal` hands out a node's adjacency in ID order. The adjacency is now in the order of
+  (type, start, ID): a read of every type at a node with several types sorts its rows on each call (a node of at
+  most 64 relationships was kept in ID order). Not measured on Sigma's probes; the review checks it.
+
 ### RHO-1004 A pinned timeline stream lends the current relationship instead of copying it
 
 - area: RHO

@@ -90,18 +90,13 @@ func (ms *Store) ForEachAdjacentEndpointOrdinal(nid types.NodeID, typeToken uint
 		}
 		rows = append(rows, adjacentOrdinalRow{rel: id, relOrd: r.Ordinal(), otherOrd: otherOrd, other: other})
 	}
-	if set.m != nil {
-		for id := range set.m {
-			add(id)
-		}
-	} else {
-		for _, id := range set.ids {
-			add(id)
-		}
+	for id := range set.ids(typeToken) {
+		add(id)
 	}
 	ms.mu.RUnlock()
-	if set.m != nil { // a small set is a slice kept in ID order (adjSet)
-		slices.SortFunc(rows, func(a, b adjacentOrdinalRow) int { return cmp.Compare(a.rel, b.rel) })
+	// The adjacency is in the order of valid start: writes in time order are in ID order too.
+	if byRel := func(a, b adjacentOrdinalRow) int { return cmp.Compare(a.rel, b.rel) }; !slices.IsSortedFunc(rows, byRel) {
+		slices.SortFunc(rows, byRel)
 	}
 	defer func() {
 		if cap(rows) <= adjacentOrdinalBufMax {

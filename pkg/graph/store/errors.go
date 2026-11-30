@@ -42,6 +42,10 @@ var (
 	// on a door other than the version-aware adjacency doors with a temporal
 	// filter (VALIDSTART).
 	ErrValidStartRangeUnsupported = errors.New("graph: QueryOpts.ValidStartFrom..ValidStartTo is taken only by the version-aware adjacency doors with a temporal filter")
+	// ErrAdjacencyByValidStartUnsupported refuses Rels().ForEachAdjacentByValidStart
+	// on a store that keeps no adjacency ordered by valid start: the door never
+	// scans the node instead.
+	ErrAdjacencyByValidStartUnsupported = errors.New("graph: the store keeps no adjacency ordered by valid start")
 	// ErrPropertyIndexCurrentOnly refuses a pinned or windowed read (a
 	// transaction-time pin, a valid-time window, a membership door) on a node
 	// property index whose label is in PropertyIndexCurrentOnlyLabels: it keeps

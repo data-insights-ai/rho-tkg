@@ -436,10 +436,10 @@ func (tw *segTwin) sealedLeftRowMaps() {
 			if _, ok := s.typeIdx[segTestHOP][id]; ok {
 				tw.t.Errorf("sealed live row %d still in typeIdx", id)
 			}
-			if ok := s.outIdx[r.StartNodeID()].has(id); ok {
+			if ok := adjHas(s.outIdx[r.StartNodeID()], id); ok {
 				tw.t.Errorf("sealed live row %d still in outIdx", id)
 			}
-			if ok := s.inIdx[r.EndNodeID()].has(id); ok {
+			if ok := adjHas(s.inIdx[r.EndNodeID()], id); ok {
 				tw.t.Errorf("sealed live row %d still in inIdx", id)
 			}
 			return true
