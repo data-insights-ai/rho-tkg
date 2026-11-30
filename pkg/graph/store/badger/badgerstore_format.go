@@ -135,16 +135,24 @@ func openStampVersion() uint16 {
 	return storepkg.StoreFormatVersion
 }
 
-// restampBinaryHashMarker writes the binary-hash marker after Clear dropped
-// every key, when the writer writes binary hashes (rows written after the wipe
-// carry them). Caller holds idxMu (write); takes wbMu.
-func (bs *Store) restampBinaryHashMarker() error {
+// restampFormatMarker writes the format marker again after Clear dropped every
+// key: the by-start marker's when the store keeps the entries (Clear keeps
+// that marker), else the binary-hash marker when the writer writes binary
+// hashes (rows written after the wipe carry them). Caller holds idxMu
+// (write); takes wbMu.
+func (bs *Store) restampFormatMarker() error {
 	bs.wbMu.Lock()
 	defer bs.wbMu.Unlock()
-	if bs.readOnly || !storepkg.WritesBinaryHashes() || bs.formatMarker >= storepkg.BinaryHashStoreFormatVersion {
+	var v uint16
+	switch {
+	case bs.adjByStart:
+		v = storepkg.AdjacencyByValidStartStoreFormatVersion
+	case storepkg.WritesBinaryHashes():
+		v = storepkg.BinaryHashStoreFormatVersion
+	}
+	if bs.readOnly || bs.formatMarker >= v {
 		return nil
 	}
-	v := uint16(storepkg.BinaryHashStoreFormatVersion)
 	if err := bs.update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.WireFormatVersionKey, formatMarkerValue(v))
 	}); err != nil {

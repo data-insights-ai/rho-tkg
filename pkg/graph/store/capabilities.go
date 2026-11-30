@@ -282,10 +282,12 @@ type AdjacencyValidStartCapability interface {
 // store's valid axis lies in starts, handed to fn in the order of (start, ID),
 // descending when asked; fn returning false ends the read. The store reads them
 // from an index ordered by start: it counts in t one candidate per entry it
-// visits, and visits fewer than twice the rows it hands to fn plus two. fn runs
+// visits, and visits fewer than twice the rows it hands to fn plus two, plus
+// on badger the buffered deletes and the entries whose row is gone. fn runs
 // outside the store's lock and may read the store; rows are frozen. The graph
 // refuses the door on a store without it (ErrAdjacencyByValidStartUnsupported).
-// Memory.
+// Memory; badger, which refuses it unless the store keeps the entries
+// (badger.Config.AdjacencyByValidStart).
 type AdjacencyByValidStartCapability interface {
 	ForEachAdjacentRelByValidStart(nodeID types.NodeID, typeToken uint16, incoming bool, starts ValidStartRange, descending bool, t *ReadTally, fn func(*types.Relationship) bool) error
 }

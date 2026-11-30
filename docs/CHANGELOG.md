@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Badger keeps a node's relationships in the order of their valid start (RHO-1013, step 1)** — with
+  `badger.Config.AdjacencyByValidStart` a new store writes two keys per live relationship (`0x12` outgoing, `0x13`
+  incoming: node, type, start, ID; 27 B, no value) in the row's batch, and answers `Rels().ForEachAdjacentByValidStart`
+  by one prefixed seek per gather of 1, 2, 4, ... up to 256 entries; `GatherAdjacentByValidStart` is the gather
+  without the node test. The write buffer lists the keys per (tag, node, type) in key order. The option marks the
+  store (`adjacency_by_valid_start`, store format marker 20); on a store holding relationships without the mark `New`
+  fails, the split writes are refused, and a rebuild at open rewrites missing keys and drops stale ones. The latest-
+  before read counts 1 candidate at a node of 10, 100 and 1,000 relationships, flushed or buffered. The change feed's
+  page iterator now sets its prefix. Tests `TestAdjacentByValidStart_*` over memory and badger,
+  `TestAdjacencyByValidStart_*`, `TestChangeFeed_PageIteratorHasThePrefix`.
+
 ## [4.107.25] - 2026-11-30
 
 ### Added

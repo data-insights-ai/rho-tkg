@@ -155,6 +155,7 @@ func (bs *Store) PutRelationshipsBatch(rels []*types.Relationship) error {
 		ops = append(ops, writeOp{opType: writeOpSet, key: storepkg.RelTypeIndexKey(rd.relType, rd.id)})
 		ops = append(ops, writeOp{opType: writeOpSet, key: storepkg.OutKey(rd.startID, rd.relType, rd.endID, rd.id)})
 		ops = append(ops, writeOp{opType: writeOpSet, key: storepkg.InKey(rd.endID, rd.relType, rd.startID, rd.id)})
+		ops = bs.adjByStartOps(ops, writeOpSet, r)
 		bs.getOrCreateTypeCounter(rd.relType).Add(1)
 	}
 

@@ -35,6 +35,11 @@ const (
 	KeyHistRel   byte = 0x08 // + 8B relID + 8B version               = 17B
 	KeyChangeLog byte = 0x09 // + 8B LSN                               =  9B
 	KeyExAdj     byte = 0x0D // + 8B node + 1B dir + 8B rel            = 18B
+	// KeyOutByStart / KeyInByStart hold a live relationship's legs in the
+	// order of its valid start (badger.Config.AdjacencyByValidStart):
+	// + 8B node + 2B type + 8B start (order-preserving) + 8B rel = 27B, no value.
+	KeyOutByStart byte = 0x12
+	KeyInByStart  byte = 0x13
 	// KeyFlushStage holds a staged flush (FLUSHPART, docs/badger.md rule 1):
 	// + 8B staging sequence + the entry's own key; value = 1B op + value.
 	// Live only between a staged flush's start and its clean-up; recovery at
@@ -53,6 +58,9 @@ const (
 	SizeHistKey    = 1 + 8 + 8         // 17B
 	SizeChangeLog  = 1 + 8             // 9B
 	SizeExAdj      = 1 + 8 + 1 + 8     // 18B
+	SizeAdjByStart = 1 + 8 + 2 + 8 + 8 // 27B
+	// SizeAdjByStartPrefix is a by-start key's (tag, node, type) prefix.
+	SizeAdjByStartPrefix = 1 + 8 + 2
 )
 
 // PutUint64 writes v as big-endian at buf[off..off+8].
@@ -128,6 +136,52 @@ func InKey(endID snowflake.ID, relType uint16, startID snowflake.ID, relID snowf
 	PutUint64(b, 11, int64(startID))
 	PutUint64(b, 19, int64(relID))
 	return b
+}
+
+// --- Adjacency keys in the order of valid start ---
+
+// AdjByStartPrefix returns the 11-byte (tag, node, type) prefix of node's
+// by-start entries of one type, outgoing or incoming (capacity for the key).
+func AdjByStartPrefix(incoming bool, node snowflake.ID, relType uint16) []byte {
+	b := make([]byte, SizeAdjByStartPrefix, SizeAdjByStart)
+	b[0] = KeyOutByStart
+	if incoming {
+		b[0] = KeyInByStart
+	}
+	PutUint64(b, 1, int64(node))
+	PutUint16(b, 9, relType)
+	return b
+}
+
+// AdjByStartKey returns the 27-byte by-start entry of relationship rel at
+// node: the prefix, start order-preserving, then rel.
+func AdjByStartKey(incoming bool, node snowflake.ID, relType uint16, start types.Instant, rel snowflake.ID) []byte {
+	b := AdjByStartPrefix(incoming, node, relType)[:SizeAdjByStart]
+	binary.BigEndian.PutUint64(b[11:], orderPreservingInt64Bits(int64(start)))
+	PutUint64(b, 19, int64(rel))
+	return b
+}
+
+// AdjByStartBound returns the first (hi false) or last (hi true) key a
+// by-start entry starting at start can have under prefix.
+func AdjByStartBound(prefix []byte, start types.Instant, hi bool) []byte {
+	b := append(make([]byte, 0, SizeAdjByStart), prefix[:SizeAdjByStartPrefix]...)
+	b = binary.BigEndian.AppendUint64(b, orderPreservingInt64Bits(int64(start)))
+	if hi {
+		return append(b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff)
+	}
+	return append(b, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+
+// AdjByStartOfKey returns the start of a by-start key (ParseRelIDFromAdjKey
+// reads its relationship).
+func AdjByStartOfKey(key []byte) types.Instant {
+	return types.Instant(orderPreservingInt64Value(binary.BigEndian.Uint64(key[11:19])))
+}
+
+// IsAdjByStartKey reports whether key is a by-start entry.
+func IsAdjByStartKey(key []byte) bool {
+	return len(key) == SizeAdjByStart && (key[0] == KeyOutByStart || key[0] == KeyInByStart)
 }
 
 // --- History keys ---
@@ -330,6 +384,11 @@ var TemporalIndexOnDiskBuiltKey = MetaKey("temporal_index_on_disk_built_v2")
 // keyed by the TxFrom start.
 var TemporalIndexOnDiskBuiltV1Key = MetaKey("temporal_index_on_disk_built")
 
+// AdjacencyByValidStartKey marks a store that keeps its live relationships'
+// legs in the order of their valid start (KeyOutByStart, KeyInByStart) since
+// it was created: present, every relationship row has its two entries.
+var AdjacencyByValidStartKey = MetaKey("adjacency_by_valid_start")
+
 // LastLSNKey is the Badger key for the durable change-log watermark: a single
 // big-endian uint64 holding the highest LSN committed to the change-log. It is
 // written in the SAME WriteBatch as the change-log records it covers, so after
@@ -373,7 +432,7 @@ func ExAdjPrefix(nodeID snowflake.ID, incoming bool) []byte {
 }
 
 // ParseRelIDFromAdjKey extracts the relationship ID from the last 8 bytes of
-// a 27-byte adjacency key (OutKey or InKey).
+// a 27-byte adjacency key (OutKey, InKey or AdjByStartKey).
 func ParseRelIDFromAdjKey(key []byte) snowflake.ID {
 	return snowflake.ID(binary.BigEndian.Uint64(key[19:])) // #nosec G115 — inverse of PutUint64
 }

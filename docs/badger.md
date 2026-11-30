@@ -465,7 +465,7 @@ table indexes) are badger's internals: exported, not meant for applications, unu
 
 ## 9. Integration findings
 
-Badger features that fit a rho need, and one risk. Built: 1 (the shard mover), 2 (the batch limits); the others are not built.
+Badger features that fit a rho need, and one risk. Built: 1 (the shard mover), 2 (the batch limits), 13 (the adjacency in the order of valid start); the others are not built.
 
 1. **Moving shards between volumes (SHARD)**: `StreamDB` (or `Stream` + `StreamWriter`) copies a snapshot into a
    new directory as compacted SSTables, without a WAL; `ToList` keeps the newest version and drops deleted keys
@@ -511,7 +511,14 @@ Badger features that fit a rho need, and one risk. Built: 1 (the shard mover), 2
     (deletes too) to find the touched entities, and decodes only their rows (`docs/persistence.md` "Clean reopen").
     A table compaction mixed with newer keys is still read key by key, so the scan is bounded by the tables holding
     versions newer than the image, not by the touched count.
-13. **To measure**: `MetricsEnabled` (default, rho leaves it on) registers expvar counters per directory; with many
+13. **Built (RHO-1013 step 1): the adjacency in the order of valid start.** Keys `0x12`/`0x13` (node, type, start,
+    ID) are ops of the row's `appendOps` call, so one flush commits both (rule 1). A gather sets `Prefix` to the
+    (tag, node, type) run (rule 4) and seeks to the range's lower bound, or with `Reverse` to its upper bound: a
+    reverse `Seek` lands on the largest key at or below it (`iterator.go:746-748`). In reverse badger does not
+    test the prefix (`hasPrefix`, `iterator.go:717-724`), so the gather stops at its own bounds, and badger's skip of
+    deleted keys (rule 12) can run on before the run's start until a live key; forward the prefix ends it. The
+    transaction ends before `fn` runs (rule 7). `badgerstore_adjacency_by_start.go`.
+14. **To measure**: `MetricsEnabled` (default, rho leaves it on) registers expvar counters per directory; with many
     shards opened over a process's life they accumulate. `Subscribe` is not durable and cannot replace the change
     log. `ExternalMagicVersion` could guard the format at badger level beside rho's `wire_format_version`; changing
     it is a one-way door.

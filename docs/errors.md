@@ -38,7 +38,7 @@ Coverage spans three sources:
 | `ErrInvalidQueryCursor` | store | Pagination cursor is invalid | Paginated query paths |
 | `ErrValidEndAfterUnsupported` | store | `QueryOpts.ValidEndAfter` outside a current `ByLabelAndProperty` / `ByLabelAndPropertyValues` (another door, or with a time filter or pin) | Every `QueryOpts` door |
 | `ErrValidStartRangeUnsupported` | store | `QueryOpts.ValidStartFrom..ValidStartTo` outside the version-aware adjacency doors (`Rels().ForEachAdjacentEndpointAt`, its Ctx form, `ForEachAdjacentRelAt`), or there without a temporal filter | Every `QueryOpts` door |
-| `ErrAdjacencyByValidStartUnsupported` | store | the store keeps no adjacency ordered by valid start (badger, tiered, a memory store with declared segment types); the door never scans the node instead | `Rels().ForEachAdjacentByValidStart` |
+| `ErrAdjacencyByValidStartUnsupported` | store | the store keeps no adjacency ordered by valid start (a badger store made without `badger.Config.AdjacencyByValidStart`, tiered, a memory store with declared segment types); the door never scans the node instead. Also badger's `New` with the option on a store that holds relationships written without the entries (nothing written), and the split writes (`PutRelEntityAndOut`, `PutRelIncoming` and their deletes) on a store with the entries | `Rels().ForEachAdjacentByValidStart`, badger `New`, the badger split writes |
 | `ErrPropertyIndexCurrentOnly` | store | a pinned or windowed read (`TxPin`, `TxAt`, `ValidAt`, a valid-time window, a membership door) on a node property index whose label is in `PropertyIndexCurrentOnlyLabels` (CURRENTONLY), refused before any work | `ByLabelAndProperty`, `ByLabelAndPropertyValues`, the membership doors |
 
 ## Indexes — Provider Registration

@@ -138,6 +138,7 @@ func (bs *Store) putRelationship(r *types.Relationship, validateEndpoints, forei
 		{opType: writeOpSet, key: storepkg.OutKey(startID, relType, endID, id)},
 		{opType: writeOpSet, key: storepkg.InKey(endID, relType, startID, id)},
 	}
+	ops = bs.adjByStartOps(ops, writeOpSet, r)
 
 	ops = append(ops, bs.maintainRelPropertyIndexesAdd(r, id)...)
 	bs.maintainRelTypeTemporalIndexesAdd(r, id)
@@ -378,6 +379,7 @@ func (bs *Store) replaceRelationshipTagged(r *types.Relationship, token uint64, 
 	bs.bumpRelRevLocked(rid)
 	bs.bumpRelBeliefWatermarkLocked(rid, relTxFrom(r))
 	diskOps = bs.maintainRelPropertyIndexesUpdate(diskOps, old, r, id)
+	diskOps = bs.adjByStartMoveOps(diskOps, old, r)
 	bs.maintainRelTypeTemporalIndexesAdd(r, id)
 	bs.addRelPropertyTypeClassCounts(r) // increment new
 	bs.addRelPropertyStatsCounts(r)
@@ -528,6 +530,9 @@ type RelDeleteInfo struct {
 	// row carries the pre-read row of a deferred delete to deleteRelByInfo for the
 	// planner-statistic decrement. Unset by relDeleteInfoFromRelationship.
 	row *types.Relationship
+	// start is the row's valid start, set by the open's decode for the check
+	// of its by-start entries.
+	start types.Instant
 }
 
 func relDeleteInfoFromRelationship(r *types.Relationship) RelDeleteInfo {
@@ -682,6 +687,9 @@ func (bs *Store) removeRelByInfo(info RelDeleteInfo, old *types.Relationship, ex
 	}
 	if exLeg {
 		ops = append(ops, exAdjLegOps(writeOpSet, info.ID, info.StartID, info.EndID)...)
+	}
+	if old != nil { // without the row its start is unknown: the read passes such entries over, the next rebuild deletes them
+		ops = bs.adjByStartOps(ops, writeOpDelete, old)
 	}
 
 	bs.appendOps(append(ops, diskOps...)...)

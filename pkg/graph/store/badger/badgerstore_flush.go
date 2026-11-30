@@ -68,7 +68,11 @@ func (bs *Store) putPendingLocked(op writeOp) {
 				bs.pendingByPrefix = make(map[string][]string)
 			}
 			p := k[:end]
-			bs.pendingByPrefix[p] = append(bs.pendingByPrefix[p], k)
+			if k[0] == storepkg.KeyOutByStart || k[0] == storepkg.KeyInByStart {
+				bs.pendingByPrefix[p] = insertListedSorted(bs.pendingByPrefix[p], k) // a read takes its range by binary search
+			} else {
+				bs.pendingByPrefix[p] = append(bs.pendingByPrefix[p], k)
+			}
 		}
 	}
 	bs.pending[k] = op
@@ -77,7 +81,8 @@ func (bs *Store) putPendingLocked(op writeOp) {
 
 // listedPrefixEnd returns the length of the prefix key k is listed under in
 // pendingByPrefix, 0 when it is not listed: label, ex-adjacency, history and
-// property keys under all but their 8-byte suffix; entity-index keys under
+// property keys under all but their 8-byte suffix; by-start entries under
+// their (tag, node, type) prefix, in key order; entity-index keys under
 // their value prefix (all but their ID and,
 // for a member entry, its transaction time; a time-ordered entry under its
 // value prefix and axis).
@@ -91,6 +96,10 @@ func listedPrefixEnd(k string) int {
 				return len(k) - storepkg.EntityIndexTailLen(k[1]) + 1 // a time-ordered entry under its value prefix and axis
 			}
 			return len(k) - storepkg.EntityIndexTailLen(k[1])
+		}
+	case storepkg.KeyOutByStart, storepkg.KeyInByStart:
+		if len(k) == storepkg.SizeAdjByStart {
+			return storepkg.SizeAdjByStartPrefix
 		}
 	case storepkg.KeyHistoryAsOf:
 		if len(k) == storepkg.HistoryAsOfSeekSize || len(k) == storepkg.HistoryAsOfAliasSize {

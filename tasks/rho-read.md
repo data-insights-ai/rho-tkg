@@ -803,7 +803,7 @@ Read at v4.107.24 (f88faa8f).
 
 #### Design: the disk stores
 
-Read at v4.107.25 (265cd47e); nothing of it is built. Why now: ai-soc's small program holds its graph in the
+Read at v4.107.25 (265cd47e); step 1 is built on branch `node-edges-by-time-disk`, the rest is not. Why now: ai-soc's small program holds its graph in the
 memory store, and a production-sized dataset (12 days, about 270 million lines) does not fit there.
 
 **The result.**
@@ -861,24 +861,29 @@ memory store, and a production-sized dataset (12 days, about 270 million lines) 
   too. The stored bytes of each row read from badger, before its decode (`ReadWork.DecodedBytes`, as
   `store.AdjacencyMeteredCapability`, `store/capabilities.go:251-263`); a cached row counts none. Not counted:
   deleted entries badger skips inside a seek (`docs/badger.md` §7 rule 12); the prefix ends that skip at the
-  type's run.
+  type's run in an ascending read. Built: in reverse badger does not test the prefix (`iterator.go:717-724`), so
+  a descending gather stops at its own bounds and the skip can run on before the run's start until a live key
+  (`docs/badger.md` §9 item 13). An entry whose row is gone or starts elsewhere is counted and passed over.
 
 | what changes a live row | function | what keeps the index |
 |---|---|---|
 | create | `putRelationship` (`badgerstore_rel.go:49`), `PutRelationshipsBatch` (`badgerstore_rel_batch.go:14`, `:154-157`); import calls the first (`internal/core/import.go:891`) | two sets in the row's batch |
-| create as a split write | `PutRelEntityAndOut`, `PutRelIncoming` (`badgerstore_partial.go:34`, `:121`) | refused in a store with the index: the incoming leg's door has neither the row nor its start |
+| create as a split write | `PutRelEntityAndOut`, `PutRelIncoming` (`badgerstore_partial.go:34`, `:121`) | refused in a store with the index: the incoming leg's door has neither the row nor its start. Built: their deletes (`deleteRelEntityAndOut`, `deleteRelIncoming`) are refused too, since the incoming delete has no row either |
 | replace in place | `replaceRelationshipTagged` (`badgerstore_rel.go:318`; old and new row at `:357-384`) | start moved: two deletes and two sets in the row's batch; else nothing |
 | replace with history | `replaceRelWithHistoryRouted` (`badgerstore_history_rel.go:31`, `:102-125`) | the same; a history row has no entry |
-| delete, retract, delete with history, batch delete, a node's cascade, purge by type, purge by info, erasure of a live row | all through `removeRelByInfo` (`badgerstore_rel.go:635`); its callers `badgerstore_rel.go:461`, `:512`, `badgerstore_history_rel.go:195`, `badgerstore_rel_batch.go:261`, `badgerstore_node_batch.go:191`, `badgerstore_rel_retention_purge.go:118`, `badgerstore_retention_purge.go:441`, `:548`, `badgerstore_exact_erasure.go:470` | two deletes from the old row's start; without a row (`badgerstore_retention_purge.go:438-441`) a walk of the two (node, type) runs for the ID |
+| delete, retract, delete with history, batch delete, a node's cascade, purge by type, purge by info, erasure of a live row | all through `removeRelByInfo` (`badgerstore_rel.go:635`); its callers `badgerstore_rel.go:461`, `:512`, `badgerstore_history_rel.go:195`, `badgerstore_rel_batch.go:261`, `badgerstore_node_batch.go:191`, `badgerstore_rel_retention_purge.go:118`, `badgerstore_retention_purge.go:441`, `:548`, `badgerstore_exact_erasure.go:470` | two deletes from the old row's start. Built: without a row (`badgerstore_retention_purge.go:438-441`) there is no walk, which would scan the node's runs; the entries stay, the read passes them over, and the next full rebuild at open drops them |
 | erasure of keys without a row | `relationshipIndexKeysForRel` and its matcher (`badgerstore_node_batch.go:440`, `:490`) | the two keyspaces join the walk |
 | history rows, version puts, truncation | `badgerstore_history_rel.go` | nothing: the door reads live rows only |
-| Clear | the `DropPrefix` list (`badgerstore_changelog.go:315-325`) | both tags added; the marker stays in the meta keyspace |
-| open after an unclean close | the adjacency walk and `keyRepair` (`badgerstore.go:2009-2100`, `badgerstore_index_repair.go:68-136`); `RelDeleteInfo` gets the row's start | a key whose row disagrees or is gone is deleted, a missing one written; a delta open tests the touched rows' keys by point reads |
+| Clear | the `DropPrefix` list (`badgerstore_changelog.go:315-325`) | both tags added; the marker stays in the meta keyspace. Built: Clear deletes the format marker with the other meta keys, so it restamps 20 (`restampFormatMarker`), and an open of a marked store below 20 raises it |
+| open after an unclean close | the adjacency walk and `keyRepair` (`badgerstore.go:2009-2100`, `badgerstore_index_repair.go:68-136`); `RelDeleteInfo` gets the row's start | a key whose row disagrees or is gone is deleted, a missing one written; a delta open tests the touched rows' keys by point reads. Built: the delta open also checks each entry newer than the image against its row, since an entry names a relationship whose row may be unchanged |
 | open image | `touchedEntityOfKey` (`badgerstore_open_image_delta.go:108`) | the new tags name their relationship |
 | flush | none | the entries are ops of the row's batch |
 
 - **A crash between a row and its entry** cannot leave one without the other inside a flush: both are ops of one
   `appendOps` call. After an unclean close the full rebuild repairs the keys as it repairs the existing ones.
+- **Built, for step 2.** `graph.Config.BadgerDir` does not carry the option: a program opens the store with
+  `badger.New` and passes it as `graph.Config.Store`. The capability's bound gains, on badger, the buffered
+  deletes and the entries whose row is gone.
 - **A store written before the index.** `badger.Config.AdjacencyByValidStart` on a new store writes a meta marker
   and raises the store format marker (`badgerstore_format.go:90-107`), so an older binary refuses the directory.
   The marker decides from then on. The option on a store that holds relationships and no marker fails `New` with
@@ -973,7 +978,7 @@ Sizes are estimates.
 
 | step | repository | what | files | test | size |
 |---|---|---|---|---|---|
-| 1 | rho | badger keeps the keys and answers the door; the gather for tiered; the change feed's page iterator sets its prefix | `internal/storeutil/keys.go`, `wire.go`; new `store/badger/badgerstore_adjacency_by_start.go`; hunks in `badgerstore_rel.go`, `_rel_batch.go`, `_history_rel.go`, `_partial.go`, `_flush.go`, `_changelog.go`, `_node_batch.go`, `_index_repair.go`, `_open_image_delta.go`, `badgerstore.go`; `store/capabilities.go`; `docs/api.md`, `docs/badger.md`, `docs/CHANGELOG.md` | the three door tests over memory and badger with one oracle; the reopen test; the rebuild test; the feed page's iterator options carry the prefix (a hook as `propertyDiskIterOptsTestHook`) | large: about 600 lines of code, 400 of tests |
+| 1 (built) | rho | badger keeps the keys and answers the door; the gather for tiered; the change feed's page iterator sets its prefix | `internal/storeutil/keys.go`, `wire.go`; new `store/badger/badgerstore_adjacency_by_start.go`; hunks in `badgerstore_rel.go`, `_rel_batch.go`, `_history_rel.go`, `_partial.go`, `_flush.go`, `_changelog.go`, `_node_batch.go`, `_index_repair.go`, `_open_image_delta.go`, `badgerstore.go`; `store/capabilities.go`; `docs/api.md`, `docs/badger.md`, `docs/CHANGELOG.md` | the three door tests over memory and badger with one oracle; the reopen test; the rebuild test; the feed page's iterator options carry the prefix (a hook as `propertyDiskIterOptsTestHook`) | large: about 600 lines of code, 400 of tests |
 | 2 | ai-soc | the program opens one badger store from a flag; every edge read goes through the door | the program's main, its writer and rule follower | the program's findings on its medium set equal the memory run's; `MemoryAccount` and live heap at two sizes | medium |
 | 3 | ai-soc | the program's own tables of nodes are bounded | its writer and rule follower | live heap on the late quarter of a 12-day slice at most 1.2 times the early quarter's, the ID sets taken out | medium |
 | 4 | rho | tiered: the days of a node in the global index, the ordered read over the shards | new `store/tiered/tieredstore_adjacency_by_start.go`; hunks in `owner_index.go`, `tieredstore_write_rel.go`, `tieredstore_write_history.go`, `tieredstore.go`; `docs/api.md`, `docs/CHANGELOG.md` | the door tests over tiered; the distance test; the late-edge and moved-start test; the reopen test | large: about 500 lines of code, 400 of tests |
@@ -1045,6 +1050,11 @@ the branch (+2 %: the entry is 24 B, it was 8 B in a node of at most 64 relation
 8.5 s before, 7.5 to 8.8 s after, on a loaded host. ai-soc's small program calls the door (branch
 `mvp-graph-structure`: its test `TestOneMoreEdgeCostsTheSameAtALongNode` is green on it). Open: badger and tiered,
 designed above and not built; ai-soc's product path does not call the door yet.
+
+Step 1 (badger) is built on rho's branch `node-edges-by-time-disk`, not released: the door tests run over memory,
+badger and badger flushed with one oracle; the latest-before read counts 1 / 1 / 1 candidates at a node of 10, 100
+and 1,000 relationships on each; a reopen equals an unbroken run; the rebuild, the delta open and a read-only open
+pass over or repair a removed, a ghost and a moved entry. Open: steps 2 to 6.
 
 #### Open points
 

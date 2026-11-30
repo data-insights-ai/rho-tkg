@@ -107,7 +107,7 @@ const StagedFlushStoreFormatVersion = 9
 
 // MaxReadableStoreFormatVersion is the highest store-level marker this binary
 // opens (the max of every marker it knows how to read).
-const MaxReadableStoreFormatVersion = NullPostingStoreFormatVersion
+const MaxReadableStoreFormatVersion = AdjacencyByValidStartStoreFormatVersion
 
 // OpenVoidStoreFormatVersion is the store-level marker of a directory that
 // holds an open-ended void piece (OPENEXCISE, OpenVoidWireFormatVersion rows).
@@ -179,6 +179,14 @@ const HistoryAsOfStoreFormatVersion = 18
 // marker (rebuild the store), and the definition's build raises it. 4 to 18
 // are taken, so this is 19.
 const NullPostingStoreFormatVersion = 19
+
+// AdjacencyByValidStartStoreFormatVersion is the store-level marker of a
+// directory that keeps its relationships' legs in the order of their valid
+// start (AdjacencyByValidStartKey). A binary that predates it writes and
+// deletes relationships without those entries, so a newer binary would then
+// answer from entries it missed: it must refuse the store. Raised with the
+// marker at the store's creation; 4 to 19 are taken, so this is 20.
+const AdjacencyByValidStartStoreFormatVersion = 20
 
 // writesBinaryHashes selects the writer's hash form (a two-step
 // rollout under the deprecation ritual). Step 1 (the release before): every

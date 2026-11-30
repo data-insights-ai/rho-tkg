@@ -35,6 +35,9 @@ func (bs *Store) PutRelEntityAndOut(r *types.Relationship) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
+	if err := bs.refuseSplitWrite(); err != nil {
+		return err
+	}
 	defer bs.bumpRelEpoch() // one half of a cross-shard relationship write
 	if err := storecontract.ValidateRelationshipWrite(r); err != nil {
 		return err
@@ -122,6 +125,9 @@ func (bs *Store) PutRelIncoming(endID, startID snowflake.ID, relType uint16, rel
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
+	if err := bs.refuseSplitWrite(); err != nil {
+		return err
+	}
 	defer bs.bumpRelEpoch() // one half of a cross-shard relationship write
 	if err := storecontract.ValidateRelationshipIndexEntry(types.NodeID(startID), types.NodeID(endID), relType, types.RelID(relID)); err != nil {
 		return err
@@ -167,6 +173,9 @@ func (bs *Store) RemoveRelEntityAndOutPlacement(id snowflake.ID) (RelDeleteInfo,
 
 func (bs *Store) deleteRelEntityAndOut(id snowflake.ID, exLeg bool) (RelDeleteInfo, error) {
 	if err := bs.checkWritable(); err != nil {
+		return RelDeleteInfo{}, err
+	}
+	if err := bs.refuseSplitWrite(); err != nil {
 		return RelDeleteInfo{}, err
 	}
 	defer bs.bumpRelEpoch() // one half of a cross-shard relationship write
@@ -267,6 +276,9 @@ func (bs *Store) RemoveRelIncomingPlacement(info RelDeleteInfo) error {
 
 func (bs *Store) deleteRelIncoming(info RelDeleteInfo, exLeg bool) error {
 	if err := bs.checkWritable(); err != nil {
+		return err
+	}
+	if err := bs.refuseSplitWrite(); err != nil {
 		return err
 	}
 	defer bs.bumpRelEpoch() // one half of a cross-shard relationship write

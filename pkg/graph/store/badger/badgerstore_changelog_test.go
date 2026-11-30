@@ -59,6 +59,29 @@ func assertLSNContiguous(t *testing.T, recs []storecontract.ChangeRecord) {
 	}
 }
 
+// A change feed page's iterator carries the change log's prefix, so badger
+// merges only the tables that hold change-log records, and the page answers
+// the records.
+func TestChangeFeed_PageIteratorHasThePrefix(t *testing.T) {
+	bs := newChangeLogStore(t, false)
+	putTestNode(t, bs, 1, 10, nil)
+	putTestNode(t, bs, 2, 10, nil)
+	var seen [][]byte
+	changeFeedIterOptsTestHook = func(o badgerv4.IteratorOptions) { seen = append(seen, o.Prefix) }
+	t.Cleanup(func() { changeFeedIterOptsTestHook = nil })
+	if recs := drainFeed(t, bs); len(recs) != 2 {
+		t.Fatalf("%d records, want 2", len(recs))
+	}
+	if len(seen) == 0 {
+		t.Fatal("the page made no iterator")
+	}
+	for _, p := range seen {
+		if !slices.Equal(p, storepkg.ChangeLogPrefix()) {
+			t.Fatalf("iterator prefix %x, want the change log's %x", p, storepkg.ChangeLogPrefix())
+		}
+	}
+}
+
 // ─── Disabled by default (zero overhead) ────────────────────────────────────
 
 func TestChangeLog_DisabledByDefault(t *testing.T) {

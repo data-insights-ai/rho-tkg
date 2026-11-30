@@ -264,10 +264,11 @@ func (bs *Store) clearAndReanchorChangeLog() error {
 // one, never rows without the metadata that interprets them: (1) the entity
 // counters, (2) the data, (3) the rest of the metadata.
 func (bs *Store) clearDataPreservingLastLSN() error {
-	// Collect every metadata key except LastLSNKey. Scanning (rather than a
-	// hard-coded list) also reaps dynamically-set meta keys (registries, index
-	// defs, the replica watermark, the id-slot lease, …).
-	lastLSN := string(storepkg.LastLSNKey)
+	// Collect every metadata key except LastLSNKey and the by-start marker (the
+	// store keeps the entries for good). Scanning (rather than a hard-coded
+	// list) also reaps dynamically-set meta keys (registries, index defs, the
+	// replica watermark, the id-slot lease, …).
+	lastLSN, byStart := string(storepkg.LastLSNKey), string(storepkg.AdjacencyByValidStartKey)
 	var metaKeys [][]byte
 	if err := bs.view(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
@@ -277,7 +278,7 @@ func (bs *Store) clearDataPreservingLastLSN() error {
 		defer it.Close()
 		for it.Rewind(); it.Valid(); it.Next() {
 			k := it.Item().KeyCopy(nil)
-			if string(k) == lastLSN {
+			if string(k) == lastLSN || string(k) == byStart {
 				continue
 			}
 			metaKeys = append(metaKeys, k)
@@ -322,6 +323,7 @@ func (bs *Store) clearDataPreservingLastLSN() error {
 		[]byte{storepkg.KeyPropertyIndex}, []byte{storepkg.KeyTemporalIndex},
 		[]byte{storepkg.KeyUniqueOwner},
 		[]byte{storepkg.KeyHistoryAsOf},
+		[]byte{storepkg.KeyOutByStart}, []byte{storepkg.KeyInByStart},
 	); err != nil {
 		return fmt.Errorf("graph: clear drop data: %w", err)
 	}
@@ -689,6 +691,10 @@ func (bs *Store) ForEachChange(afterLSN uint64, fn func(storecontract.ChangeReco
 	}
 }
 
+// changeFeedIterOptsTestHook (tests only) sees the iterator options of a
+// change feed page.
+var changeFeedIterOptsTestHook func(badgerv4.IteratorOptions)
+
 // changeFeedPage reads up to limit committed records with LSN > afterLSN within
 // one Badger read transaction, copying each value so the records outlive the
 // transaction. A corrupt or hostile record value fails closed with
@@ -701,10 +707,14 @@ func (bs *Store) changeFeedPage(afterLSN uint64, limit int) ([]storecontract.Cha
 	err := bs.view(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
 		opts.PrefetchValues = false // values are inline: no goroutine per row (PREFETCH)
+		prefix := storepkg.ChangeLogPrefix()
+		opts.Prefix = prefix // merges only the change log's tables (docs/badger.md section 7 rule 4)
+		if changeFeedIterOptsTestHook != nil {
+			changeFeedIterOptsTestHook(opts)
+		}
 		it := txn.NewIterator(opts)
 		defer it.Close()
 
-		prefix := storepkg.ChangeLogPrefix()
 		start := storepkg.ChangeLogKey(afterLSN + 1) // exclusive of afterLSN
 		for it.Seek(start); it.ValidForPrefix(prefix); it.Next() {
 			item := it.Item()
