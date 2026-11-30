@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.25] - 2026-11-30
+
 ### Added
 
 - **A node's relationships of one type are read in the order of their valid start (RHO-1013, memory store)** —
@@ -17,7 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   type): the door, every read by type and the degree by type read the type's entries, not the node's whole
   adjacency; 24 B per entry (before: 8 B in a node of at most 64 relationships, about 34 B above). The latest-before
   read counts 1 candidate at a node of 10, 100 and 1,000 relationships of the type (before: 20 / 200 / 2,000).
-  ai-soc's small program on masked BA medium (194,019 edges): the same findings, live heap 581 MB against 569 MB. Tests
+  ai-soc's small program on masked BA medium (194,019 edges): the same findings, live heap 581 MB against 569 MB.
+  `BenchmarkAdjacentEndpointOrdinalCall/memory` (a loaded host, three runs each): 66-73 ns against 62-65 ns a call,
+  0 allocations both; `BenchmarkAdjacentEndpointOrdinals/memory/ordinal-door` 2.8-3.4 ms against 2.5-2.8 ms. Tests
   `TestAdjacentByValidStart_WorkDoesNotGrowWithTheNode`, `TestAdjacentByValidStart_EqualsSortedFilteredAdjacency`,
   `TestAdjacentByValidStart_Refusals`, `TestAdjOrder_EqualsSortedSlice`.
 

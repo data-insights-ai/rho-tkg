@@ -812,12 +812,13 @@ and deletes) and `TestAdjOrder_EqualsSortedSlice` (the ordered adjacency against
 
 #### State, 30 Nov
 
-The door, the capability and the memory store are built on branch `node-edges-by-time` (`make dev` green). ai-soc's
+The door, the capability and the memory store are released in 4.107.25 (the maintainer's word, 30 Nov). ai-soc's
 small program, unchanged, on masked BA medium (194,019 edges written; `mvpgraph -in ba-masked-medium.ocsf.zst`,
 three runs each): the same report line for line; live heap after GC 569 to 570 MB on v4.107.24, 580 to 581 MB on
 the branch (+2 %: the entry is 24 B, it was 8 B in a node of at most 64 relationships); reading and writing 7.8 to
-8.5 s before, 7.5 to 8.8 s after, on a loaded host. Open: ai-soc's reasoner and writer call the door (its red test
-goes green there); the review; badger and tiered.
+8.5 s before, 7.5 to 8.8 s after, on a loaded host. ai-soc's small program calls the door (branch
+`mvp-graph-structure`: its test `TestOneMoreEdgeCostsTheSameAtALongNode` is green on it). Open: badger and tiered,
+when that graph goes on disk; ai-soc's product path does not call the door yet.
 
 #### Open points
 
