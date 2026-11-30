@@ -101,6 +101,11 @@ var (
 	// watermark skip, leaving a gap). The successful prefix is still flushed.
 	ErrChangesNotAscending = errors.New("graph: change records not in ascending LSN order")
 
+	// ErrChangesDropped is returned by a change-feed read whose start lies below
+	// the records a consumer dropped (ChangeLogDropCapability): the records it
+	// asks for are gone, so the read fails instead of returning a gap.
+	ErrChangesDropped = errors.New("graph: change-log records before the read were dropped")
+
 	// ErrWireFormatVersionUnsupported is returned when persisted data declares a
 	// format version (store marker or per-row) newer than this binary supports. The
 	// store fails closed; upgrade the binary, never strip the marker.

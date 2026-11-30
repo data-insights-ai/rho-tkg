@@ -261,8 +261,9 @@ type Core struct {
 	// tiered, wrappers). Used only by the concurrent ingest bulk apply.
 	ownedPut         storepkg.OwnedPreEncodedPutCapability
 	changeFeed       storepkg.ChangeFeedCapability
-	changeLogEnabled bool                      // store's change-log actually on (records emitted)
-	txLogScope       storepkg.TxChangeLogScope // per-tx record buffer (nil when off / unsupported)
+	changeLogDrop    storepkg.ChangeLogDropCapability // nil when the backend's log cannot be dropped (disk backends)
+	changeLogEnabled bool                             // store's change-log actually on (records emitted)
+	txLogScope       storepkg.TxChangeLogScope        // per-tx record buffer (nil when off / unsupported)
 	// scopedChangeLog — the token-routed multi-scope mechanism.
 	// Set ONLY when the store implements the FULL storepkg.ScopedTxCapability
 	// (every door's Scoped sibling AND ScopedTxChangeLog together) — partial
@@ -1961,6 +1962,24 @@ func changeFeedCapability(store storepkg.MandatoryStore) storepkg.ChangeFeedCapa
 	}
 }
 
+// changeLogDropCapability resolves the drop of a read change-log prefix. It is
+// taken only beside a resolved change feed, and never from a wrapper that merely
+// embeds a native store, for the reason changeFeedCapability gives.
+func changeLogDropCapability(store storepkg.MandatoryStore, feed storepkg.ChangeFeedCapability) storepkg.ChangeLogDropCapability {
+	if feed == nil {
+		return nil
+	}
+	d, ok := store.(storepkg.ChangeLogDropCapability)
+	if !ok {
+		return nil
+	}
+	if embedsNativeCapability(store, reflect.TypeOf((*storepkg.ChangeLogDropCapability)(nil)).Elem(),
+		"DropChangesThrough", "ChangeLogFloor") {
+		return nil
+	}
+	return d
+}
+
 // changeLogStatusEnabled reports whether the store's change-log is actually on
 // (records are emitted). A store always implements ChangeFeedCapability's methods
 // but only EMITS when its log is enabled; this optional probe is the only reliable
@@ -2364,6 +2383,7 @@ func New(config Config) (*Core, error) {
 	c.depthHistory = depthHistoryIterationCapability(store)
 	c.relCreateUndo, c.scopedRelCreateUndo = relCreateUndoCapabilities(store)
 	c.changeFeed = changeFeedCapability(store)
+	c.changeLogDrop = changeLogDropCapability(store, c.changeFeed)
 	c.changeLogEnabled = changeLogStatusEnabled(store)
 	c.txLogScope = txChangeLogScope(store, c.changeLogEnabled)
 	c.scopedChangeLog = scopedTxCapability(store)

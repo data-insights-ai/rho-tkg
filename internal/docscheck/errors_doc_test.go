@@ -231,6 +231,7 @@ var deltaSentinels = []string{
 var replicationSentinels = []string{
 	"ErrPrimaryRegistryStale",
 	"ErrRegistryDiverged",
+	"ErrChangesDropped",
 }
 
 // Capabilities and format sentinels

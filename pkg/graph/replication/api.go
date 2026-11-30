@@ -6,6 +6,8 @@
 package replication
 
 import (
+	"context"
+
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/grapherr"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 )
@@ -15,6 +17,8 @@ type Ops interface {
 	ChangeFeed(afterLSN uint64, limit int) ([]store.ChangeRecord, error)
 	ForEachChange(afterLSN uint64, fn func(store.ChangeRecord) bool) error
 	LastCommittedLSN() (uint64, error)
+	DropChangesThrough(ctx context.Context, lsn uint64) error
+	ChangeLogFloor() (uint64, error)
 	ChangeLogActive() bool
 	ApplyChange(rec store.ChangeRecord) error
 	ApplyChanges(recs []store.ChangeRecord) (uint64, error)
@@ -73,6 +77,33 @@ func (a *API) LastCommittedLSN() (uint64, error) {
 		return 0, err
 	}
 	return ops.LastCommittedLSN()
+}
+
+// DropChangesThrough drops the committed change-log records with LSN at or
+// below lsn, which the caller has read, and frees their memory. LastCommittedLSN
+// and the records above lsn are unchanged; a later read that starts below the
+// dropped records fails with ErrChangesDropped. An lsn above LastCommittedLSN is
+// refused with ErrInvalidStoreMutation before any effect; an lsn at or below
+// ChangeLogFloor is a no-op. Only the memory store implements it; the disk
+// backends (badger, tiered, sharded) and a store whose log is off return
+// ErrCapabilityNotSupported.
+func (a *API) DropChangesThrough(ctx context.Context, lsn uint64) error {
+	ops, err := a.ready()
+	if err != nil {
+		return err
+	}
+	return ops.DropChangesThrough(ctx, lsn)
+}
+
+// ChangeLogFloor returns the highest dropped change-log LSN, or 0 when nothing
+// was dropped: the feed can be read from any afterLSN at or above it. It refuses
+// as DropChangesThrough does on a backend without the drop.
+func (a *API) ChangeLogFloor() (uint64, error) {
+	ops, err := a.ready()
+	if err != nil {
+		return 0, err
+	}
+	return ops.ChangeLogFloor()
 }
 
 // ApplyChange applies one change-log record from a primary's feed to this

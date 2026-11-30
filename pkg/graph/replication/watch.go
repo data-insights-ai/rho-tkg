@@ -67,7 +67,8 @@ const (
 //  4. The underlying feed returns an error from ForEachChange during a LATER
 //     pull (the log was active at the check above but a subsequent read
 //     failed). Watch yields (store.ChangeRecord{}, err) exactly once and then
-//     stops; it never retries a feed error.
+//     stops; it never retries a feed error. A fromLSN at or below
+//     ChangeLogFloor ends this way on the first pull, with ErrChangesDropped.
 //
 // Delivery is at-least-once ACROSS separate Watch calls: a consumer that
 // persists its own cursor (e.g. the last LSN it processed) and later resumes

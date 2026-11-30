@@ -208,9 +208,11 @@ type Store struct {
 
 	// Change-log (op-log), opt-in via WithChangeLog. logSeq (monotonic LSN) and
 	// changeLog are guarded by ms.mu so LSN assignment and append are atomic.
-	// Not durable (memorystore_changelog.go).
+	// logFloor is the highest LSN a consumer dropped; changeLog holds the
+	// records above it. Not durable (memorystore_changelog.go).
 	logEnabled bool
 	logSeq     uint64
+	logFloor   uint64
 	changeLog  []storecontract.ChangeRecord
 
 	// disablePlannerStats skips maintenance of the query-planner statistics

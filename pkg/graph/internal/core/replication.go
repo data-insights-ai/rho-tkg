@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 
@@ -99,6 +100,45 @@ func (r *ReplOps) LastCommittedLSN() (uint64, error) {
 		return 0, err
 	}
 	return cf.LastCommittedLSN()
+}
+
+// changeLogDropOrErr returns the store's change-log drop, refusing with
+// ErrCapabilityNotSupported when the backend has none; the store refuses a log
+// that is off.
+func (r *ReplOps) changeLogDropOrErr(op string) (storepkg.ChangeLogDropCapability, error) {
+	if r == nil || r.c == nil {
+		return nil, ErrNilGraph
+	}
+	if err := r.c.checkOpen(); err != nil {
+		return nil, err
+	}
+	if r.c.changeLogDrop == nil {
+		return nil, fmt.Errorf("graph: %s: %w (the change log cannot be dropped on this backend)", op, storepkg.ErrCapabilityNotSupported)
+	}
+	return r.c.changeLogDrop, nil
+}
+
+// DropChangesThrough drops the change-log records with LSN at or below lsn,
+// which the caller has read. ctx is checked before any effect.
+func (r *ReplOps) DropChangesThrough(ctx context.Context, lsn uint64) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	d, err := r.changeLogDropOrErr("drop changes")
+	if err != nil {
+		return err
+	}
+	return d.DropChangesThrough(lsn)
+}
+
+// ChangeLogFloor returns the highest dropped change-log LSN, 0 when nothing was
+// dropped.
+func (r *ReplOps) ChangeLogFloor() (uint64, error) {
+	d, err := r.changeLogDropOrErr("change-log floor")
+	if err != nil {
+		return 0, err
+	}
+	return d.ChangeLogFloor()
 }
 
 // ChangeLogActive reports whether the backend is genuinely recording committed
