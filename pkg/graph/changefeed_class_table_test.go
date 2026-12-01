@@ -159,6 +159,7 @@ type ftAPI struct {
 	updNode func(id types.NodeID, props map[string]any) error
 	delRel  func(id types.RelID) error
 	delNode func(id types.NodeID) error
+	verIv   func(id types.RelID) error // nil: only a transaction has the door
 }
 
 func ftTxAPI(tx *graphpkg.GraphTx) ftAPI {
@@ -171,6 +172,15 @@ func ftTxAPI(tx *graphpkg.GraphTx) ftAPI {
 		updNode: func(id types.NodeID, p map[string]any) error { _, err := tx.UpdateNode(id, p); return err },
 		delRel:  tx.DeleteRelationship,
 		delNode: tx.DeleteNode,
+		verIv: func(id types.RelID) error {
+			cur, err := tx.GetRelationship(id)
+			if err != nil {
+				return err
+			}
+			vf, _, _ := cur.ValidRange()
+			_, err = tx.SetRelVersionInterval(id, vf-types.Instant(3600_000), vf, map[string]any{"v": int64(77)})
+			return err
+		},
 	}
 }
 

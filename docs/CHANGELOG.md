@@ -62,6 +62,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`badger.Store.MetaSetLocalDurableRaising`); a replica skips the record in a log an earlier version wrote, where it
   stopped with `unknown replicated meta key`. Tests `TestChangeFeedUniqueKeyReplica`,
   `TestChangeFeedAppliesOldOwnerIndexRecord`.
+- **A sharded change-feed pull skips no record beside a concurrent writer (RHO-1015)** — `ForEachChange`,
+  `ChangeFeed` and `LastCommittedLSN` read their bound, the highest LSN minted, before the flush, as tiered does;
+  before, the bound was the shards' watermarks after the flush and could lie above a record still in another shard's
+  buffer, which the next pull then skipped (a follower stopped at `node not found`). Test `TestChangeFeedRandom`.
 
 ### Changed
 

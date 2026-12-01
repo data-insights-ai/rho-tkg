@@ -282,6 +282,9 @@ The change feed is the graph's own account of its changes. The promise:
   wrote nothing.
 - No feed read is bound by an open transaction or batch (the maintainer's decision). A consumer that wants whole
   units reads up to `CommittedLSN`.
+- The sharded pull and `LastCommittedLSN` read their bound, the allocator's minted high water, before the flush, as
+  tiered does: a bound read after the flush could lie above a record still in another shard's buffer, and the pull
+  then skipped it.
 - The earlier attempts (records carried to the commit; one store-wide list minted on the reference shard) are not on
   this branch and no code of them is kept.
 

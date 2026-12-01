@@ -34,6 +34,9 @@ type changeLogAllocator struct {
 
 func (a *changeLogAllocator) Next() uint64 { return a.seq.Add(1) }
 
+// mintedHighWater is the highest LSN minted so far; each such record is already in its shard's write buffer.
+func (a *changeLogAllocator) mintedHighWater() uint64 { return a.seq.Load() }
+
 func (a *changeLogAllocator) Observe(watermark uint64) {
 	for {
 		cur := a.seq.Load()
@@ -63,10 +66,8 @@ func (s *Store) ChangeLogEnabled() bool {
 
 // --- store.ChangeFeedCapability ---
 
-// LastCommittedLSN returns the highest durably-committed LSN across all shards. It
-// runs the flush-before-read barrier FIRST so every allocated LSN is durable, then
-// folds each shard's watermark. A consumer resumes from this value, so it must
-// never straddle an un-durable record.
+// LastCommittedLSN reads the minted high water, then flushes every shard, so each
+// LSN up to the value it returns is durable: a consumer may resume from it.
 func (s *Store) LastCommittedLSN() (uint64, error) {
 	if err := s.checkOpen(); err != nil {
 		return 0, err
@@ -74,26 +75,11 @@ func (s *Store) LastCommittedLSN() (uint64, error) {
 	if !s.logEnabled {
 		return 0, nil
 	}
+	w := s.changeLogAlloc.mintedHighWater()
 	if err := s.Flush(); err != nil {
 		return 0, err
 	}
-	return s.lastCommittedLSNNoFlush()
-}
-
-// lastCommittedLSNNoFlush folds each shard's watermark WITHOUT the barrier (the
-// caller already ran it). It is the emission bound W for the merge.
-func (s *Store) lastCommittedLSNNoFlush() (uint64, error) {
-	var maxLSN uint64
-	for _, shard := range s.shards {
-		lsn, err := shard.LastCommittedLSN()
-		if err != nil {
-			return 0, err
-		}
-		if lsn > maxLSN {
-			maxLSN = lsn
-		}
-	}
-	return maxLSN, nil
+	return w, nil
 }
 
 // ChangeFeed materializes up to limit committed records with LSN > afterLSN, in
@@ -116,12 +102,11 @@ func (s *Store) ChangeFeed(afterLSN uint64, limit int) ([]storecontract.ChangeRe
 }
 
 // ForEachChange streams committed records with LSN > afterLSN in ascending
-// store-global LSN order. It runs the flush-before-read barrier FIRST (so every
-// allocated LSN is durable), captures W = LastCommittedLSN immediately after the
-// barrier, and bounds the k-way merge to emit ONLY records with LSN <= W — records
-// allocated DURING the drain (heads > W) are deferred to the next poll. The W-bound
-// is load-bearing: the barrier alone is insufficient under a concurrent writer
-// (ADR-0005 Finding-1). fn runs OUTSIDE the merge's shard reads.
+// store-global LSN order. It reads the bound W, the minted high water, BEFORE the
+// flush and emits only records with LSN <= W: each of them is durable after the
+// flush, and a record minted during it waits for the next poll. A bound read
+// after the flush could lie above a record still in another shard's buffer.
+// fn runs OUTSIDE the merge's shard reads.
 func (s *Store) ForEachChange(afterLSN uint64, fn func(storecontract.ChangeRecord) bool) error {
 	if err := s.checkOpen(); err != nil {
 		return err
@@ -132,11 +117,8 @@ func (s *Store) ForEachChange(afterLSN uint64, fn func(storecontract.ChangeRecor
 	if !s.logEnabled {
 		return nil
 	}
+	w := s.changeLogAlloc.mintedHighWater()
 	if err := s.Flush(); err != nil {
-		return err
-	}
-	w, err := s.lastCommittedLSNNoFlush()
-	if err != nil {
 		return err
 	}
 	if w <= afterLSN {
