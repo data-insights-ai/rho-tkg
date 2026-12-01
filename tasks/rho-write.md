@@ -225,52 +225,91 @@ relationship of the type, read the column; asserts exactly the new relationship.
 
 - ai-soc does not call Clear in production.
 
-### RHO-1015 A cold shard closed by the idle sweep inside a transaction keeps the transaction's change records
+### RHO-1015 Every change writes its change record with its row, so a reader of the feed arrives at the same graph
 
 - area: RHO
 - kind: fix
 - provides: CORRECT
-- state: idea
-- release: next
-- owner: -
+- state: designed; build next
+- release: next (a patch, the maintainer's word)
+- owner: the coordinating session
 - depends: -
-- blocks: a consumer of the tiered change feed (`Replication().Watch`, `ExportSince`) under a positive `IdleTimeout`
-- links: -
+- blocks: a consumer of the change feed (`Replication().Watch`, `ApplyChanges`, `ExportSince`)
+- links: the design's report, its class table and the prototype's diff in `tasks/evidence/RHO-1015/design/` (local)
 
 #### Goal
 
-A consumer of the change feed gets every committed mutation. On a tiered store with the change log and a positive
-`IdleTimeout`, a transaction that writes into a cold day and commits more than `IdleTimeout` later loses the change
-records of those writes: the rows are committed, the feed has no record of them.
+The change feed is the graph's own account of its changes. The promise:
+
+- Every row change writes its record in the same batch as the row, with an LSN drawn when the row is written.
+- A reader that applies the records in LSN order has the primary's graph whenever it has read up to a point where
+  no transaction or batch is open.
+- A rolled-back transaction is in the feed: its changes, then the changes that undo them (the maintainer's
+  decision: hiding them was a defect).
 
 #### Current state
 
-- Reproduced on dev (983279f9 and this item's base) and on v4.107.25, with no test hook: a tiered store with
-  `MintAtValidFrom`, `RelsByMint`, `ChangeLog`, cold days closed, `IdleTimeout` 5 ms; ten transactions each create a
-  relationship on a cold day, wait 50 ms, create a node and commit. The feed from 0 holds 14 records for 25 committed
-  mutations; all ten relationship rows are there. With `IdleTimeout` 0 it holds 25.
-- A graph transaction on tiered uses the store-wide change-log scope (`internal/core/tx.go:257`,
-  `store/tiered/tieredstore_changelog.go:708-773`): each shard's records wait unminted in `scopeLog` on its badger
-  handle (`store/badger/badgerstore_changelog.go:443-532`) until `CommitLogScope`.
-- `closeIdleShards` (`store/tiered/tieredstore_lifecycle.go:894-921`) closes a cold shard idle longer than the
-  timeout with no pin, whether a scope is open or not; the close flushes the pending rows and drops the handle's
-  `scopeLog`. `CommitLogScope` then visits the open shards only (`forEachScopeShard`, `:793`). The two other closes
-  of a cold handle skip a shard while a scope is open: `closeEmptyDemotedShardsLocked` (`:864`) and the handle
-  sweep (`handle_sweep.go:797-800`).
+- A record is written in three ways today: by the door itself (standalone writes, import); through the shared scope
+  (every batch, and transactions on tiered and sharded); through the token scope (transactions on memory and
+  badger). The two scopes hold a transaction's records back until its end. That is the source of every defect below.
+- Released defects, each a red cell of the class table on v4.107.25 and on this branch's base (49 of 106 cells):
+  - tiered: a transaction's records are minted shard by shard, out of the order of its changes; a day's handle that
+    closes inside the transaction (idle close, cap, move) loses its records; a batch loses records at a cap close
+    or a move.
+  - sharded: a transaction's records are minted in shard order.
+  - every store: a standalone write made while a transaction is open comes out of the feed in commit order, not in
+    row order; a replica ends at the wrong value, also when the transaction is rolled back.
+  - badger, sharded, tiered: a crash inside a transaction leaves rows without records.
+  - tiered: a unique key writes a meta record (`unique_owner_index`) that a replica refuses as corrupt.
+- No test applied a tiered transaction's feed to a replica; the tiered feed tests check counts, gaps and order of LSNs.
 
 #### Design
 
-- Not designed. The idle close leaves a shard alone while the store's scope is open, as the other two closes do,
-  or the scope's records move with the handle; which one keeps the open-handle bound is the design's question.
+- One mechanism on memory, badger, tiered and sharded: the door that writes the row writes the record, as a
+  standalone write does today. The core opens no scope in `BeginTx`, `Commit`, `Rollback` or `Batch.Execute`; both
+  scope mechanisms are deleted (`store.TxChangeLogScope`, `store.ScopedTxChangeLog`, the `store.Scoped*Capability`
+  interfaces, the stores' scope methods and `*Scoped` doors, the core's scope wrappers).
+- A transaction's mutations take the shared graph lock on every store. `Commit` and a batch's end flush when the
+  log is on and the unit wrote, so a committed transaction is in the feed when `Commit` returns.
+- With the log on, a rollback keeps the token registries append-only, as a batch and an import already do.
+- A record lies on the shard that holds its row and gets its LSN from the store's one allocator at the mutation:
+  one order, a day's records leave with their day, and the pull's skip of closed days keeps working.
+- The tiered owner-index marker is a fact about this store's files: it writes no record, and the replay skips the
+  key in logs a released version wrote.
+- No format change. A released store opens as it is; its old log keeps the released defects, and the promise holds
+  from the first record this version writes.
+- `GraphTx.CommittedLSN` and `BatchResult.CommittedLSN` become the highest LSN at the unit's end; 0 for a unit that
+  wrote nothing.
+- Open decision of the maintainer's: whether a feed read stops below an open transaction or batch (the prototype's
+  reader bound), or reads straight through it. Default until decided: the bound is not built.
+- The earlier attempts (records carried to the commit; one store-wide list minted on the reference shard) are not on
+  this branch and no code of them is kept.
 
 #### Test
 
-The case above as a test in `pkg/graph`, results only: the feed from 0 holds one record per committed mutation, with
-a positive `IdleTimeout` and a transaction that outlives it; red on dev.
+- First: a consumer's path with a replica that follows the feed and skips no error; red on the base at the
+  owner-index record.
+- The class table as a test of `pkg/graph`, results only. A cell: a follower applies the feed in steps and a replica
+  is built from LSN 0; each equals the primary in nodes, relationships, histories and both adjacency reads. Rows: the
+  kind of write (standalone, transaction, batch, rollback, import, a standalone write during an open transaction and
+  during a rolled-back one). Columns: what happens meanwhile (nothing, idle close, cap close, move, reopen, a crash
+  inside the unit, a crash after it). On each store the column applies to. Red first: 49 cells on the base.
+- A random run on the four stores: a writer of transactions with rollbacks, a writer of standalone writes beside it,
+  a follower pulling, short idle close and a cap of one cold day on tiered.
+- A tiered store with a unique key gives a feed a replica applies; a log that holds the old record is applied too.
+- A rolled-back new label keeps its token.
+- A store written by v4.107.25 opens, gives an equal replica and is written on; v4.107.25 reads a store this
+  version wrote.
+- The tests that pin the two scopes are replaced by the table's rows.
+- Cost against v4.107.25 on one workload (transactions of 200 lines, most on the current day, a follower pulling):
+  time and allocations per line at most the released ones; live heap inside an open transaction at 40,000 lines at
+  most 1.2 times that at 10,000; a pull after one transaction over 64 closed days at most 1.2 times that over 4.
 
 #### Open points
 
-- How long ai-soc's transactions on the tiered store run against its `IdleTimeout` is not traced.
+- A crash inside a batch or an import, and between two shards' flushes, is not in the table.
+- The sharded pull takes its bound after the flush; a retention drop of a day removes records a slow reader has not
+  read. Both read from code, not shown red.
 
 ### RHO-38 A catalog rollback restores only what its own operation changed
 
