@@ -19,8 +19,6 @@ type txRegistryCountingStore struct {
 	registrySaves         int
 	propertyRegistrySaves int
 	saveErr               error
-	commitScopeCalls      int
-	discardScopeCalls     int
 }
 
 func (s *txRegistryCountingStore) SaveRegistries(*registrypkg.LabelRegistry, *registrypkg.RelTypeRegistry) error {
@@ -41,33 +39,17 @@ func (s *txRegistryCountingStore) LoadPropertyKeyRegistry(*registrypkg.PropertyK
 	return false, nil
 }
 
-func (s *txRegistryCountingStore) CommitScopedLog(token uint64) (uint64, error) {
-	s.mu.Lock()
-	s.commitScopeCalls++
-	s.mu.Unlock()
-	return s.Store.CommitScopedLog(token)
-}
-
-func (s *txRegistryCountingStore) DiscardScopedLog(token uint64) error {
-	s.mu.Lock()
-	s.discardScopeCalls++
-	s.mu.Unlock()
-	return s.Store.DiscardScopedLog(token)
-}
-
 func (s *txRegistryCountingStore) resetCounts() {
 	s.mu.Lock()
 	s.registrySaves = 0
 	s.propertyRegistrySaves = 0
-	s.commitScopeCalls = 0
-	s.discardScopeCalls = 0
 	s.mu.Unlock()
 }
 
-func (s *txRegistryCountingStore) counts() (registries, properties, commits, discards int) {
+func (s *txRegistryCountingStore) counts() (registries, properties int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.registrySaves, s.propertyRegistrySaves, s.commitScopeCalls, s.discardScopeCalls
+	return s.registrySaves, s.propertyRegistrySaves
 }
 
 func (s *txRegistryCountingStore) setSaveErr(err error) {
@@ -107,12 +89,9 @@ func TestGraphTxReadOnlyCommitSkipsRegistryPersistence(t *testing.T) {
 		t.Fatalf("Commit: %v", err)
 	}
 
-	registries, properties, commits, discards := st.counts()
+	registries, properties := st.counts()
 	if registries != 0 || properties != 0 {
 		t.Fatalf("read-only Commit registry saves = (%d, %d), want (0, 0)", registries, properties)
-	}
-	if commits != 1 || discards != 0 {
-		t.Fatalf("read-only Commit scope finalization = (commit %d, discard %d), want (1, 0)", commits, discards)
 	}
 	if got := tx.CommittedLSN(); got != 0 {
 		t.Fatalf("CommittedLSN = %d, want 0 for read-only Commit", got)
@@ -148,11 +127,11 @@ func TestGraphTxWriteWithoutNewTokensSkipsRegistryCheckpoint(t *testing.T) {
 	if _, err := tx.UpdateNode(n.ID(), map[string]any{"status": "after"}); err != nil {
 		t.Fatalf("UpdateNode: %v", err)
 	}
-	beforeRegistries, beforeProperties, _, _ := st.counts()
+	beforeRegistries, beforeProperties := st.counts()
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("Commit: %v", err)
 	}
-	registries, properties, _, _ := st.counts()
+	registries, properties := st.counts()
 	if registries != beforeRegistries || properties != beforeProperties {
 		t.Fatalf("a commit that interned nothing saved registries (%d, %d), want (%d, %d) -- "+
 			"each save fsyncs, so this is a disk sync per transaction for no durable change",
@@ -182,11 +161,11 @@ func TestGraphTxWriteInterningNewTokenCheckpoints(t *testing.T) {
 	if _, err := tx.AddNode([]string{"NeverSeenLabel"}, map[string]any{"never_seen_key": 1}); err != nil {
 		t.Fatalf("AddNode: %v", err)
 	}
-	beforeRegistries, beforeProperties, _, _ := st.counts()
+	beforeRegistries, beforeProperties := st.counts()
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("Commit: %v", err)
 	}
-	registries, properties, _, _ := st.counts()
+	registries, properties := st.counts()
 	if registries <= beforeRegistries || properties <= beforeProperties {
 		t.Fatalf("a commit that interned a new label and property key did NOT checkpoint "+
 			"(%d, %d) -> (%d, %d); a row referencing a non-durable token is undecodable after "+
@@ -218,7 +197,7 @@ func TestGraphTxReadOnlyCommitRetriesDirtyRegistryCheckpoint(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("Commit retry: %v", err)
 	}
-	registries, properties, _, _ := st.counts()
+	registries, properties := st.counts()
 	if registries != 2 || properties != 1 {
 		t.Fatalf("dirty retry registry saves = (%d, %d), want (2, 1)", registries, properties)
 	}
@@ -227,7 +206,7 @@ func TestGraphTxReadOnlyCommitRetriesDirtyRegistryCheckpoint(t *testing.T) {
 	}
 }
 
-func TestGraphTxReadOnlyRollbackSkipsRegistryPersistenceAndDiscardsScope(t *testing.T) {
+func TestGraphTxReadOnlyRollbackSkipsRegistryPersistence(t *testing.T) {
 	t.Parallel()
 	g, st := newTxRegistryCountingGraph(t, true)
 
@@ -243,12 +222,9 @@ func TestGraphTxReadOnlyRollbackSkipsRegistryPersistenceAndDiscardsScope(t *test
 		t.Fatalf("Rollback: %v", err)
 	}
 
-	registries, properties, commits, discards := st.counts()
+	registries, properties := st.counts()
 	if registries != 0 || properties != 0 {
 		t.Fatalf("read-only Rollback registry saves = (%d, %d), want (0, 0)", registries, properties)
-	}
-	if commits != 0 || discards != 1 {
-		t.Fatalf("read-only Rollback scope finalization = (commit %d, discard %d), want (0, 1)", commits, discards)
 	}
 	if got := g.asOfColumns.currentEpoch(); got != epoch {
 		t.Fatalf("read-only Rollback AS-OF epoch = %d, want unchanged %d", got, epoch)

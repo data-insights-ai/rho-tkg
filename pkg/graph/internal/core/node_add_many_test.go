@@ -131,32 +131,10 @@ func TestAddNodesInternalPanic(t *testing.T) {
 	}
 }
 
-// Under a scoped write token every node takes AddNode's path; a cancelled
-// context creates nothing.
-func TestAddNodesInternalScopedAndCancelled(t *testing.T) {
+// A cancelled context creates nothing.
+func TestAddNodesInternalCancelled(t *testing.T) {
 	t.Parallel()
 	g := newTxTestGraph(t)
-	ctx := withScopeToken(context.Background(), 7)
-	if g.canBatchNodeCreates(ctx) {
-		t.Fatal("a scoped write must not batch")
-	}
-	if !g.canBatchNodeCreates(context.Background()) {
-		t.Fatal("a plain write without constraints batches")
-	}
-	var got int
-	if _, err := g.runUnderRLock(func() {
-		created, err := g.addNodesInternal(ctx, []string{"S"}, addNodesProps(3))
-		if err != nil {
-			t.Errorf("scoped AddNodes: %v", err)
-		}
-		got = len(created)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got != 3 || nodeCount(t, g) != 3 {
-		t.Fatalf("scoped path created %d (store %d), want 3", got, nodeCount(t, g))
-	}
-
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := g.runUnderRLock(func() {
@@ -167,18 +145,8 @@ func TestAddNodesInternalScopedAndCancelled(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n := nodeCount(t, g); n != 3 {
-		t.Fatalf("%d nodes after the cancelled call, want 3", n)
-	}
-	if _, err := g.runUnderRLock(func() {
-		props := addNodesProps(2)
-		props[1] = map[string]any{"x": struct{}{}}
-		created, err := g.addNodesInternal(ctx, []string{"S"}, props)
-		if err == nil || len(created) != 1 {
-			t.Errorf("per-node path with a bad second element: %d nodes, %v; want the first and an error", len(created), err)
-		}
-	}); err != nil {
-		t.Fatal(err)
+	if n := nodeCount(t, g); n != 0 {
+		t.Fatalf("%d nodes after the cancelled call, want 0", n)
 	}
 }
 

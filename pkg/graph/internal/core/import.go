@@ -1169,7 +1169,7 @@ func (rb *importRollback) rollback() error {
 		id := rb.relOrder[i]
 		snap := rb.rels[id]
 		if snap.current == nil {
-			if err := rb.c.undoRelationshipCreate(0, id); err != nil && !errors.Is(err, storepkg.ErrRelNotFound) {
+			if err := rb.c.undoRelationshipCreate(id); err != nil && !errors.Is(err, storepkg.ErrRelNotFound) {
 				capture(err)
 			}
 		} else {
@@ -1310,11 +1310,9 @@ func restoreImportRelHistory(c *Core, id types.RelID, snap importRelSnapshot) er
 
 func (rb *importRollback) restoreRegistries() error {
 	// When the change-log is enabled, keep the token registries APPEND-ONLY across
-	// import rollback. A partial change-log-enabled import emits
-	// records IN-BACKEND eagerly (import is not yet wrapped in a TxChangeLogScope),
-	// so a token an emitted record references must NOT be
-	// de-allocated here — that would poison the feed and stall replicas (the same
-	// bug class the per-tx buffer fixes for the tx path). An allocated-but-unused
+	// import rollback. A partial change-log-enabled import writes its
+	// records with its rows, so a token an emitted record references must NOT be
+	// de-allocated here — that would poison the feed and stall replicas. An allocated-but-unused
 	// token is harmless; the partial-import create+delete churn still converges on a
 	// replica. (A read-only replica has the log OFF, so its bootstrap import emits
 	// nothing and this branch is moot — the common case.)

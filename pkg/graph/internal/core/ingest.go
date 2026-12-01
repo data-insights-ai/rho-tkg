@@ -80,8 +80,8 @@ type IngestOptions struct {
 	// apply outcome directly (Sync is implied; WaitApplied on the returned
 	// token — Lane != 0 marks it — is already resolved and returns nil); a
 	// group is NOT atomic against concurrent readers (per-entity atomicity
-	// only); change-log records emit eagerly per store door (gapless and
-	// replica-convergent — see store.TxChangeLogScope's concurrency position);
+	// only); change-log records are written by each store door with their rows
+	// (gapless and replica-convergent);
 	// QueueBound is ignored (there is no queue). Cross-session TxFrom stamps
 	// are only ±ε ordered; per-entity monotonicity holds via entity locks.
 	// Labels/rel-types are declared on prepare (an unseen name is registered

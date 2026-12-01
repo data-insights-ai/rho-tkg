@@ -137,46 +137,11 @@ type GraphTx struct {
 	// checkpoints when it need not have. The opposite error -- missing a token this
 	// transaction interned -- cannot happen, and only that direction can lose data.
 	registrySizesAtBegin [3]int
-	committedLSN         uint64 // max change-log LSN this tx's commit assigned (0 = none / log off)
+	committedLSN         uint64 // the feed's highest LSN at Commit (0 = nothing written / log off)
 	// startInstant is the transaction-time instant BeginTx reserved on the
 	// commit clock (c.now()); set once before the tx is handed out, never
 	// written again, so StartInstant reads it without tx.mu.
 	startInstant types.Instant
-	// scopeToken — set by BeginTx via c.scopedChangeLog.BeginScopedLog()
-	// when the store supports the full token-routed mechanism (see
-	// storepkg.ScopedTxCapability). 0 when the mechanism isn't in use (store
-	// doesn't support it) OR the change-log is disabled (BeginScopedLog itself
-	// returns 0 in that case) — either way every *ScopedAware door call and
-	// doorCtx() naturally fall through to the plain unscoped path. Read via
-	// doorCtx() (forward doors, ctx-threaded) or directly (Rollback's
-	// *ScopedAwareToken helpers, which have no ctx to thread it through).
-	scopeToken uint64
-}
-
-// doorCtx returns the context a GraphTx mutation method should pass to its
-// underlying *Internal helper: withScopeToken(ctx, tx.scopeToken) when the
-// tx is using the token-routed mechanism (tx.g.scopedChangeLog
-// != nil), else a plain context.Background(). Every GraphTx mutation method
-// passes tx.doorCtx() to its *Internal call; this is the ONE place that
-// decision is made, so no call site can drift out of sync with BeginTx's
-// capability check.
-func (tx *GraphTx) doorCtx() context.Context {
-	if tx.g.scopedChangeLog != nil {
-		return withScopeToken(context.Background(), tx.scopeToken)
-	}
-	return context.Background()
-}
-
-// doorCtxFrom is doorCtx's sibling for GraphTx methods that already receive
-// a real ctx from their caller (e.g. ImportNodeWithID's cancellation
-// context) rather than constructing their own — it carries the scope token
-// on TOP of the caller's ctx (preserving its cancellation/deadline/values)
-// instead of starting fresh from context.Background().
-func (tx *GraphTx) doorCtxFrom(ctx context.Context) context.Context {
-	if tx.g.scopedChangeLog != nil {
-		return withScopeToken(ctx, tx.scopeToken)
-	}
-	return ctx
 }
 
 // BeginTx starts a new mutation transaction. Returns ErrGraphClosed if
@@ -234,32 +199,6 @@ func (c *Core) BeginTx() (*GraphTx, error) {
 		tx.createdScope, tx.writeStamp = cr, cr.WriteStamp() // before the first write: what a rollback's deletes are scoped to
 	}
 	c.txEventBuffer = &tx.pendingEvents
-	if c.scopedChangeLog != nil {
-		// Open this tx's OWN independently-addressed scope. Every
-		// mutation's record is routed into THIS token's buffer (via
-		// doorCtx()/scopeTokenFrom and the *ScopedAware store wrappers), never
-		// a single shared divert flag — so lockActiveCoreWrite can use a
-		// shared RLock instead of the legacy exclusive lock. token == 0 when
-		// the change-log is disabled (BeginScopedLog's own contract); every
-		// *ScopedAware wrapper then falls through to the plain unscoped door,
-		// identical to today's "log disabled" behavior.
-		token, err := c.scopedChangeLog.BeginScopedLog()
-		if err != nil {
-			c.txEventBuffer = nil
-			c.txMu.Unlock()
-			return nil, err
-		}
-		tx.scopeToken = token
-	} else if c.txLogScope != nil {
-		// Legacy mechanism: the store doesn't implement the full scoped
-		// contract, so fall back to the single shared implicit buffer + the
-		// exclusive-lock divert dance in lockActiveCoreWrite.
-		if err := c.txLogScope.BeginLogScope(); err != nil {
-			c.txEventBuffer = nil
-			c.txMu.Unlock()
-			return nil, err
-		}
-	}
 	// The registry sizes this transaction inherits. Commit compares against these to tell a
 	// transaction that interned a token from one that only touched existing ones.
 	tx.registrySizesAtBegin = tx.registrySizes()
@@ -572,10 +511,10 @@ func (tx *GraphTx) trackCreatedRelLocked(id snowflake.ID, version uint32) {
 func (tx *GraphTx) removeCreatedNodeHistory(id types.NodeID) error {
 	from := tx.createdNodeSet[id.SnowflakeID()]
 	if from == 0 {
-		return tx.g.truncateNodeHistoryScopedAware(tx.scopeToken, id, 0)
+		return tx.g.store.TruncateNodeHistory(id, 0)
 	}
 	if tx.g.historyTrim != nil {
-		return tx.g.trimNodeHistoryFromScopedAware(tx.scopeToken, id, from)
+		return tx.g.historyTrim.TrimNodeHistoryFrom(id, from)
 	}
 	history, err := tx.g.copyNodeHistory(id)
 	if err != nil {
@@ -588,10 +527,10 @@ func (tx *GraphTx) removeCreatedNodeHistory(id types.NodeID) error {
 func (tx *GraphTx) removeCreatedRelHistory(id types.RelID) error {
 	from := tx.createdRelSet[id.SnowflakeID()]
 	if from == 0 {
-		return tx.g.truncateRelHistoryScopedAware(tx.scopeToken, id, 0)
+		return tx.g.store.TruncateRelHistory(id, 0)
 	}
 	if tx.g.historyTrim != nil {
-		return tx.g.trimRelHistoryFromScopedAware(tx.scopeToken, id, from)
+		return tx.g.historyTrim.TrimRelHistoryFrom(id, from)
 	}
 	history, err := tx.g.copyRelHistory(id)
 	if err != nil {
@@ -650,69 +589,24 @@ func (tx *GraphTx) unlockActiveCore() {
 	tx.mu.Unlock()
 }
 
-// usesSharedLock reports whether this tx's mutation methods can use the
-// shared c.mu.RLock instead of the legacy exclusive c.mu.Lock — true when
-// EITHER the token-routed mechanism is in use (tx.g.scopedChangeLog
-// != nil: routing is decided per-call by an explicit token argument, so
-// there is no shared divert flag a concurrent standalone write could ever
-// race) OR there is no legacy scope at all (tx.g.txLogScope == nil: nothing
-// to divert, change-log off or unsupported). False when the store is on
-// the legacy single-implicit-buffer SetLogDivert mechanism, which genuinely
-// needs the exclusive lock to stay correct — see lockActiveCoreWrite — and
-// when the graph holds a durable group's per-mutation flushes (c.flushHold):
-// the store-wide hold must not cover a concurrent standalone
-// mutation, whose SyncWrites flush is owed to its own caller.
+// usesSharedLock reports whether a tx mutation takes the shared lock, as a standalone one does: always
+// but under a durable group's flush hold, which must not cover a concurrent standalone mutation.
 func (tx *GraphTx) usesSharedLock() bool {
-	return tx.g.flushHold == nil && (tx.g.scopedChangeLog != nil || tx.g.txLogScope == nil)
+	return tx.g.flushHold == nil
 }
 
-// beginExclusiveWrite runs right after an exclusive mutation lock: legacy
-// change-log diversion on, the durable group's flush hold on.
+// beginExclusiveWrite runs right after an exclusive mutation lock: the durable group's flush hold on.
 func (tx *GraphTx) beginExclusiveWrite() {
-	if tx.g.scopedChangeLog == nil && tx.g.txLogScope != nil {
-		tx.g.txLogScope.SetLogDivert(true)
-	}
 	tx.g.holdGroupFlushes()
 }
 
 // endExclusiveWrite reverses beginExclusiveWrite before the lock is released.
 func (tx *GraphTx) endExclusiveWrite() {
 	tx.g.releaseGroupFlushes()
-	if tx.g.scopedChangeLog == nil && tx.g.txLogScope != nil {
-		tx.g.txLogScope.SetLogDivert(false)
-	}
 }
 
-// lockActiveCoreWrite is the MUTATION variant of lockActiveCore.
-//
-// Three mechanisms decide the lock (see usesSharedLock):
-//   - Token-routed (tx.g.scopedChangeLog != nil): this tx opened
-//     its OWN scope at BeginTx (tx.scopeToken) and every mutation method
-//     threads that token through doorCtx() to the *ScopedAware store
-//     wrappers, which route each record into the token's OWN buffer. Because
-//     routing is decided per-call by an explicit argument — never a shared
-//     flag — a concurrent standalone mutation (also c.mu.RLock) can never
-//     have its record misrouted into this tx's buffer, so a shared RLock is
-//     sufficient. So a change-log-enabled tx does not block concurrent
-//     standalone writers or concurrent-mode (Lanes:N) ingest for the duration
-//     of each mutation.
-//   - Legacy (tx.g.txLogScope != nil, scopedChangeLog nil — store doesn't
-//     implement the full scoped contract): takes c.mu.Lock (EXCLUSIVE)
-//     and turns on record diversion (SetLogDivert) — so for the duration of
-//     this single mutation no concurrent standalone mutation (which holds
-//     only c.mu.RLock) can run and have its own change-log record misrouted
-//     into this tx's single shared buffer.
-//   - Durable group flush hold (c.flushHold, Config.DurableCommit on a
-//     SyncWrites store): takes c.mu.Lock and holds the store's
-//     per-mutation flush for this mutation, so its writes wait for the
-//     commit's one DurableFlush instead of one synced flush each. The lock
-//     keeps every other mutation (whose SyncWrites flush is owed to its own
-//     caller) out of the hold.
-//
-// The lock is per-mutation (acquired+released around one mutation method),
-// NOT held for the tx lifetime, so in-tx reads (which take their own brief
-// lock) never deadlock against it. When there is no scope at all
-// it is exactly lockActiveCore either way.
+// lockActiveCoreWrite is lockActiveCore for one mutation: the shared lock, or the exclusive one with the
+// durable group's flush hold (usesSharedLock).
 func (tx *GraphTx) lockActiveCoreWrite() error {
 	if err := tx.lockActive(); err != nil {
 		return err
@@ -830,22 +724,9 @@ func (tx *GraphTx) Commit() error {
 		tx.g.mu.Unlock()
 		return err
 	}
-	// Emit the tx's buffered change-log records: mint their LSNs at commit time
-	// (so this committing tx orders after everything committed during its body and
-	// a rolled-back tx would have burned none) and co-commit them with the tx's
-	// pending data. AFTER persistRegistries so any label/rel-type token a record
-	// references is already durable. On error the tx is NOT marked done (its data
-	// is in pending but unlogged — not yet durable-as-committed); the caller can
-	// retry. The scope's own records remain buffered for the retry.
-	if tx.g.scopedChangeLog != nil {
-		lsn, err := tx.g.scopedChangeLog.CommitScopedLog(tx.scopeToken)
-		if err != nil {
-			tx.g.mu.Unlock()
-			return err
-		}
-		tx.committedLSN = lsn
-	} else if tx.g.txLogScope != nil {
-		lsn, err := tx.g.txLogScope.CommitLogScope()
+	// The records were written with their rows; the commit flushes them so the feed holds them on return.
+	if tx.writePathUsed {
+		lsn, err := tx.g.flushUnitLocked()
 		if err != nil {
 			tx.g.mu.Unlock()
 			return err
@@ -917,11 +798,8 @@ func (tx *GraphTx) registrySizes() [3]int {
 	return [3]int{tx.g.labels.Len(), tx.g.relTypes.Len(), tx.g.propKeys.Len()}
 }
 
-// CommittedLSN returns the MAX change-log LSN this transaction's commit assigned
-// — the exact commit-LSN for a read-your-writes write-bookmark, unaffected by
-// concurrent writers (unlike the global LastCommittedLSN head). Valid only AFTER
-// a successful Commit; 0 when the tx emitted no change-log records (no mutations,
-// or the change-log is disabled). Safe to read after Commit returns nil.
+// CommittedLSN returns the change feed's highest LSN when Commit returned, which holds every record of
+// the transaction; 0 for a transaction that wrote nothing or with the change log off.
 func (tx *GraphTx) CommittedLSN() uint64 {
 	tx.mu.Lock()
 	defer tx.mu.Unlock()
@@ -965,18 +843,11 @@ func (tx *GraphTx) Rollback() error {
 	tx.pendingEvents = nil
 
 	// A read-only transaction has no entity/history/registry state to undo.
-	// It still restores read counters to the BeginTx snapshot and closes the
-	// change-log scope so the transaction releases every lifecycle resource.
+	// It still restores read counters to the BeginTx snapshot.
 	// In particular, do not call restoreRegistries here: that performs durable
 	// registry writes and may reclaim unrelated concurrent allocations.
 	if !tx.writePathUsed {
 		tx.g.restoreOpCounters(tx.opSnapshot)
-		if tx.g.scopedChangeLog != nil {
-			return tx.g.scopedChangeLog.DiscardScopedLog(tx.scopeToken)
-		}
-		if tx.g.txLogScope != nil {
-			return tx.g.txLogScope.DiscardLogScope()
-		}
 		return nil
 	}
 
@@ -988,20 +859,6 @@ func (tx *GraphTx) Rollback() error {
 	// column merely for reading.
 	tx.g.asOfColumns.bump()
 
-	// Legacy mechanism only: keep change-log diversion ON across the reverse
-	// mutations below so their records ALSO land in the single shared scope
-	// buffer, then drop the whole buffer (forward + reverse) with
-	// DiscardLogScope before unlocking — a rolled-back tx emits NOTHING.
-	// Rollback holds c.mu.Lock, so no concurrent standalone mutation can run
-	// while diverted. The token-routed mechanism needs no divert
-	// flag at all: every reverse-mutation call below goes through the
-	// *ScopedAwareToken/*ScopedAware helpers (rollback_scoped.go), which
-	// route explicitly by tx.scopeToken — the SAME token the tx's forward
-	// mutations already used — so the reverse records land in the identical
-	// discardable buffer without needing exclusivity.
-	if tx.g.scopedChangeLog == nil && tx.g.txLogScope != nil {
-		tx.g.txLogScope.SetLogDivert(true)
-	}
 	// Durable group under SyncWrites: the restores below are held
 	// like the forward mutations and made durable together at the end; c.mu.Lock
 	// keeps every other mutation out of the hold. The defer releases it only
@@ -1049,7 +906,7 @@ func (tx *GraphTx) Rollback() error {
 	// 4. Restore updated relationships to pre-mutation snapshot (reverse order).
 	for i := len(tx.updatedRels) - 1; i >= 0; i-- {
 		snap := tx.updatedRels[i]
-		capture(tx.g.replaceRelationshipScopedAwareToken(tx.scopeToken, snap.prev))
+		capture(tx.g.store.ReplaceRelationship(snap.prev))
 		capture(tx.restoreRelSnapshotHistory(types.RelID(snap.id), snap))
 	}
 
@@ -1071,14 +928,14 @@ func (tx *GraphTx) Rollback() error {
 		// 6. Delete created relationships in reverse creation order.
 		for i := len(tx.createdRels) - 1; i >= 0; i-- {
 			rid := types.RelID(tx.createdRels[i])
-			capture(tx.g.undoRelationshipCreate(tx.scopeToken, rid))
+			capture(tx.g.undoRelationshipCreate(rid))
 			capture(tx.removeCreatedRelHistory(rid))
 		}
 
 		// 7. Delete created nodes in reverse creation order (cascade).
 		for i := len(tx.createdNodes) - 1; i >= 0; i-- {
 			nid := types.NodeID(tx.createdNodes[i])
-			capture(tx.g.deleteNodeCascadeScopedAware(tx.scopeToken, nid))
+			capture(tx.g.store.DeleteNodeCascade(nid))
 			capture(tx.removeCreatedNodeHistory(nid))
 		}
 	}()
@@ -1088,13 +945,6 @@ func (tx *GraphTx) Rollback() error {
 		tx.g.restoreOpCounters(tx.opSnapshot)
 	}
 
-	// Drop the buffered forward + reverse records. No LSN was burned, so the
-	// feed has no gap either way.
-	if tx.g.scopedChangeLog != nil {
-		capture(tx.g.scopedChangeLog.DiscardScopedLog(tx.scopeToken))
-	} else if tx.g.txLogScope != nil {
-		capture(tx.g.txLogScope.DiscardLogScope())
-	}
 	// Part of a held group can already be on disk (a standalone write's flush,
 	// the hold bound), so the restores must be too, as SyncWrites made them
 	// before the hold: one durable flush instead of one per restore.
@@ -1107,7 +957,7 @@ func (tx *GraphTx) Rollback() error {
 func (tx *GraphTx) restoreDeletedNodeRow(n *types.Node) error {
 	current, err := tx.g.getCurrentNode(n.ID())
 	if errors.Is(err, storepkg.ErrNodeNotFound) {
-		return tx.g.putNodeScopedAwareToken(tx.scopeToken, n)
+		return tx.g.store.PutNode(n)
 	} else if err != nil {
 		return err
 	}
@@ -1116,13 +966,13 @@ func (tx *GraphTx) restoreDeletedNodeRow(n *types.Node) error {
 			return err
 		}
 	}
-	return tx.g.replaceNodeScopedAwareToken(tx.scopeToken, n)
+	return tx.g.store.ReplaceNode(n)
 }
 
 func (tx *GraphTx) restoreDeletedRelRow(r *types.Relationship) error {
 	current, err := tx.g.getCurrentRelationship(r.ID())
 	if errors.Is(err, storepkg.ErrRelNotFound) {
-		return tx.g.putRelationshipScopedAwareToken(tx.scopeToken, r)
+		return tx.g.store.PutRelationship(r)
 	} else if errors.Is(err, storepkg.ErrSlotNotLocal) {
 		// A Model-A foreign-incoming stub (ADR-0010): its rel-ID slot is foreign, so
 		// a slot-routed point read fails closed and PutRelationship/ReplaceRelationship
@@ -1141,12 +991,12 @@ func (tx *GraphTx) restoreDeletedRelRow(r *types.Relationship) error {
 		return err
 	}
 	if !sameRelationshipIndexFields(current, r) {
-		if err := tx.g.deleteRelationshipScopedAware(tx.scopeToken, r.ID()); err != nil {
+		if err := tx.g.store.DeleteRelationship(r.ID()); err != nil {
 			return err
 		}
-		return tx.g.putRelationshipScopedAwareToken(tx.scopeToken, r)
+		return tx.g.store.PutRelationship(r)
 	}
-	return tx.g.replaceRelationshipScopedAwareToken(tx.scopeToken, r)
+	return tx.g.store.ReplaceRelationship(r)
 }
 
 func sameRelationshipIndexFields(a, b *types.Relationship) bool {
@@ -1194,7 +1044,7 @@ func (tx *GraphTx) restoreUpdatedNode(snap nodeSnapshot) error {
 			return err
 		}
 	}
-	return tx.g.replaceNodeScopedAwareToken(tx.scopeToken, snap.prev)
+	return tx.g.store.ReplaceNode(snap.prev)
 }
 
 func (tx *GraphTx) restoreNodeLabels(id types.NodeID, current, target *types.Node) error {
@@ -1215,7 +1065,7 @@ func (tx *GraphTx) restoreNodeLabels(id types.NodeID, current, target *types.Nod
 				if !next.AddLabelTokenRaw(targetPrimary) {
 					return fmt.Errorf("%w: transaction rollback could not add label token %d for node %d", storepkg.ErrInvalidStoreMutation, targetPrimary, id)
 				}
-				if err := tx.g.addNodeLabelTokenScopedAware(tx.scopeToken, id, targetPrimary, next); err != nil {
+				if err := tx.g.store.AddNodeLabelToken(id, targetPrimary, next); err != nil {
 					return err
 				}
 				working = next
@@ -1235,7 +1085,7 @@ func (tx *GraphTx) restoreNodeLabels(id types.NodeID, current, target *types.Nod
 			if !next.RemoveLabelTokenRaw(tok) {
 				return fmt.Errorf("%w: transaction rollback could not remove label token %d for node %d", storepkg.ErrInvalidStoreMutation, tok, id)
 			}
-			if err := tx.g.removeNodeLabelTokenScopedAware(tx.scopeToken, id, tok, next); err != nil {
+			if err := tx.g.store.RemoveNodeLabelToken(id, tok, next); err != nil {
 				return err
 			}
 			working = next
@@ -1247,7 +1097,7 @@ func (tx *GraphTx) restoreNodeLabels(id types.NodeID, current, target *types.Nod
 			if !next.AddLabelTokenRaw(targetLabels[prefix]) {
 				return fmt.Errorf("%w: transaction rollback could not add label token %d for node %d", storepkg.ErrInvalidStoreMutation, targetLabels[prefix], id)
 			}
-			if err := tx.g.addNodeLabelTokenScopedAware(tx.scopeToken, id, targetLabels[prefix], next); err != nil {
+			if err := tx.g.store.AddNodeLabelToken(id, targetLabels[prefix], next); err != nil {
 				return err
 			}
 			working = next
@@ -1266,7 +1116,7 @@ func (tx *GraphTx) restoreNodeLabels(id types.NodeID, current, target *types.Nod
 		if !next.RemoveLabelTokenRaw(tok) {
 			return fmt.Errorf("%w: transaction rollback could not remove label token %d for node %d", storepkg.ErrInvalidStoreMutation, tok, id)
 		}
-		if err := tx.g.removeNodeLabelTokenScopedAware(tx.scopeToken, id, tok, next); err != nil {
+		if err := tx.g.store.RemoveNodeLabelToken(id, tok, next); err != nil {
 			return err
 		}
 		working = next
@@ -1320,11 +1170,11 @@ func commonLabelPrefix(a, b []uint16) int {
 }
 
 func (tx *GraphTx) restoreNodeHistory(id types.NodeID, history []*types.Node) error {
-	if err := tx.g.truncateNodeHistoryScopedAware(tx.scopeToken, id, 0); err != nil {
+	if err := tx.g.store.TruncateNodeHistory(id, 0); err != nil {
 		return err
 	}
 	for _, n := range history {
-		if err := tx.g.putNodeVersionScopedAwareToken(tx.scopeToken, id, n.Version(), n); err != nil {
+		if err := tx.g.store.PutNodeVersion(id, n.Version(), n); err != nil {
 			return err
 		}
 	}
@@ -1332,11 +1182,11 @@ func (tx *GraphTx) restoreNodeHistory(id types.NodeID, history []*types.Node) er
 }
 
 func (tx *GraphTx) restoreRelHistory(id types.RelID, history []*types.Relationship) error {
-	if err := tx.g.truncateRelHistoryScopedAware(tx.scopeToken, id, 0); err != nil {
+	if err := tx.g.store.TruncateRelHistory(id, 0); err != nil {
 		return err
 	}
 	for _, r := range history {
-		if err := tx.g.putRelVersionScopedAwareToken(tx.scopeToken, id, r.Version(), r); err != nil {
+		if err := tx.g.store.PutRelVersion(id, r.Version(), r); err != nil {
 			return err
 		}
 	}
@@ -1390,11 +1240,11 @@ func (tx *GraphTx) restoreNodeHistoryFrom(id types.NodeID, from uint32, above []
 		}
 		return tx.restoreNodeHistory(id, append(nodeHistoryBeforeVersion(history, from), above...))
 	}
-	if err := tx.g.trimNodeHistoryFromScopedAware(tx.scopeToken, id, from); err != nil {
+	if err := tx.g.historyTrim.TrimNodeHistoryFrom(id, from); err != nil {
 		return err
 	}
 	for _, n := range above {
-		if err := tx.g.putNodeVersionScopedAwareToken(tx.scopeToken, id, n.Version(), n); err != nil {
+		if err := tx.g.store.PutNodeVersion(id, n.Version(), n); err != nil {
 			return err
 		}
 	}
@@ -1410,11 +1260,11 @@ func (tx *GraphTx) restoreRelHistoryFrom(id types.RelID, from uint32, above []*t
 		}
 		return tx.restoreRelHistory(id, append(relHistoryBeforeVersion(history, from), above...))
 	}
-	if err := tx.g.trimRelHistoryFromScopedAware(tx.scopeToken, id, from); err != nil {
+	if err := tx.g.historyTrim.TrimRelHistoryFrom(id, from); err != nil {
 		return err
 	}
 	for _, r := range above {
-		if err := tx.g.putRelVersionScopedAwareToken(tx.scopeToken, id, r.Version(), r); err != nil {
+		if err := tx.g.store.PutRelVersion(id, r.Version(), r); err != nil {
 			return err
 		}
 	}
@@ -1436,9 +1286,9 @@ func (tx *GraphTx) removeNodeTxRows(id types.NodeID, from, keepTo uint32) error 
 		return tx.restoreNodeHistory(id, keepPreTxRows(history, from, keepTo))
 	}
 	if keepTo <= from {
-		return tx.g.trimNodeHistoryFromScopedAware(tx.scopeToken, id, from)
+		return tx.g.historyTrim.TrimNodeHistoryFrom(id, from)
 	}
-	if err := tx.g.trimNodeHistoryFromScopedAware(tx.scopeToken, id, keepTo+1); err != nil {
+	if err := tx.g.historyTrim.TrimNodeHistoryFrom(id, keepTo+1); err != nil {
 		return err
 	}
 	if _, err := tx.g.getNodeVersion(id, from); errors.Is(err, storepkg.ErrVersionNotFound) {
@@ -1450,12 +1300,12 @@ func (tx *GraphTx) removeNodeTxRows(id types.NodeID, from, keepTo uint32) error 
 	if err != nil {
 		return err
 	}
-	if err := tx.g.trimNodeHistoryFromScopedAware(tx.scopeToken, id, from); err != nil {
+	if err := tx.g.historyTrim.TrimNodeHistoryFrom(id, from); err != nil {
 		return err
 	}
 	for _, n := range history {
 		if n.Version() > from {
-			if err := tx.g.putNodeVersionScopedAwareToken(tx.scopeToken, id, n.Version(), n); err != nil {
+			if err := tx.g.store.PutNodeVersion(id, n.Version(), n); err != nil {
 				return err
 			}
 		}
@@ -1473,9 +1323,9 @@ func (tx *GraphTx) removeRelTxRows(id types.RelID, from, keepTo uint32) error {
 		return tx.restoreRelHistory(id, keepPreTxRows(history, from, keepTo))
 	}
 	if keepTo <= from {
-		return tx.g.trimRelHistoryFromScopedAware(tx.scopeToken, id, from)
+		return tx.g.historyTrim.TrimRelHistoryFrom(id, from)
 	}
-	if err := tx.g.trimRelHistoryFromScopedAware(tx.scopeToken, id, keepTo+1); err != nil {
+	if err := tx.g.historyTrim.TrimRelHistoryFrom(id, keepTo+1); err != nil {
 		return err
 	}
 	if _, err := tx.g.getRelVersion(id, from); errors.Is(err, storepkg.ErrVersionNotFound) {
@@ -1487,12 +1337,12 @@ func (tx *GraphTx) removeRelTxRows(id types.RelID, from, keepTo uint32) error {
 	if err != nil {
 		return err
 	}
-	if err := tx.g.trimRelHistoryFromScopedAware(tx.scopeToken, id, from); err != nil {
+	if err := tx.g.historyTrim.TrimRelHistoryFrom(id, from); err != nil {
 		return err
 	}
 	for _, r := range history {
 		if r.Version() > from {
-			if err := tx.g.putRelVersionScopedAwareToken(tx.scopeToken, id, r.Version(), r); err != nil {
+			if err := tx.g.store.PutRelVersion(id, r.Version(), r); err != nil {
 				return err
 			}
 		}
@@ -1530,15 +1380,8 @@ func keepPreTxRows[T interface{ Version() uint32 }](history []T, from, keepTo ui
 // registry slot is a strictly better failure mode than a silently mis-labeled
 // entity.
 //
-// This is safe even with the change-log enabled BECAUSE the per-tx change-log
-// scope (store.TxChangeLogScope) discarded the tx's buffered records on
-// rollback — the rolled-back tx emitted NOTHING, so no durable feed record
-// references a token this function does end up de-allocating. (Before the
-// per-tx buffer existed, the tx body's puts emitted records in-backend
-// immediately, so de-allocating here poisoned the feed and stalled replicas —
-// hence registries had to stay append-only across rollback with the change-log
-// on; the append-only STOPGAP that guarded this is now superseded by
-// the buffer for the tx path.)
+// With the change log on the registries stay append-only, as for a batch and an import: the
+// transaction's records are in the feed and may name a token it interned.
 func (tx *GraphTx) restoreRegistries() error {
 	// registryMu additionally guards Close's final persistRegistries and the
 	// ingest sessions' declare-on-prepare path, which read the registry
@@ -1549,6 +1392,9 @@ func (tx *GraphTx) restoreRegistries() error {
 	// below observes a state consistent with those other readers.
 	tx.g.registryMu.Lock()
 	defer tx.g.registryMu.Unlock()
+	if tx.g.changeLogEnabled {
+		return tx.g.persistRegistries()
+	}
 
 	labelAllocated := newlyAllocatedNames(tx.labelSnapshot, tx.g.labels.ExportNames())
 	relTypeAllocated := newlyAllocatedNames(tx.relTypeSnapshot, tx.g.relTypes.ExportNames())

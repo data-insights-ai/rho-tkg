@@ -63,6 +63,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   stopped with `unknown replicated meta key`. Tests `TestChangeFeedUniqueKeyReplica`,
   `TestChangeFeedAppliesOldOwnerIndexRecord`.
 
+### Changed
+
+- **Every change writes its change record with its row, also inside a transaction or a batch (RHO-1015)** — `BeginTx`,
+  `Commit`, `Rollback` and `Batch.Execute` open no change-log scope: each door writes its record in the row's batch
+  with an LSN drawn at the mutation, on the shard that holds the row. A reader that has applied the records up to any
+  LSN equals the primary's store at that LSN; no feed read waits for a transaction or a batch to end, so a reader may
+  now read records of a transaction that is still open, and later the records that undo them. A rolled-back
+  transaction is in the feed: its records, then those of its restores (before: none). With the log on a rollback
+  keeps the tokens the transaction interned. A transaction's mutations take the shared graph lock on every store;
+  `Commit` and a batch's end flush the store. `GraphTx.CommittedLSN`, `Tx().RunWithLSN` and
+  `BatchResult.CommittedLSN` are the feed's highest LSN at the unit's end (before: the highest LSN the unit was
+  given), 0 for a unit that wrote nothing. Released defects this removes: on tiered a transaction's records came out
+  shard by shard and were lost when a day closed or moved inside it, a batch's at a cap close or a move; on sharded
+  in shard order; on every store a standalone write during an open transaction came out of the feed in commit order;
+  on badger, sharded and tiered a crash inside a transaction left rows without records. Tests
+  `TestChangeFeedClassTable` (106 cells: store, kind of write, event meanwhile; 49 red before),
+  `TestChangeFeedRollbackNewLabelKeepsToken`, `TestBatchExecute_ChangeLogFlushErrorSurfaced*`.
+
 ## [4.107.25] - 2026-11-30
 
 ### Added

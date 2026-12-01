@@ -172,7 +172,8 @@ properties are enforced at the finalized-state seam, not per door.
 - A crash before `Commit` can leave part of a transaction on disk, in every mode. `Config.DurableCommit` makes
   `Commit` return only after one durable flush of the whole group: durable on return, not atomic; tiered: the
   reference shard commits last (persistence.md, Durability).
-- The change-log is scoped: a rolled-back transaction emits no records.
+- The change log follows the rows: each mutation writes its record with its row, a rolled-back transaction leaves its
+  records and then those of its restores, and a feed reader may read records of a transaction or batch still open.
 
 Use `g.Batch()` when readers must never see a partial group; serialize writers yourself when a tx must not lose
 standalone writes. Isolated transactions are a v5 item.
@@ -502,8 +503,9 @@ order. Before, each ID took the move lock and pinned the reference shard, the ar
 `TestTieredLendSortedAgreesWithLend`, `TestTieredLendSortedOneCheckoutPerShard`,
 `TestTieredLendSortedHoldsOnePinAtATime`, `TestTieredLendSortedFillsTheCache`.
 
-**Change-log** (opt-in, `ChangeLog`): each backend writes one record per public mutation under a monotonic LSN in
-the same `WriteBatch` as the data, so log and data cannot diverge on a crash. `ChangeFeed` / `ExportSince` read it.
+**Change-log** (opt-in, `ChangeLog`): each backend writes one record per public mutation, inside a transaction or
+batch too, under an LSN drawn at the mutation in the same `WriteBatch` as the data, so log and data cannot diverge on
+a crash. `ChangeFeed` / `ExportSince` read it.
 
 **Replication.** A replica tails the primary's feed through `ApplyChange` / `ApplyChanges`, which reproduce the
 primary's rows byte for byte (never re-minting IDs or re-stamping metadata), verify every hash, flush, and only then

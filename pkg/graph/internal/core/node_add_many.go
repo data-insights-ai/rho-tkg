@@ -25,9 +25,7 @@ import (
 // is then nil. Unique constraints keep the batch: every constrained value is
 // checked before the write, and a value repeated within the call or held by
 // another node refuses the whole call with ErrUniqueViolation, nothing stored
-// and nothing claimed. Under a scoped write token the call runs AddNode's path
-// per element instead: an error stops at the failing element with the earlier
-// nodes kept (the transaction's rollback removes them).
+// and nothing claimed.
 //
 // An empty props creates nothing and returns (nil, nil).
 func (tx *GraphTx) AddNodes(labels []string, props []map[string]any) ([]*types.Node, error) {
@@ -36,7 +34,7 @@ func (tx *GraphTx) AddNodes(labels []string, props []map[string]any) ([]*types.N
 	}
 	defer tx.unlockActiveCoreWrite()
 
-	nodes, err := tx.g.addNodesInternal(tx.doorCtx(), labels, props)
+	nodes, err := tx.g.addNodesInternal(context.Background(), labels, props)
 	for _, n := range nodes {
 		tx.noteNodeCreateResultLocked(n)
 	}
@@ -51,9 +49,6 @@ func (c *Core) addNodesInternal(ctx context.Context, labels []string, props []ma
 	}
 	if len(props) == 0 {
 		return nil, nil
-	}
-	if !c.canBatchNodeCreates(ctx) {
-		return c.addNodesOneByOne(ctx, labels, props)
 	}
 	if err := c.validateNodeCreateLabels(labels); err != nil {
 		return nil, err
@@ -148,31 +143,6 @@ func (c *Core) addNodesInternal(ctx context.Context, labels []string, props []ma
 		return nodes, err
 	}
 	c.opNodeAdds.Add(int64(len(nodes)))
-	return nodes, nil
-}
-
-// canBatchNodeCreates reports whether a node create may skip the per-node
-// store write: no scoped write token routes the write. Unique constraints do
-// not stop the batch (enforceUniqueForNodes, BATCHADD).
-func (c *Core) canBatchNodeCreates(ctx context.Context) bool {
-	if token, ok := scopeTokenFrom(ctx); ok && token != 0 {
-		return false
-	}
-	return true
-}
-
-// addNodesOneByOne is AddNodes' per-node path (see AddNodes).
-func (c *Core) addNodesOneByOne(ctx context.Context, labels []string, props []map[string]any) ([]*types.Node, error) {
-	nodes := make([]*types.Node, 0, len(props))
-	for _, p := range props {
-		n, err := c.addNodeInternal(ctx, labels, p)
-		if n != nil {
-			nodes = append(nodes, n)
-		}
-		if err != nil {
-			return nodes, err
-		}
-	}
 	return nodes, nil
 }
 

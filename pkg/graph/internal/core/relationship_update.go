@@ -290,21 +290,7 @@ func (c *Core) updateRelationshipPreparedInternal(ctx context.Context, id types.
 	}
 
 	// Atomic replace + history — single store call prevents orphaned history
-	// entries. Routes through the scoped sibling when ctx carries a
-	// scoped change-log token and the store supports it — mirrors
-	// putGeneratedNode's routing pattern. FOUNDATION ONLY: nothing constructs a
-	// token-carrying ctx yet (see scope_token.go), so this branch is currently
-	// always dead in production.
-	if token, ok := scopeTokenFrom(ctx); ok && token != 0 {
-		if scoped, ok := c.store.(storepkg.ScopedReplaceCapability); ok {
-			if err := scoped.ReplaceRelWithHistoryScoped(current, prevVersion, prevState, token); err != nil {
-				return nil, false, err
-			}
-			c.relHeadAfterSupersede(id, headBefore, current, now)
-			c.opRelUpdates.Add(1)
-			return current, true, nil
-		}
-	}
+	// entries.
 	if err := c.store.ReplaceRelWithHistory(current, prevVersion, prevState); err != nil {
 		return nil, false, err
 	}

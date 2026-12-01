@@ -46,7 +46,7 @@ func (c *Core) deletePartialRelationshipForRollback(r *types.Relationship) error
 	if r == nil {
 		return storepkg.ErrRelNotFound
 	}
-	return c.undoRelationshipCreate(0, r.ID())
+	return c.undoRelationshipCreate(r.ID())
 }
 
 // =============================================================================

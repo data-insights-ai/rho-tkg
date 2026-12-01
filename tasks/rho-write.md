@@ -230,7 +230,7 @@ relationship of the type, read the column; asserts exactly the new relationship.
 - area: RHO
 - kind: fix
 - provides: CORRECT
-- state: designed; build next
+- state: building
 - release: next (a patch, the maintainer's word)
 - owner: the coordinating session
 - depends: -
@@ -242,8 +242,8 @@ relationship of the type, read the column; asserts exactly the new relationship.
 The change feed is the graph's own account of its changes. The promise:
 
 - Every row change writes its record in the same batch as the row, with an LSN drawn when the row is written.
-- A reader that applies the records in LSN order has the primary's graph whenever it has read up to a point where
-  no transaction or batch is open.
+- A reader that has applied the records up to any LSN equals the primary's store at that LSN, also inside an open
+  transaction or batch. No read of the feed waits for a transaction or a batch to end.
 - A rolled-back transaction is in the feed: its changes, then the changes that undo them (the maintainer's
   decision: hiding them was a defect).
 
@@ -280,8 +280,8 @@ The change feed is the graph's own account of its changes. The promise:
   from the first record this version writes.
 - `GraphTx.CommittedLSN` and `BatchResult.CommittedLSN` become the highest LSN at the unit's end; 0 for a unit that
   wrote nothing.
-- Open decision of the maintainer's: whether a feed read stops below an open transaction or batch (the prototype's
-  reader bound), or reads straight through it. Default until decided: the bound is not built.
+- No feed read is bound by an open transaction or batch (the maintainer's decision). A consumer that wants whole
+  units reads up to `CommittedLSN`.
 - The earlier attempts (records carried to the commit; one store-wide list minted on the reference shard) are not on
   this branch and no code of them is kept.
 
@@ -298,6 +298,9 @@ The change feed is the graph's own account of its changes. The promise:
   a follower pulling, short idle close and a cap of one cold day on tiered.
 - A tiered store with a unique key gives a feed a replica applies; a log that holds the old record is applied too.
 - A rolled-back new label keeps its token.
+- A reader inside an open transaction equals the primary after every mutation, for a commit and for a rollback.
+- A delta export after a commit, after a rollback, after a rollback that overwrote a standalone write, and one cut
+  inside an open transaction and continued after it.
 - A store written by v4.107.25 opens, gives an equal replica and is written on; v4.107.25 reads a store this
   version wrote.
 - The tests that pin the two scopes are replaced by the table's rows.

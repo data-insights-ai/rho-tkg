@@ -7,9 +7,8 @@ import (
 	graphpkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph"
 )
 
-// TestTxRunWithLSN proves the transactional commit-LSN: RunWithLSN returns the
-// exact max LSN this tx's commit assigned — a read-your-writes write-bookmark
-// that is monotonic across commits and never exceeds the durable head.
+// TestTxRunWithLSN: RunWithLSN returns the feed's highest LSN at the commit, a
+// read-your-writes bookmark that grows across commits and never exceeds the durable head.
 func TestTxRunWithLSN(t *testing.T) {
 	g, err := graphpkg.New(graphpkg.Config{SnowflakeNodeID: 1, BadgerInMemory: true, ChangeLog: true})
 	if err != nil {

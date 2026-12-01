@@ -406,6 +406,21 @@ func (c *Core) appliedLSNLocked() (uint64, error) {
 // backend does not (nothing to flush — it is non-durable by design).
 type storeFlusher interface{ Flush() error }
 
+// flushUnitLocked ends a transaction or batch: with the change log on it flushes the store, so the unit's
+// records are in the feed, and answers the feed's highest LSN; 0 with the log off. Caller holds c.mu.Lock.
+func (c *Core) flushUnitLocked() (uint64, error) {
+	if !c.changeLogEnabled {
+		return 0, nil
+	}
+	if err := c.flushStoreLocked(); err != nil {
+		return 0, err
+	}
+	if c.changeFeed == nil {
+		return 0, nil
+	}
+	return c.changeFeed.LastCommittedLSN()
+}
+
 // flushStoreLocked drains any buffered writes to the backend so applied data is
 // durable before the replica watermark advances. No-op on a backend without a
 // buffer (memory). Caller holds c.mu.

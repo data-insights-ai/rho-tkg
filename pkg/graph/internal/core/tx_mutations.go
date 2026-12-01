@@ -28,7 +28,7 @@ func (tx *GraphTx) AddNode(labels []string, props map[string]any) (*types.Node, 
 	}
 	defer tx.unlockActiveCoreWrite()
 
-	n, err := tx.g.addNodeInternal(tx.doorCtx(), labels, props)
+	n, err := tx.g.addNodeInternal(context.Background(), labels, props)
 	tx.noteNodeCreateResultLocked(n)
 	if err != nil {
 		return n, err
@@ -46,7 +46,7 @@ func (tx *GraphTx) AddRelationship(typeName string, startNode, endNode *types.No
 	}
 	defer tx.unlockActiveCoreWrite()
 
-	r, err := tx.g.addRelationshipInternal(tx.doorCtx(), typeName, startNode, endNode, props)
+	r, err := tx.g.addRelationshipInternal(context.Background(), typeName, startNode, endNode, props)
 	tx.noteRelCreateResultLocked(r)
 	if err != nil {
 		return r, err
@@ -64,7 +64,7 @@ func (tx *GraphTx) AddRelationshipByID(typeName string, startID, endID types.Nod
 	}
 	defer tx.unlockActiveCoreWrite()
 
-	r, err := tx.g.addRelationshipByIDInternal(tx.doorCtx(), typeName, startID, endID, props, placeAtValid)
+	r, err := tx.g.addRelationshipByIDInternal(context.Background(), typeName, startID, endID, props, placeAtValid)
 	tx.noteRelCreateResultLocked(r)
 	if err != nil {
 		return r, err
@@ -84,7 +84,7 @@ func (tx *GraphTx) AddRelationshipByIDIfAbsent(typeName string, startID, endID t
 	}
 	defer tx.unlockActiveCoreWrite()
 
-	r, created, err := tx.g.addRelationshipByIDIfAbsentInternal(tx.doorCtx(), typeName, startID, endID, props)
+	r, created, err := tx.g.addRelationshipByIDIfAbsentInternal(context.Background(), typeName, startID, endID, props)
 	if created && r != nil {
 		tx.noteRelCreateResultLocked(r)
 	}
@@ -109,7 +109,7 @@ func (tx *GraphTx) ImportNodeWithID(ctx context.Context, id types.NodeID, labels
 		}
 	}
 
-	n, err := tx.g.importNodeWithIDInternal(tx.doorCtxFrom(ctx), id, labels, props)
+	n, err := tx.g.importNodeWithIDInternal(ctx, id, labels, props)
 	tx.noteNodeCreateResultLocked(n)
 	if err != nil {
 		return n, err
@@ -132,7 +132,7 @@ func (tx *GraphTx) ImportRelationshipWithID(ctx context.Context, id types.RelID,
 		}
 	}
 
-	r, err := tx.g.importRelWithIDInternal(tx.doorCtxFrom(ctx), id, typeName, startNode, endNode, props)
+	r, err := tx.g.importRelWithIDInternal(ctx, id, typeName, startNode, endNode, props)
 	tx.noteRelCreateResultLocked(r)
 	if err != nil {
 		return r, err
@@ -240,7 +240,7 @@ func (tx *GraphTx) updateNodeAt(id types.NodeID, updates map[string]any, at type
 		}
 	}
 
-	n, mutated, err := tx.g.updateNodePreparedInternal(tx.doorCtx(), id, prov, tmp, preparedUpdates)
+	n, mutated, err := tx.g.updateNodePreparedInternal(context.Background(), id, prov, tmp, preparedUpdates)
 	if err == nil && mutated {
 		tx.g.publishEventNow(eventspkg.EventNodeUpdate, types.EntityID(id), eventspkg.PriorityNormal)
 	}
@@ -292,7 +292,7 @@ func (tx *GraphTx) UpdateRelationship(id types.RelID, updates map[string]any) (*
 		}
 	}
 
-	r, mutated, err := tx.g.updateRelationshipPreparedInternal(tx.doorCtx(), id, prov, tmp, preparedUpdates)
+	r, mutated, err := tx.g.updateRelationshipPreparedInternal(context.Background(), id, prov, tmp, preparedUpdates)
 	if err == nil && mutated {
 		tx.g.publishEventNow(eventspkg.EventRelUpdate, types.EntityID(id), eventspkg.PriorityNormal)
 	}
@@ -325,7 +325,7 @@ func (tx *GraphTx) setNodeVersionIntervalLocked(id types.NodeID, validFrom, vali
 		return nil, err
 	}
 
-	n, err := tx.g.cascadeNodeVersionInterval(tx.doorCtx(), id, validFrom, validTo, props, at)
+	n, err := tx.g.cascadeNodeVersionInterval(context.Background(), id, validFrom, validTo, props, at)
 	if err == nil && n != nil {
 		tx.g.publishEventNow(eventspkg.EventNodeUpdate, types.EntityID(id), eventspkg.PriorityNormal)
 	}
@@ -353,7 +353,7 @@ func (tx *GraphTx) setRelVersionIntervalLocked(id types.RelID, validFrom, validT
 		return nil, err
 	}
 
-	r, err := tx.g.cascadeRelVersionInterval(tx.doorCtx(), id, validFrom, validTo, props, at)
+	r, err := tx.g.cascadeRelVersionInterval(context.Background(), id, validFrom, validTo, props, at)
 	if err == nil && r != nil {
 		tx.g.publishEventNow(eventspkg.EventRelUpdate, types.EntityID(id), eventspkg.PriorityNormal)
 	}
@@ -461,7 +461,7 @@ func (tx *GraphTx) deleteNodeAt(id types.NodeID, spec tombstoneSpec) error {
 	}
 
 	// Perform the actual deletion (internal — tx already holds c.mu.Lock).
-	cascadeRelIDs, err := tx.g.deleteNodeInternal(tx.doorCtx(), id, spec)
+	cascadeRelIDs, err := tx.g.deleteNodeInternal(context.Background(), id, spec)
 	if err != nil {
 		return err
 	}
@@ -514,7 +514,7 @@ func (tx *GraphTx) deleteRelationshipAtLocked(id types.RelID, spec tombstoneSpec
 	relSnap.rel = rel.DeepCopy()
 
 	// Perform the actual deletion (internal — tx already holds c.mu.Lock).
-	if err := tx.g.deleteRelationshipInternal(tx.doorCtx(), id, spec); err != nil {
+	if err := tx.g.deleteRelationshipInternal(context.Background(), id, spec); err != nil {
 		return err
 	}
 
@@ -631,7 +631,7 @@ func (tx *GraphTx) UpdateRelationshipWithTx(id types.RelID, updates map[string]a
 	if err := tx.snapshotRelLocked(id.SnowflakeID()); err != nil {
 		return nil, err
 	}
-	r, mutated, err := tx.g.updateRelationshipPreparedInternal(tx.doorCtx(), id, prov, tmp, preparedUpdates)
+	r, mutated, err := tx.g.updateRelationshipPreparedInternal(context.Background(), id, prov, tmp, preparedUpdates)
 	if err == nil && mutated {
 		tx.g.publishEventNow(eventspkg.EventRelUpdate, types.EntityID(id), eventspkg.PriorityNormal)
 	}
@@ -824,7 +824,7 @@ func (tx *GraphTx) AddNodeLabel(id types.NodeID, label string) error {
 		return err
 	}
 
-	mutated, err := tx.g.addNodeLabelInternal(tx.doorCtx(), id, label)
+	mutated, err := tx.g.addNodeLabelInternal(context.Background(), id, label)
 	if err != nil {
 		return err
 	}
@@ -861,7 +861,7 @@ func (tx *GraphTx) RemoveNodeLabel(id types.NodeID, label string) error {
 		return err
 	}
 
-	if err := tx.g.removeNodeLabelInternal(tx.doorCtx(), id, label); err != nil {
+	if err := tx.g.removeNodeLabelInternal(context.Background(), id, label); err != nil {
 		return err
 	}
 
@@ -924,7 +924,7 @@ func (tx *GraphTx) AddRelationshipByIDAtClock(typeName string, startID, endID ty
 		return nil, err
 	}
 	defer tx.unlockActiveCoreWrite()
-	r, err := tx.g.addRelationshipByIDInternal(tx.doorCtx(), typeName, startID, endID, props, placeAtClock)
+	r, err := tx.g.addRelationshipByIDInternal(context.Background(), typeName, startID, endID, props, placeAtClock)
 	tx.noteRelCreateResultLocked(r)
 	return r, err
 }

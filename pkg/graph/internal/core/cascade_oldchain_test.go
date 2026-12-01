@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"testing"
 
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
@@ -11,7 +10,7 @@ import (
 // numbered the resumption FIRST and its pieces above it, all with one TxFrom,
 // and copied the source row's TxTo onto the resumption. These
 // fixtures write rows in exactly that shape through the store doors
-// (put*VersionScopedAware / replace*ScopedAware), then read them with today's
+// (Put*Version / Replace*), then read them with today's
 // code on every backend, node and relationship. Catches an as-of rule that
 // answers a same-write piece instead of the row that took the slot (shape A:
 // NodeAsOf(now) must equal Get, as before), and a tombstone walk that stops at
@@ -23,7 +22,6 @@ import (
 // the new current row (replace).
 func (e *ccEnt) oldRow(id int64, v uint32, tm types.TemporalMetadata, x int64, asCurrent bool) {
 	e.t.Helper()
-	ctx := context.Background()
 	if e.rel {
 		cur, err := e.g.getCurrentRelationship(types.RelID(id))
 		if err != nil {
@@ -37,9 +35,9 @@ func (e *ccEnt) oldRow(id int64, v uint32, tm types.TemporalMetadata, x int64, a
 			e.t.Fatal(err)
 		}
 		if asCurrent {
-			err = e.g.replaceRelationshipScopedAware(ctx, row)
+			err = e.g.store.ReplaceRelationship(row)
 		} else {
-			err = e.g.putRelVersionScopedAware(ctx, types.RelID(id), v, row)
+			err = e.g.store.PutRelVersion(types.RelID(id), v, row)
 		}
 		if err != nil {
 			e.t.Fatalf("write old rel row v%d: %v", v, err)
@@ -58,9 +56,9 @@ func (e *ccEnt) oldRow(id int64, v uint32, tm types.TemporalMetadata, x int64, a
 		e.t.Fatal(err)
 	}
 	if asCurrent {
-		err = e.g.replaceNodeScopedAware(ctx, row)
+		err = e.g.store.ReplaceNode(row)
 	} else {
-		err = e.g.putNodeVersionScopedAware(ctx, types.NodeID(id), v, row)
+		err = e.g.store.PutNodeVersion(types.NodeID(id), v, row)
 	}
 	if err != nil {
 		e.t.Fatalf("write old node row v%d: %v", v, err)

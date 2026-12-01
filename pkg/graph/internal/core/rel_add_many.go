@@ -35,8 +35,7 @@ type RelCreate struct {
 // or an endpoint without a current row returns it before an ID is minted, and
 // a failed store write removes the relationships it may have written; the
 // returned slice is then nil. Where a relationship needs a per-relationship
-// check the batch cannot make (temporal constraints are configured, or the
-// transaction runs under a scoped write token), the call runs
+// check the batch cannot make (temporal constraints are configured), the call runs
 // AddRelationshipByID's path per element instead: same results, none of the
 // saving, and an error stops at the failing element with the earlier
 // relationships kept (the transaction's rollback removes them).
@@ -48,7 +47,7 @@ func (tx *GraphTx) AddRelationships(typeName string, rels []RelCreate) ([]*types
 	}
 	defer tx.unlockActiveCoreWrite()
 
-	created, err := tx.g.addRelationshipsInternal(tx.doorCtx(), typeName, rels)
+	created, err := tx.g.addRelationshipsInternal(context.Background(), typeName, rels)
 	for _, r := range created {
 		tx.noteRelCreateResultLocked(r)
 	}
@@ -57,13 +56,9 @@ func (tx *GraphTx) AddRelationships(typeName string, rels []RelCreate) ([]*types
 
 // canBatchRelCreates reports whether a relationship create may skip the
 // per-relationship kernel: no temporal constraint needs the live endpoints
-// checked against each relationship, and no scoped write token routes the
-// write.
-func (c *Core) canBatchRelCreates(ctx context.Context) bool {
+// checked against each relationship.
+func (c *Core) canBatchRelCreates() bool {
 	if c.constraints.Len() > 0 {
-		return false
-	}
-	if token, ok := scopeTokenFrom(ctx); ok && token != 0 {
 		return false
 	}
 	return true
@@ -78,7 +73,7 @@ func (c *Core) addRelationshipsInternal(ctx context.Context, typeName string, re
 	if len(rels) == 0 {
 		return nil, nil
 	}
-	if !c.canBatchRelCreates(ctx) {
+	if !c.canBatchRelCreates() {
 		return c.addRelationshipsOneByOne(ctx, typeName, rels)
 	}
 

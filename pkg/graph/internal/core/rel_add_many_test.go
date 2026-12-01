@@ -202,34 +202,11 @@ func TestAddRelationshipsInternalPanic(t *testing.T) {
 	}
 }
 
-// Under a scoped write token or with temporal constraints every relationship
-// takes the single create path; a cancelled context creates nothing; the
-// per-element path keeps the earlier relationships when a later one fails.
-func TestAddRelationshipsInternalScopedAndCancelled(t *testing.T) {
+// A cancelled context creates nothing.
+func TestAddRelationshipsInternalCancelled(t *testing.T) {
 	t.Parallel()
 	g := newTxTestGraph(t)
 	ids := addRelsEndpoints(t, g, 3)
-	ctx := withScopeToken(context.Background(), 7)
-	if g.canBatchRelCreates(ctx) {
-		t.Fatal("a scoped write must not batch")
-	}
-	if !g.canBatchRelCreates(context.Background()) {
-		t.Fatal("a plain write without constraints batches")
-	}
-	var got int
-	if _, err := g.runUnderRLock(func() {
-		created, err := g.addRelationshipsInternal(ctx, "S", addRelsSpecs(ids, 3))
-		if err != nil {
-			t.Errorf("scoped AddRelationships: %v", err)
-		}
-		got = len(created)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got != 3 || relCount(t, g) != 3 {
-		t.Fatalf("scoped path created %d (store %d), want 3", got, relCount(t, g))
-	}
-
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := g.runUnderRLock(func() {
@@ -240,18 +217,8 @@ func TestAddRelationshipsInternalScopedAndCancelled(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n := relCount(t, g); n != 3 {
-		t.Fatalf("%d relationships after the cancelled call, want 3", n)
-	}
-	if _, err := g.runUnderRLock(func() {
-		specs := addRelsSpecs(ids, 2)
-		specs[1].Props = map[string]any{"x": struct{}{}}
-		created, err := g.addRelationshipsInternal(ctx, "S", specs)
-		if err == nil || len(created) != 1 {
-			t.Errorf("per-element path with a bad second element: %d rels, %v; want the first and an error", len(created), err)
-		}
-	}); err != nil {
-		t.Fatal(err)
+	if n := relCount(t, g); n != 0 {
+		t.Fatalf("%d relationships after the cancelled call, want 0", n)
 	}
 }
 

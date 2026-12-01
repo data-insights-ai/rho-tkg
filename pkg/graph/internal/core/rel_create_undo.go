@@ -14,35 +14,24 @@ import (
 // store without them is undone by DeleteRelationship (sound: an extra
 // candidate per endpoint).
 
-// undoRelationshipCreate removes id whose create is undone; token routes the
-// change-log record as deleteRelationshipScopedAware does.
-func (c *Core) undoRelationshipCreate(token uint64, id types.RelID) error {
-	if token != 0 && c.scopedChangeLog != nil {
-		if c.scopedRelCreateUndo != nil {
-			return c.scopedRelCreateUndo.UndoRelationshipCreateScoped(id, token)
-		}
-		return c.scopedChangeLog.DeleteRelationshipScoped(id, token)
-	}
+// undoRelationshipCreate removes id whose create is undone.
+func (c *Core) undoRelationshipCreate(id types.RelID) error {
 	if c.relCreateUndo != nil {
 		return c.relCreateUndo.UndoRelationshipCreate(id)
 	}
 	return c.store.DeleteRelationship(id)
 }
 
-// relCreateUndoCapabilities resolves both undo doors. A wrapper that only
-// inherits them from an embedded native store does not get them: its own
+// relCreateUndoCapability resolves the undo door. A wrapper that only
+// inherits it from an embedded native store does not get it: its own
 // DeleteRelationship (a fault or policy hook) stays the undo door.
-func relCreateUndoCapabilities(store storepkg.MandatoryStore) (storepkg.RelCreateUndoCapability, storepkg.ScopedRelCreateUndoCapability) {
+func relCreateUndoCapability(store storepkg.MandatoryStore) storepkg.RelCreateUndoCapability {
 	plain, _ := store.(storepkg.RelCreateUndoCapability)
-	scoped, _ := store.(storepkg.ScopedRelCreateUndoCapability)
 	if isExactNativeStore(store) {
-		return plain, scoped
+		return plain
 	}
 	if plain != nil && embedsNativeCapability(store, reflect.TypeOf((*storepkg.RelCreateUndoCapability)(nil)).Elem(), "UndoRelationshipCreate") {
 		plain = nil
 	}
-	if scoped != nil && embedsNativeCapability(store, reflect.TypeOf((*storepkg.ScopedRelCreateUndoCapability)(nil)).Elem(), "UndoRelationshipCreateScoped") {
-		scoped = nil
-	}
-	return plain, scoped
+	return plain
 }

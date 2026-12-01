@@ -98,8 +98,7 @@ type Core struct {
 	filteredVector      storepkg.FilteredVectorSearchCapability
 	vectorIndexOptions  storepkg.VectorIndexOptionsCapability
 	depthHistory        storepkg.DepthHistoryIterationCapability
-	relCreateUndo       storepkg.RelCreateUndoCapability       // undoRelationshipCreate
-	scopedRelCreateUndo storepkg.ScopedRelCreateUndoCapability // undoRelationshipCreate
+	relCreateUndo       storepkg.RelCreateUndoCapability // undoRelationshipCreate
 	// exAdj is the store's ex-adjacency once it covers every
 	// relationship (backfillExAdjacencyBestEffort); nil = the adjacency doors
 	// fold every relationship with history instead (forEachRelExAdjacentID).
@@ -263,22 +262,6 @@ type Core struct {
 	changeFeed       storepkg.ChangeFeedCapability
 	changeLogDrop    storepkg.ChangeLogDropCapability // nil when the backend's log cannot be dropped (disk backends)
 	changeLogEnabled bool                             // store's change-log actually on (records emitted)
-	txLogScope       storepkg.TxChangeLogScope        // per-tx record buffer (nil when off / unsupported)
-	// scopedChangeLog — the token-routed multi-scope mechanism.
-	// Set ONLY when the store implements the FULL storepkg.ScopedTxCapability
-	// (every door's Scoped sibling AND ScopedTxChangeLog together) — partial
-	// support is deliberately never granted the fast path, see
-	// ScopedTxCapability's doc comment. When non-nil, GraphTx uses this
-	// INSTEAD of txLogScope: BeginTx opens a per-tx token via BeginScopedLog,
-	// every tx mutation method threads that token through ctx (scopeTokenFrom)
-	// so the *ScopedAware store wrappers route each record into the token's
-	// own buffer, and lockActiveCoreWrite takes only a shared RLock — the
-	// token-keyed routing (not a single shared divert flag) is what makes the
-	// exclusive lock unnecessary. txLogScope and its SetLogDivert mechanism
-	// stay completely unused for a GraphTx once this is set (BatchBuilder.
-	// Execute is unaffected either way — it still uses txLogScope always,
-	// out of scope for this flip).
-	scopedChangeLog storepkg.ScopedTxCapability
 	// Metadata facet (ADR-0003) — durable arbitrary-KV + atomic history
 	// compaction. Both are bare optional capabilities: the store is fixed after
 	// New, so a nil handle means the store declines the capability.
@@ -1990,35 +1973,6 @@ func changeLogStatusEnabled(store storepkg.MandatoryStore) bool {
 	return ok && s.ChangeLogEnabled()
 }
 
-// txChangeLogScope resolves the per-tx change-log buffer capability. Returns nil
-// when the change-log is off or the backend does not implement it (tiered) — the
-// core then emits records eagerly as before. Resolving it only when enabled keeps
-// the tx/batch paths zero-cost on a non-change-log graph.
-func txChangeLogScope(store storepkg.MandatoryStore, enabled bool) storepkg.TxChangeLogScope {
-	if !enabled {
-		return nil
-	}
-	s, _ := store.(storepkg.TxChangeLogScope)
-	return s
-}
-
-// scopedTxCapability resolves the token-routed multi-scope
-// capability. Unlike txChangeLogScope, this does NOT gate on the change-log
-// being enabled: BeginScopedLog itself returns (0, nil) when the log is off,
-// so scopeToken stays 0 for every tx and every *ScopedAware wrapper falls
-// through to its plain unscoped door — exactly the existing "log disabled"
-// behavior — while lockActiveCoreWrite still safely uses the shared RLock
-// (there is nothing to divert either way). Gating on the FULL
-// storepkg.ScopedTxCapability interface (not just ScopedTxChangeLog) is
-// deliberate: a store implementing the scope mechanism but missing even one
-// door's Scoped sibling must never be granted the fast path, or that one
-// door's *ScopedAware fallback could leak a record into the eager feed
-// before a possible rollback. See ScopedTxCapability's doc comment.
-func scopedTxCapability(store storepkg.MandatoryStore) storepkg.ScopedTxCapability {
-	s, _ := store.(storepkg.ScopedTxCapability)
-	return s
-}
-
 func nativeAdjacencyReadsValidateNodeExistence(store storepkg.MandatoryStore) bool {
 	switch store.(type) {
 	case *memory.Store, *badger.Store, *tiered.Store:
@@ -2381,12 +2335,10 @@ func New(config Config) (*Core, error) {
 	c.filteredVector = filteredVectorSearchCapability(store)
 	c.vectorIndexOptions = vectorIndexOptionsCapability(store)
 	c.depthHistory = depthHistoryIterationCapability(store)
-	c.relCreateUndo, c.scopedRelCreateUndo = relCreateUndoCapabilities(store)
+	c.relCreateUndo = relCreateUndoCapability(store)
 	c.changeFeed = changeFeedCapability(store)
 	c.changeLogDrop = changeLogDropCapability(store, c.changeFeed)
 	c.changeLogEnabled = changeLogStatusEnabled(store)
-	c.txLogScope = txChangeLogScope(store, c.changeLogEnabled)
-	c.scopedChangeLog = scopedTxCapability(store)
 	c.labelTxMembers = labelTxMembershipCapability(store)
 	c.relTypeTxMembers = relTypeTxMembershipCapability(store)
 	c.labelTxLookup = labelTxMemberLookupCapability(store)

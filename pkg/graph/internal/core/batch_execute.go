@@ -81,27 +81,6 @@ func (b *BatchBuilder) Execute() (*BatchResult, error) {
 	var batchEvents []eventspkg.Event
 	b.g.txEventBuffer = &batchEvents
 
-	// Open the per-tx change-log scope for the batch (it holds c.mu.Lock + c.txMu
-	// for the whole Execute, so diversion can stay ON the whole time — no concurrent
-	// standalone mutation can run). Unlike a tx, a partially-failed batch KEEPS its
-	// successful ops, so the scope is COMMITTED at the end (success or partial
-	// failure); the failed-op create+delete churn (from deletePartialBatchNodes
-	// cleanup) converges on a replica. The append-only token stopgap is kept for the
-	// batch (its records are emitted), so de-allocated tokens are never poisoned.
-	scopeOpen := false
-	scopeCommitted := false
-	if b.g.txLogScope != nil {
-		if err := b.g.txLogScope.BeginLogScope(); err != nil {
-			b.g.txEventBuffer = nil
-			b.g.mu.Unlock()
-			b.g.txMu.Unlock()
-			b.mu.Unlock()
-			return nil, err
-		}
-		b.g.txLogScope.SetLogDivert(true)
-		scopeOpen = true
-	}
-
 	// Group commit (strong-mode applier only): hold the store's per-mutation
 	// flushes for the whole exclusive-lock window and commit once at the end.
 	var groupStore storepkg.GroupCommitCapability
@@ -111,11 +90,6 @@ func (b *BatchBuilder) Execute() (*BatchResult, error) {
 	builderUnlocked := false
 	defer func() {
 		if !unlocked {
-			// Early-return / panic path: the scope was opened but not committed —
-			// drop it so a later batch/tx can open a fresh one (nothing emitted).
-			if scopeOpen && !scopeCommitted {
-				_ = b.g.txLogScope.DiscardLogScope()
-			}
 			b.g.txEventBuffer = nil
 			b.g.mu.Unlock()
 			b.g.txMu.Unlock()
@@ -663,27 +637,6 @@ func (b *BatchBuilder) Execute() (*BatchResult, error) {
 
 	result.Duration = time.Since(start)
 
-	// Commit the batch's change-log records: mint their LSNs at commit time and
-	// co-commit them. Always commit (even on partial failure) because the batch
-	// KEEPS its successful ops — discarding would lose records for committed data
-	// and diverge a replica. A CommitLogScope error leaves committed-but-unlogged
-	// data (documented residual) — ALWAYS surfaced as an additional batch error,
-	// even when per-op failures already occurred: a replica-divergence risk is
-	// not something a caller should ever have silently swallowed just because
-	// something else also failed in the same batch (the previous
-	// `result.Failed == 0` guard dropped exactly this error whenever it mattered
-	// most, i.e. an already-partially-failed batch whose surviving ops are now
-	// also unlogged).
-	if scopeOpen {
-		lsn, err := b.g.txLogScope.CommitLogScope()
-		if err != nil {
-			result.Errors = append(result.Errors, BatchError{Op: "commit-change-log", Err: err})
-			result.Failed++
-		}
-		result.CommittedLSN = lsn
-		scopeCommitted = true
-	}
-
 	// Group commit: flush every accepted mutation of the
 	// group and its metadata (history versions, index entries, counters, the
 	// change-log records minted just above). A failure here means nothing in
@@ -695,6 +648,17 @@ func (b *BatchBuilder) Execute() (*BatchResult, error) {
 		groupEnded = true
 		if err := groupStore.EndGroupCommit(); err != nil {
 			groupErr = fmt.Errorf("graph: group commit: %w", err)
+		}
+	}
+	// The records were written with their rows; the batch's end flushes them so the feed holds them on return.
+	if groupErr == nil {
+		lsn, err := b.g.flushUnitLocked()
+		if err != nil {
+			result.Errors = append(result.Errors, BatchError{Op: "commit-change-log", Err: err})
+			result.Failed++
+		}
+		if result.Created+result.Updated+result.Deleted > 0 {
+			result.CommittedLSN = lsn
 		}
 	}
 

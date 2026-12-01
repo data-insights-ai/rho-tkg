@@ -57,7 +57,7 @@ func (tx *GraphTx) ReplaceNodeVersion(id types.NodeID, props map[string]any, val
 	if err := tx.snapshotNodeLocked(id.SnowflakeID()); err != nil { // the store's read validates the ID
 		return nil, err
 	}
-	n, mutated, err := tx.g.replaceNodeVersionInternal(tx.doorCtx(), id, props, validFrom, validTo)
+	n, mutated, err := tx.g.replaceNodeVersionInternal(context.Background(), id, props, validFrom, validTo)
 	if err == nil && mutated {
 		tx.g.publishEventNow(eventspkg.EventNodeUpdate, types.EntityID(id), eventspkg.PriorityNormal)
 	}

@@ -239,7 +239,7 @@ func (c *Core) addNodeInternal(ctx context.Context, labels []string, props map[s
 	}
 	defer uniqueHold.release()
 
-	if err := c.putGeneratedNode(ctx, n); err != nil {
+	if err := c.putGeneratedNode(n); err != nil {
 		err, partialLive := finishNodeCreateError(err)
 		// After the partial-create cleanup: withdraw the UniqueForever claims
 		// unless the node's row is still stored (item 29).
@@ -534,7 +534,7 @@ func (c *Core) importNodeWithIDInternal(ctx context.Context, id types.NodeID, la
 	}
 	defer uniqueHold.release()
 
-	if err := c.putImportedNode(ctx, n); err != nil {
+	if err := c.store.PutNode(n); err != nil {
 		err, partialLive := finishNodeCreateError(err)
 		err = uniqueHold.storeWriteFailed(err) // after the cleanup (item 29)
 		if partialLive {

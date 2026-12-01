@@ -352,7 +352,7 @@ func (c *Core) cascadeNodeMode(ctx context.Context, id types.NodeID, newVF, newV
 		if r == newCurrent {
 			continue // written via ReplaceNode below
 		}
-		if err := c.putNodeVersionScopedAware(ctx, id, r.Version(), r); err != nil {
+		if err := c.store.PutNodeVersion(id, r.Version(), r); err != nil {
 			return nil, uniqueHold.writeFailed(written, fmt.Errorf("graph: cascade put appended version: %w", err))
 		}
 		written = append(written, r)
@@ -364,7 +364,7 @@ func (c *Core) cascadeNodeMode(ctx context.Context, id types.NodeID, newVF, newV
 			ensureNodeTemporal(demoted)
 			demoted.Temporal().TxTo = now
 		}
-		if err := c.putNodeVersionScopedAware(ctx, id, demoted.Version(), demoted); err != nil {
+		if err := c.store.PutNodeVersion(id, demoted.Version(), demoted); err != nil {
 			return nil, uniqueHold.writeFailed(written, fmt.Errorf("graph: cascade demote current to history: %w", err))
 		}
 		written = append(written, demoted)
@@ -372,7 +372,7 @@ func (c *Core) cascadeNodeMode(ctx context.Context, id types.NodeID, newVF, newV
 			if err := lop.writeSlot(c, id, newCurrent); err != nil {
 				return nil, uniqueHold.writeFailed(written, fmt.Errorf("graph: cascade replace current: %w", err))
 			}
-		} else if err := c.replaceNodeScopedAware(ctx, newCurrent); err != nil {
+		} else if err := c.store.ReplaceNode(newCurrent); err != nil {
 			return nil, uniqueHold.writeFailed(written, fmt.Errorf("graph: cascade replace current: %w", err))
 		}
 	}
@@ -1101,7 +1101,7 @@ func (c *Core) cascadeRelMode(ctx context.Context, id types.RelID, newVF, newVT 
 		if r == newCurrent {
 			continue
 		}
-		if err := c.putRelVersionScopedAware(ctx, id, r.Version(), r); err != nil {
+		if err := c.store.PutRelVersion(id, r.Version(), r); err != nil {
 			return nil, fmt.Errorf("graph: cascade put appended rel version: %w", err)
 		}
 	}
@@ -1112,10 +1112,10 @@ func (c *Core) cascadeRelMode(ctx context.Context, id types.RelID, newVF, newVT 
 			ensureRelTemporal(demoted)
 			demoted.Temporal().TxTo = now
 		}
-		if err := c.putRelVersionScopedAware(ctx, id, demoted.Version(), demoted); err != nil {
+		if err := c.store.PutRelVersion(id, demoted.Version(), demoted); err != nil {
 			return nil, fmt.Errorf("graph: cascade demote rel current: %w", err)
 		}
-		if err := c.replaceRelationshipScopedAware(ctx, newCurrent); err != nil {
+		if err := c.store.ReplaceRelationship(newCurrent); err != nil {
 			return nil, fmt.Errorf("graph: cascade replace rel current: %w", err)
 		}
 	}

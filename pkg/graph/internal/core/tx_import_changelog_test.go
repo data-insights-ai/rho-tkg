@@ -9,18 +9,8 @@ import (
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
-// TestGraphTx_ImportWithID_UnderChangeLog exercises a transaction importing
-// nodes AND a relationship by explicit ID with a store-global change-log
-// enabled: the tx's writes must be buffered into a scope (never emitted
-// eagerly) and their LSNs minted contiguously at Commit. Badger (this
-// test's backend) implements the full
-// storepkg.ScopedTxCapability, so lockActiveCoreWriteContext takes the
-// token-routed shared RLock path (tx.g.scopedChangeLog != nil), not the
-// legacy exclusive-lock SetLogDivert path this test originally exercised —
-// see tx_scoped_lock_test.go for dedicated coverage of the mechanism
-// selection and both lock behaviors directly. This test's own assertions
-// (imports persist, commit emitted the change records) are mechanism-
-// agnostic and remain valid either way.
+// TestGraphTx_ImportWithID_UnderChangeLog: a transaction importing nodes and a relationship by
+// explicit ID with the change log on persists them and the commit leaves their records in the feed.
 func TestGraphTx_ImportWithID_UnderChangeLog(t *testing.T) {
 	t.Parallel()
 	g, err := New(Config{BadgerInMemory: true, ChangeLog: true, SnowflakeNodeID: 3})
@@ -72,8 +62,7 @@ func TestGraphTx_ImportWithID_UnderChangeLog(t *testing.T) {
 		t.Fatalf("rel after commit: id %v, want %v", r.ID(), relID)
 	}
 
-	// The scope buffered records and minted their LSNs at commit — the feed
-	// advanced past the pre-commit watermark and carries every committed change.
+	// The feed advanced past the pre-commit watermark and carries every committed change.
 	lsn1, err := g.Repl.LastCommittedLSN()
 	if err != nil {
 		t.Fatalf("LastCommittedLSN after commit: %v", err)

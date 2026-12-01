@@ -237,10 +237,8 @@ type BatchResult struct {
 	Failed   int
 	Errors   []BatchError
 	Duration time.Duration
-	// CommittedLSN is the MAX change-log LSN this batch's commit assigned — the
-	// exact commit-LSN for a read-your-writes write-bookmark, unaffected by
-	// concurrent writers (unlike the global LastCommittedLSN head). 0 when the
-	// batch emitted no change-log records (no mutations, or the change-log is off).
+	// CommittedLSN is the change feed's highest LSN at the batch's end, which holds every record of the
+	// batch; 0 when no operation changed a row or the change log is off.
 	CommittedLSN uint64
 }
 

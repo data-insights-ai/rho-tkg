@@ -20,10 +20,8 @@ import (
 // N sessions therefore apply genuinely in parallel; the residual serialization
 // is the store's write mutex per door and idxMu index maintenance.
 //
-// Change-log records emit EAGERLY per store door (record + LSN + data staged
-// under one store-write-mutex window — see the concurrency position on
-// store.TxChangeLogScope): gapless, crash-consistent, replica-convergent. The
-// per-tx scope is NOT used — it is exclusive-lock-only machinery.
+// Change-log records are written by each store door with their rows (record + LSN + data staged
+// under one store-write-mutex window): gapless, crash-consistent, replica-convergent.
 //
 // Trade-offs vs the strong mode (deliberate, per §14): a group is NOT atomic
 // against concurrent readers (per-entity atomicity only); cross-session TxFrom
@@ -263,7 +261,7 @@ func (c *Core) putConcurrentUniqueNode(pn *pendingNode) error {
 		return err
 	}
 	defer hold.release()
-	if err := c.putGeneratedNode(context.Background(), pn.node); err != nil {
+	if err := c.putGeneratedNode(pn.node); err != nil {
 		return hold.storeWriteFailed(err)
 	}
 	return nil

@@ -129,12 +129,11 @@ func (a *TxAPI) RunContext(ctx context.Context, fn func(*GraphTx) error) (retErr
 }
 
 // RunWithLSN is Run plus the commit-LSN: on a successful commit it returns the
-// MAX change-log LSN this transaction assigned — the exact write-bookmark for
-// read-your-writes under concurrency (the global LastCommittedLSN head can
-// already reflect another writer's commit). Returns 0 when the tx emitted no
-// change-log records (no mutations, or the change-log is disabled) and on any
-// error except ErrCommitNotDurable (Config.DurableCommit), which comes with the
-// committed group's LSN. Same panic-safety + rollback semantics as Run.
+// change feed's highest LSN when the commit returned, which holds every record
+// of the transaction: a write-bookmark for read-your-writes. Returns 0 when the
+// tx wrote nothing or the change-log is disabled, and on any error except
+// ErrCommitNotDurable (Config.DurableCommit), which comes with the committed
+// group's LSN. Same panic-safety + rollback semantics as Run.
 //
 // Scope: the LSN is a bookmark WITHIN the current change-log epoch — comparable
 // against LastCommittedLSN / a replica's AppliedLSN, but not meaningful across a

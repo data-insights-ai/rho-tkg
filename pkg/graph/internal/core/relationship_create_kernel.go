@@ -227,17 +227,8 @@ func relPersistModeFor(useEndpointHashWrite bool) relPersistMode {
 	return relPersistPlain
 }
 
-// putRelationshipEndpointHashWrite persists r via the endpointHashWrite
-// capability, routing through its scoped sibling when ctx carries
-// a scoped change-log token and the store supports it — see
-// generatedcreate.RelationshipEndpointHashScopedCapability's doc comment.
-// FOUNDATION ONLY: see createRelWithTypeRollback's doc comment.
-func (c *Core) putRelationshipEndpointHashWrite(ctx context.Context, r *types.Relationship) (fromHash, toHash string, err error) {
-	if token, ok := scopeTokenFrom(ctx); ok && token != 0 {
-		if scoped, ok := c.endpointHashWrite.(generatedcreate.RelationshipEndpointHashScopedCapability); ok {
-			return scoped.PutRelationshipGeneratedIDWithEndpointHashesScoped(r, token, generatedcreate.FreshGraphID())
-		}
-	}
+// putRelationshipEndpointHashWrite persists r via the endpointHashWrite capability.
+func (c *Core) putRelationshipEndpointHashWrite(r *types.Relationship) (fromHash, toHash string, err error) {
 	return c.endpointHashWrite.PutRelationshipGeneratedIDWithEndpointHashes(r, generatedcreate.FreshGraphID())
 }
 
@@ -256,13 +247,6 @@ func (c *Core) putRelationshipEndpointHashWrite(ctx context.Context, r *types.Re
 // either a clean success (err == nil) or a partial-live outcome (the write
 // landed but post-write cleanup/registry persistence failed; err != nil).
 // Callers must count the create and surface the row whenever rel != nil.
-//
-// ctx is consulted ONLY for a scoped change-log token (see
-// scopeTokenFrom) in the relPersistEndpointHashWrite and relPersistPlain
-// persist branches below — FOUNDATION ONLY, nothing constructs a
-// token-carrying ctx yet, so this is currently always a no-op. Callers with
-// no naturally-available ctx pass context.Background(), which is exactly
-// today's behavior (scopeTokenFrom returns (0, false) either way).
 func (c *Core) createRelWithTypeRollback(ctx context.Context, typeName string, mode relPersistMode, build func(typeToken uint16) (*types.Relationship, *types.RelIntegrity, error)) (*types.Relationship, error) {
 	typeToken, relTypeSnapshot, allocatedRelType, err := c.getOrCreateRelTypeWithSnapshot(typeName)
 	if err != nil {
@@ -299,7 +283,7 @@ func (c *Core) createRelWithTypeRollback(ctx context.Context, typeName string, m
 
 	switch mode {
 	case relPersistEndpointHashWrite:
-		fromHash, toHash, err := c.putRelationshipEndpointHashWrite(ctx, r)
+		fromHash, toHash, err := c.putRelationshipEndpointHashWrite(r)
 		if err != nil {
 			return persistFailed(err)
 		}
@@ -314,11 +298,11 @@ func (c *Core) createRelWithTypeRollback(ctx context.Context, typeName string, m
 			return persistFailed(err)
 		}
 	case relPersistImport:
-		if err := c.putImportedRelationship(ctx, r); err != nil {
+		if err := c.store.PutRelationship(r); err != nil {
 			return persistFailed(err)
 		}
 	default: // relPersistPlain
-		if err := c.putGeneratedRelationship(ctx, r); err != nil {
+		if err := c.putGeneratedRelationship(r); err != nil {
 			return persistFailed(err)
 		}
 	}

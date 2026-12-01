@@ -21,7 +21,7 @@ func (tx *GraphTx) GetOrCreateByKey(label, propertyKey string, value any, extraP
 		return nil, false, err
 	}
 	defer tx.unlockActiveCoreWrite()
-	return tx.getOrCreateByKeyLocked(tx.doorCtx(), label, propertyKey, value, extraProps, storepkg.QueryOpts{})
+	return tx.getOrCreateByKeyLocked(context.Background(), label, propertyKey, value, extraProps, storepkg.QueryOpts{})
 }
 
 // GetOrCreateByKeyOpts is the transaction-scoped sibling of
@@ -32,7 +32,7 @@ func (tx *GraphTx) GetOrCreateByKeyOpts(label, propertyKey string, value any, ex
 		return nil, false, err
 	}
 	defer tx.unlockActiveCoreWrite()
-	return tx.getOrCreateByKeyLocked(tx.doorCtx(), label, propertyKey, value, extraProps, opts)
+	return tx.getOrCreateByKeyLocked(context.Background(), label, propertyKey, value, extraProps, opts)
 }
 
 // getOrCreateByKeyLocked is the lock-free body: the caller holds tx.mu AND c.mu
