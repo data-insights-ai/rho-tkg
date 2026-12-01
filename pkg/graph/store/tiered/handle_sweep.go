@@ -1153,8 +1153,8 @@ func (es *EventShard) awaitGate(w *gateWait, stop func() error) error {
 	}
 }
 
-// errShardPinned ends a wait for a shard's pins that reached its bound.
-var errShardPinned = errors.New("the shard's pins were held past the wait's bound; it is tried again later")
+// ErrShardPinned refuses a move whose wait for the shard's pins reached its bound; it may be tried again.
+var ErrShardPinned = errors.New("the shard's pins were held past the wait's bound; it is tried again later")
 
 // gateStop is a stop for awaitGate: ctx ends, Close begins, or deadline
 // (zero: none) passes.
@@ -1164,7 +1164,7 @@ func (ts *Store) gateStop(ctx context.Context, deadline time.Time) func() error 
 			return err
 		}
 		if !deadline.IsZero() && time.Now().After(deadline) {
-			return errShardPinned
+			return ErrShardPinned
 		}
 		return nil
 	}

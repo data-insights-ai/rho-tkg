@@ -255,11 +255,18 @@ never stops a holder of a pin) left open are each shown by a run or closed.
   took 174 s, several refusals each; none was refused for ever.
 - The gate of 4.107.27, on a loaded host, was red in `TestTieredDeletedHistoryReadBesideMover/two_days` (a move refused
   after its 2 s bound, which the test counted as a failure) and `TestTieredSoakBesideMovers/seed=2` (a transaction
-  waited 5 s behind moves slowed by fsync). The same load made in the test process reproduces both; the stack showed
-  the mover in an fsync and everything else waiting on it, not a deadlock. The missing-folder messages came after
-  the test gave up and removed its folder (first one 17 ms after the failure line; one names the volume's `events`
-  folder, which the store never removes). The tests now try a refused move again and bound a step by 20 times the
-  longest finished move (at least 5 s): green under that load, a waiter, mover or endless refusal still fails.
+  waited 5 s behind moves slowed by fsync); the stack showed the mover in an fsync and everything else waiting on it,
+  not a deadlock. The tiered hang tests' watchdog (`pwWatch`) now counts instead of timing a step: an actor that is
+  not a mover fails when more than 20 mover calls return since its last finished step, a mover when it is refused
+  (`tiered.ErrShardPinned`, tried again) more than 20 times in a row, and any single call that runs 60 s; once the
+  actors stop, each moved day must move on its first call (a pin left behind). `TestPinWaitWatchdog` shows each rule
+  on stand-in actors. Its first run (load 8 on 32 cores) was red in `TestTieredSoakBesideMovers/seed=2`: a
+  transaction finished no step while 21 mover calls returned, its rollback in an fsync, not a hang. A rollback trims
+  the history of each entity it created over every day's shard (`GraphTx.Rollback`, `removeCreatedNodeHistory`), so
+  one transaction may wait for a move per created entity and day, more than the 20 assumed; that bound is open. The
+  green runs' widest gaps: 13 mover calls (a transaction), 1 (a history reader); longest call 1.7 s. Open: the 20 and
+  the 60 s are estimates until a loaded run logs its margins (largest count gap, longest call, logged per run); a move
+  that became slower is not these tests' claim and needs its own item.
 - The class table runs its events before or after a unit. Columns where a background actor runs during the unit
   (the mover, the store's own tick, a handle closed in between, a standalone writer, a history reader) are written
   and not run (local evidence of RHO-1015).

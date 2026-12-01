@@ -8,8 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **The tiered hang tests no longer fail on a loaded host** — a move refused after its bound is tried again, and a
-  step may wait 20 times the longest finished move (at least 5 s); the store's code is unchanged.
+- **The tiered hang tests count moves instead of timing a step** — a move refused after its bound is tried again, an
+  actor fails when 20 mover calls return without a step of its own, a call when it runs 60 s, and a pin left after
+  the run when the next move is refused; the refusal is exported as `tiered.ErrShardPinned`.
 
 ## [4.107.27] - 2026-12-01
 

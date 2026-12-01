@@ -2,6 +2,7 @@ package tiered
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -47,8 +48,8 @@ func steadyReaders(ts *Store, es *EventShard, id types.NodeID, n int, stop <-cha
 }
 
 // TestMoveBesideSteadyReaderCompletes: readers that pin a warm shard again as soon as they let it go, three
-// at once, do not keep its mover out: each move, to the warm volume and back, completes within its wait for
-// the pins.
+// at once, keep reading, and each move, to the warm volume and back, completes once tried again; once the
+// readers stop, a move completes on its first call.
 func TestMoveBesideSteadyReaderCompletes(t *testing.T) {
 	testtier.Slow(t)
 	t.Parallel()
@@ -57,7 +58,11 @@ func TestMoveBesideSteadyReaderCompletes(t *testing.T) {
 	stop := make(chan struct{})
 	done := steadyReaders(ts, ts.EventShardsForTest()[old], n.ID(), 3, stop)
 	for i, vol := range []string{VolumeWarm, VolumeHot, VolumeWarm, VolumeHot} {
-		if err := ts.MoveShard(context.Background(), old, vol); err != nil {
+		err := ts.MoveShard(context.Background(), old, vol)
+		for try := 0; errors.Is(err, ErrShardPinned) && try < 20; try++ {
+			err = ts.MoveShard(context.Background(), old, vol)
+		}
+		if err != nil {
 			close(stop)
 			_, _ = done()
 			t.Fatalf("move %d to %s beside a steady reader: %v", i, vol, err)
@@ -66,6 +71,9 @@ func TestMoveBesideSteadyReaderCompletes(t *testing.T) {
 	close(stop)
 	if reads, err := done(); err != nil || reads == 0 {
 		t.Fatalf("the reader: %d reads, %v", reads, err)
+	}
+	if err := ts.MoveShard(context.Background(), old, VolumeWarm); err != nil {
+		t.Fatalf("the first move after the readers stopped: %v", err)
 	}
 }
 

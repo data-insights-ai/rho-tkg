@@ -23,12 +23,12 @@ import (
 // Callers of a tiered store beside a shard's mover, its writable upgrade or its idle close: each actor
 // must keep finishing its steps, else the run fails with every goroutine printed.
 
-// pwStall is the least time an actor may go without finishing a step.
-const pwStall = 5 * time.Second
-
-// pwMoves is how many of the longest finished moves an actor's step may wait for: a write waits for the
+// pwMoves is how many mover calls may return while an actor finishes no step: a write waits for the
 // move of each day it touches, at most ten operations and a rollback over every day.
 const pwMoves = 20
+
+// pwHang is how long a single call may go without returning, the same for every run.
+const pwHang = 60 * time.Second
 
 // pwActor is one goroutine of a run. An actor with n > 0 is a unit stream and the run ends when every
 // unit stream has done its n steps; an actor with n == 0 runs beside them until then.
@@ -38,28 +38,69 @@ type pwActor struct {
 	step func(i int) error
 	// errs counts a step's error as a failure; a mover's refusal is not one.
 	errs bool
-	// mover marks an actor whose steps are the moves the others may wait for; their longest sets the bound.
+	// mover marks an actor whose calls are the moves the others may wait for.
 	mover bool
 }
 
-// pwRun runs the actors and fails when one finishes no step for pwMoves longest moves, at least pwStall.
-// A stalled run leaves its goroutines and store behind; the caller closes the store only on true.
+// pwRun runs the actors under pwWatch with pwMoves and pwHang.
 func pwRun(t *testing.T, actors []pwActor) bool {
 	t.Helper()
-	stop := make(chan struct{})
+	return pwWatch(t, actors, pwMoves, pwHang)
+}
+
+// pwWatch runs the actors and fails when an actor that is not a mover finishes no step while more than
+// moves mover calls return, a mover is refused more than moves times in a row, or one call runs past hang.
+// A failed run stops its actors at their next step and leaves the store open; the caller closes it on true.
+func pwWatch(tb testing.TB, actors []pwActor, moves int64, hang time.Duration) bool {
+	tb.Helper()
 	type state struct {
-		last  atomic.Int64
-		steps atomic.Int64
-		ended atomic.Bool
-		err   atomic.Value
+		since   atomic.Int64 // start of the current call in Unix ns, 0 between calls
+		count   atomic.Int64 // a mover's refused calls; unused for the others
+		mark    atomic.Int64 // the counted calls at the last finished step
+		steps   atomic.Int64
+		gap     atomic.Int64 // the most counted calls between two finished steps
+		longest atomic.Int64 // the longest single call in ns
+		ended   atomic.Bool
+		err     atomic.Value
+	}
+	var moverCalls atomic.Int64
+	counted := func(a pwActor, st *state) int64 {
+		if a.mover {
+			return st.count.Load()
+		}
+		return moverCalls.Load()
 	}
 	sts := make([]*state, len(actors))
-	var longest atomic.Int64
+	for k := range sts {
+		sts[k] = &state{}
+	}
+	var failed atomic.Pointer[string]
+	woken := make(chan struct{}, 1)
+	fail := func(msg string) {
+		if failed.CompareAndSwap(nil, &msg) {
+			woken <- struct{}{}
+		}
+	}
+	over := func() {
+		for k, st := range sts {
+			if st.ended.Load() {
+				continue
+			}
+			gap := counted(actors[k], st) - st.mark.Load()
+			if gap <= moves {
+				continue
+			}
+			if actors[k].mover {
+				fail(fmt.Sprintf("%s was refused %d times in a row after %d steps", actors[k].name, gap, st.steps.Load()))
+			} else {
+				fail(fmt.Sprintf("%s finished no step while %d mover calls returned, after %d steps", actors[k].name, gap, st.steps.Load()))
+			}
+		}
+	}
+	quit, stop := make(chan struct{}), make(chan struct{})
 	var units, sides sync.WaitGroup
 	for k, a := range actors {
-		st := &state{}
-		st.last.Store(time.Now().UnixNano())
-		sts[k] = st
+		st := sts[k]
 		wg := &sides
 		if a.n > 0 {
 			wg = &units
@@ -69,58 +110,84 @@ func pwRun(t *testing.T, actors []pwActor) bool {
 			defer wg.Done()
 			defer st.ended.Store(true)
 			for i := 0; a.n == 0 || i < a.n; i++ {
-				if a.n == 0 {
-					select {
-					case <-stop:
+				select {
+				case <-quit:
+					return
+				case <-stop:
+					if a.n == 0 {
 						return
-					default:
 					}
+				default:
 				}
 				start := time.Now()
+				st.since.Store(start.UnixNano())
 				err := a.step(i)
-				for took, l := int64(time.Since(start)), longest.Load(); a.mover && took > l; l = longest.Load() {
-					if longest.CompareAndSwap(l, took) {
+				st.since.Store(0)
+				for took, l := int64(time.Since(start)), st.longest.Load(); took > l; l = st.longest.Load() {
+					if st.longest.CompareAndSwap(l, took) {
 						break
 					}
 				}
-				if errors.Is(err, errPwAgain) {
+				again := errors.Is(err, errPwAgain)
+				if again && a.mover {
+					st.count.Add(1)
+				}
+				if a.mover {
+					moverCalls.Add(1)
+				}
+				if again {
 					i--
-					continue
+				} else {
+					if err != nil && a.errs && st.err.Load() == nil {
+						st.err.Store(fmt.Errorf("%s step %d: %w", a.name, i, err))
+					}
+					now := counted(a, st)
+					if gap := now - st.mark.Swap(now); gap > st.gap.Load() {
+						st.gap.Store(gap)
+					}
+					st.steps.Add(1)
 				}
-				if err != nil && a.errs && st.err.Load() == nil {
-					st.err.Store(fmt.Errorf("%s step %d: %w", a.name, i, err))
+				if a.mover {
+					over()
 				}
-				st.steps.Add(1)
-				st.last.Store(time.Now().UnixNano())
 			}
 		}()
 	}
 	unitsDone := make(chan struct{})
 	go func() { units.Wait(); close(stop); sides.Wait(); close(unitsDone) }()
-	tick := time.NewTicker(100 * time.Millisecond)
+	tick := time.NewTicker(min(max(hang/10, time.Millisecond), 100*time.Millisecond))
 	defer tick.Stop()
 	for {
 		select {
 		case <-unitsDone:
-			for k, st := range sts {
-				if e := st.err.Load(); e != nil {
-					t.Error(e)
-				}
-				t.Logf("%s: %d steps", actors[k].name, st.steps.Load())
-			}
-			return true
+		case <-woken:
 		case <-tick.C:
-		}
-		bound := max(pwStall, pwMoves*time.Duration(longest.Load()))
-		for k, st := range sts {
-			if st.ended.Load() || time.Since(time.Unix(0, st.last.Load())) <= bound {
+			for k, st := range sts {
+				if s := st.since.Load(); s != 0 && time.Since(time.Unix(0, s)) > hang {
+					fail(fmt.Sprintf("%s: a call has not returned for %v, after %d steps", actors[k].name, hang, st.steps.Load()))
+				}
+			}
+			if failed.Load() == nil {
 				continue
 			}
+		}
+		if msg := failed.Load(); msg != nil {
 			buf := make([]byte, 8<<20)
 			buf = buf[:runtime.Stack(buf, true)]
-			t.Fatalf("%s finished no step for %v (longest move %v) after %d steps\n%s", actors[k].name, bound,
-				time.Duration(longest.Load()), st.steps.Load(), buf)
+			close(quit)
+			tb.Fatalf("%s\n%s", *msg, buf)
+			return false
 		}
+		var log strings.Builder
+		for k, st := range sts {
+			if e := st.err.Load(); e != nil {
+				tb.Error(e)
+			}
+			fmt.Fprintf(&log, "\n%s: %d steps, at most %d counted calls between two, longest call %v", actors[k].name,
+				st.steps.Load(), st.gap.Load(), time.Duration(st.longest.Load()).Round(time.Millisecond))
+		}
+		tb.Logf("margins of %d calls and %v:%s", moves, hang, log.String())
+		return true
 	}
 }
 
@@ -245,18 +312,33 @@ func (w *pwWorld) mover(name string, n int) pwActor {
 	return pwActor{name: "mover of " + name, n: n, errs: n > 0, mover: true, step: func(i int) error {
 		err := w.ts.MoveShard(ftCtx, name, vols[i%2])
 		time.Sleep(time.Millisecond)
-		if n > 0 && err != nil && strings.Contains(err.Error(), pwRefused) {
-			return errPwAgain
+		if n > 0 {
+			return pwAgain(err)
 		}
 		return err
 	}}
 }
 
-// errPwAgain is a step's answer that it is tried again: the step is not finished, its time is a move's.
+// pwAgain turns a move refused for held pins into a step tried again.
+func pwAgain(err error) error {
+	if errors.Is(err, tiered.ErrShardPinned) {
+		return errPwAgain
+	}
+	return err
+}
+
+// errPwAgain is a step's answer that it is tried again: the step is not finished.
 var errPwAgain = errors.New("tried again")
 
-// pwRefused is the text of a move refused because the shard's pins were held past its wait's bound.
-const pwRefused = "pins were held past the wait's bound"
+// settled moves each named shard to the cold volume once; a pin left behind refuses the move.
+func (w *pwWorld) settled(tb testing.TB, names ...string) {
+	tb.Helper()
+	for _, name := range names {
+		if err := w.ts.MoveShard(ftCtx, name, "cold"); err != nil {
+			tb.Errorf("the first move of %s after the run: %v", name, err)
+		}
+	}
+}
 
 // nodeCount is the number of live nodes.
 func (w *pwWorld) nodeCount(t *testing.T) int {
@@ -312,28 +394,42 @@ func TestTieredRollbackBesideMover(t *testing.T) {
 }
 
 // TestTieredDeletedHistoryReadBesideMover: a reader of a deleted node's history beside the mover of the
-// node's day, and two such readers on two days with a mover each; every read finishes with the history and
-// every move completes.
+// node's day, and two such readers on two days with a mover each; every read finishes with the history,
+// every move completes, and once the actors stop each day moves on its first call.
 func TestTieredDeletedHistoryReadBesideMover(t *testing.T) {
 	testtier.Slow(t)
 	t.Run("one day", func(t *testing.T) {
 		t.Parallel()
 		w := pwOpen(t, 1)
 		id, want := w.gone(t, 0)
-		ok := pwRun(t, []pwActor{{name: "history reader", step: w.reader(id, want), errs: true}, w.mover(w.day(t, 0), 20)})
-		w.close(t, ok)
+		day0 := w.day(t, 0)
+		ok := pwRun(t, []pwActor{{name: "history reader", step: w.reader(id, want), errs: true}, w.mover(day0, 20)})
+		defer w.close(t, ok)
+		if ok {
+			w.settled(t, day0)
+			if err := w.reader(id, want)(0); err != nil {
+				t.Error(err)
+			}
+		}
 	})
 	t.Run("two days", func(t *testing.T) {
 		t.Parallel()
 		w := pwOpen(t, 1)
 		id0, want0 := w.gone(t, 0)
 		id1, want1 := w.gone(t, 1)
+		day0, day1 := w.day(t, 0), w.day(t, 1)
 		ok := pwRun(t, []pwActor{
 			{name: "history reader of day 0", step: w.reader(id0, want0), errs: true},
 			{name: "history reader of day 1", step: w.reader(id1, want1), errs: true},
-			w.mover(w.day(t, 0), 20), w.mover(w.day(t, 1), 20),
+			w.mover(day0, 20), w.mover(day1, 20),
 		})
-		w.close(t, ok)
+		defer w.close(t, ok)
+		if ok {
+			w.settled(t, day0, day1)
+			if err := errors.Join(w.reader(id0, want0)(0), w.reader(id1, want1)(0)); err != nil {
+				t.Error(err)
+			}
+		}
 	})
 }
 
@@ -457,5 +553,98 @@ func TestTieredSoakBesideMovers(t *testing.T) {
 				t.Fatalf("reopened: %v", err)
 			}
 		})
+	}
+}
+
+// pwTB records a watched run's failure in place of the test's.
+type pwTB struct {
+	testing.TB
+	mu     sync.Mutex
+	failed bool
+	msg    string
+}
+
+func (p *pwTB) Helper()                   {}
+func (p *pwTB) Logf(string, ...any)       {}
+func (p *pwTB) Error(a ...any)            { p.fail(fmt.Sprint(a...)) }
+func (p *pwTB) Errorf(f string, a ...any) { p.fail(fmt.Sprintf(f, a...)) }
+func (p *pwTB) Fatalf(f string, a ...any) { p.fail(fmt.Sprintf(f, a...)) }
+func (p *pwTB) report() (bool, string)    { p.mu.Lock(); defer p.mu.Unlock(); return p.failed, p.msg }
+func (p *pwTB) fail(msg string)           { p.mu.Lock(); defer p.mu.Unlock(); p.failed, p.msg = true, p.msg+msg }
+
+// pwWatched runs pwWatch on a recorder and returns whether the run passed and its failure's first line;
+// a run that has not ended within 2 s fails the test.
+func pwWatched(t *testing.T, actors []pwActor, moves int64, hang time.Duration) (bool, string) {
+	t.Helper()
+	rec := &pwTB{TB: t}
+	ended := make(chan bool, 1)
+	go func() { ended <- pwWatch(rec, actors, moves, hang) }()
+	select {
+	case ok := <-ended:
+		failed, msg := rec.report()
+		first, _, _ := strings.Cut(msg, "\n")
+		return ok && !failed, first
+	case <-time.After(2 * time.Second):
+		t.Fatal("the watched run has not ended within 2 s")
+		return false, ""
+	}
+}
+
+// TestPinWaitWatchdog: the watchdog fails a run with an actor left behind by the mover's calls, a call
+// that never returns or a move refused in a row, each after a set number of calls or the hang cap, and
+// passes a run whose slow mover lets everyone advance.
+func TestPinWaitWatchdog(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	blocked := func(int) error { <-release; return nil }
+	moverEvery := func(d time.Duration) pwActor {
+		return pwActor{name: "mover", mover: true, step: func(int) error { time.Sleep(d); return nil }}
+	}
+	cases := []struct {
+		name   string
+		actors []pwActor
+		hang   time.Duration
+		want   string
+	}{
+		{"a reader left behind by a fast mover", []pwActor{{name: "reader", n: 1, step: blocked}, moverEvery(0)},
+			time.Minute, "reader finished no step while 4 mover calls returned"},
+		{"a reader left behind by a slow mover", []pwActor{{name: "reader", n: 1, step: blocked}, moverEvery(50 * time.Millisecond)},
+			time.Minute, "reader finished no step while 4 mover calls returned"},
+		{"a call that never returns", []pwActor{{name: "writer", n: 1, step: blocked}},
+			50 * time.Millisecond, "writer: a call has not returned for 50ms"},
+		{"a move refused for ever", []pwActor{{name: "mover", n: 1, mover: true, errs: true, step: func(int) error {
+			return pwAgain(fmt.Errorf("move: %w", tiered.ErrShardPinned))
+		}}}, time.Minute, "mover was refused 4 times in a row"},
+		{"a slow mover beside readers that advance", []pwActor{
+			{name: "mover", n: 3, mover: true, errs: true, step: func(int) error { time.Sleep(50 * time.Millisecond); return nil }},
+			{name: "reader", errs: true, step: func(int) error { time.Sleep(time.Millisecond); return nil }},
+		}, time.Minute, ""},
+	}
+	for _, c := range cases {
+		ok, msg := pwWatched(t, c.actors, 3, c.hang)
+		if c.want == "" && !ok {
+			t.Errorf("%s: failed: %s", c.name, msg)
+		}
+		if c.want != "" && (ok || !strings.HasPrefix(msg, c.want)) {
+			t.Errorf("%s: passed %v with %q, want a failure %q", c.name, ok, msg, c.want)
+		}
+	}
+}
+
+// TestPinWaitWatchdogLeakedPin: a pin held after a run refuses the first move after it.
+func TestPinWaitWatchdogLeakedPin(t *testing.T) {
+	testtier.Slow(t)
+	w := pwOpen(t, 1)
+	day0 := w.day(t, 0)
+	defer w.close(t, true)
+	es := w.ts.EventShardsForTest()[day0]
+	if _, err := es.CheckoutStoreForTest(w.ts); err != nil {
+		t.Fatal(err)
+	}
+	rec := &pwTB{TB: t}
+	w.settled(rec, day0)
+	es.CheckinStoreForTest()
+	if failed, msg := rec.report(); !failed || !strings.Contains(msg, tiered.ErrShardPinned.Error()) {
+		t.Errorf("the first move beside a held pin: failed %v with %q, want the refusal", failed, msg)
 	}
 }
