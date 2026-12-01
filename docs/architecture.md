@@ -281,6 +281,11 @@ ADR-0012.
   do not pile every edge into the reference shard. A type listed in `RefTypes` stays on the reference shard: a
   late write of an old fact's edge (Sigma's `DERIVED_IN`, `ABOUT`, minted at the fact's valid-from) would otherwise
   open, writable, one cold shard per fact day. An edge placed by mint before its type was listed stays where it is.
+- **`AdjacencyByValidStart`** keeps each shard's relationships in the order of (type, valid start, ID) and lists in
+  the global index the days on which a node has edges on a mint shard (keyspace `W`: direction, node, type, the
+  window of the start, the window of the shard), written before the row. The read by valid start merges the node's
+  own shard with those days' shards in order, so its shard opens do not grow with the distance in days; an entry no
+  row backs costs one visit and is never deleted with the row. Split writes are refused in such a store.
 - **Rotation** opens the next hot shard, saves the catalog, and only then flips the old hot shard to warm.
   Shards older than `ColdAfter` become cold. A newly demoted disk shard that `HoldsNoRows` proves empty (no entity,
   history, index or change-log key, pending writes included; uniqueness claims alone count as empty, since no reader

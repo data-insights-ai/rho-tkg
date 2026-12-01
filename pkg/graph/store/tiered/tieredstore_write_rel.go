@@ -204,6 +204,9 @@ func (ts *Store) putRelationshipLocked(r *types.Relationship, mode relCreateMode
 		if err := ts.relCreateCheck(r.ID(), mint, mode); err != nil {
 			return err
 		}
+		if err := ts.writeDayEntries(r, mintES, mint); err != nil {
+			return err
+		}
 		return mint.PutRelationshipCoLocated(r)
 	}
 	if err := ts.relCreateCheck(r.ID(), entityShard, mode); err != nil {
@@ -321,6 +324,9 @@ func (ts *Store) putRelationshipWithEndpointHashesLocked(r *types.Relationship) 
 			return restoreHashes(err)
 		}
 		defer mintES.checkinStore()
+		if err := ts.writeDayEntries(r, mintES, mint); err != nil {
+			return restoreHashes(err)
+		}
 		if err := mint.PutRelationshipCoLocated(r); err != nil {
 			return restoreHashes(err)
 		}
@@ -370,6 +376,9 @@ func (ts *Store) ReplaceRelationship(r *types.Relationship) error {
 		return err
 	}
 	defer checkin()
+	if err := ts.writeDayEntriesOfReplace(r, shard); err != nil {
+		return err
+	}
 	return shard.ReplaceRelationship(r)
 }
 

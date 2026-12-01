@@ -18,6 +18,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   before read counts 1 candidate at a node of 10, 100 and 1,000 relationships, flushed or buffered. The change feed's
   page iterator now sets its prefix. Tests `TestAdjacentByValidStart_*` over memory and badger,
   `TestAdjacencyByValidStart_*`, `TestChangeFeed_PageIteratorHasThePrefix`.
+- **Tiered reads a node's relationships in the order of their valid start (RHO-1013, step 4)** — with
+  `tiered.Config.AdjacencyByValidStart` a new store opens every shard with the badger option and lists in its global
+  index the days on which a node has relationships on a mint shard (keyspace `W`: direction, node, type, the window
+  of the start, the window of the shard; 28 B, written before the row, never deleted with it; a 1 MiB table spares
+  the repeat). `ForEachAdjacentByValidStart` merges the node's own shard with the listed days' shards in order, each
+  day entry one candidate, each closed shard's open charged before it. The latest-before read whose answer lies 1, 4
+  and 16 closed days back opens 1 / 1 / 1 shards and counts 4 / 4 / 4 candidates; a node without an earlier
+  relationship opens none. The reference shard's marker decides at every open; the option on an existing store made
+  without it fails `New`; a relationship whose legs lie on two shards is refused by its shards. Tests
+  `TestAdjacentByValidStart_*` over tiered with its cold days closed, `_DaysBackOpenTheSameShards`,
+  `_LateAndMovedEdges`, `_DayEntryBeforeTheRow`, `_StaleDaysAreCounted`, `_TieredResetListsTheDaysAgain`.
 
 ## [4.107.25] - 2026-11-30
 

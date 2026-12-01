@@ -29,7 +29,8 @@ import (
 //
 // Keys: 'D' label key -> "" (a declaration); 'R' label key -> "" (seeded
 // from the rows that existed at the declaration: lookups may trust it);
-// 'U' label len(key) key value -> the owner's ID (8 bytes, big-endian).
+// 'U' label len(key) key value -> the owner's ID (8 bytes, big-endian);
+// 'W' the days of a node (tieredstore_adjacency_by_start.go).
 const ownerIndexDir = "index"
 
 // ownerIndexMarkerMeta is the reference shard's meta entry whose durable
@@ -368,9 +369,10 @@ func (ts *Store) clearOwnerIndex() error {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if err := idx.db.DropPrefix([]byte{'U'}, []byte{'R'}, []byte{'D'}); err != nil {
+	if err := idx.db.DropPrefix([]byte{'U'}, []byte{'R'}, []byte{'D'}, []byte{dayEntryTag}); err != nil {
 		return fmt.Errorf("graph: clear owner index: %w", err)
 	}
+	ts.dayEntries.reset()
 	idx.declared = make(map[ownerDecl]struct{})
 	idx.ready = make(map[ownerDecl]struct{})
 	return nil

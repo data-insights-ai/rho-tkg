@@ -803,7 +803,7 @@ Read at v4.107.24 (f88faa8f).
 
 #### Design: the disk stores
 
-Read at v4.107.25 (265cd47e); step 1 is built on branch `node-edges-by-time-disk`, the rest is not. Why now: ai-soc's small program holds its graph in the
+Read at v4.107.25 (265cd47e); steps 1 and 4 are built on branch `node-edges-by-time-disk`, the rest is not. Why now: ai-soc's small program holds its graph in the
 memory store, and a production-sized dataset (12 days, about 270 million lines) does not fit there.
 
 **The result.**
@@ -929,6 +929,19 @@ memory store, and a production-sized dataset (12 days, about 270 million lines) 
 - **What the meter counts.** One candidate per day entry visited and per index entry a gather takes; one shard
   open per closed shard opened; decoded bytes per row read. The bound of the capability's text gains "plus one
   per day visited".
+- **Built (step 4), where the code answered.** The store-level marker is the reference shard's own badger marker
+  (`adjacency_by_valid_start`), no second meta entry: a store gets the option only at its creation (no reference
+  shard in the catalog), and the option on an existing store made without it fails `New`
+  (`ErrAdjacencyByValidStartUnsupported`). A day entry is written for each endpoint the holding shard does not hold
+  (an edge by mint: both); a replace door writes the new row's entry each time instead of reading the old row's
+  day, and the table spares the repeat. A start outside the years 1 to 9999 is listed under a day before or after
+  every day. The day entries are read in pages of 2, 4, ... at most 256, so the latest-before read counts one
+  more candidate (the next listed day, read to know the day's last shard): 4 / 4 / 4 at 1, 4 and 16 days back,
+  one shard open each. A single create needs no tiered refusal: the shards refuse both halves of a split write
+  before any side effect (step 1). A gather releases its shard before `fn`,
+  so a read that takes many rows of one closed day opens it once per gather (1, 2, 4, ... 256 rows) unless the
+  meter holds shards. Not traced: `ArchiveNode` of a node with an edge on the reference shard moves it as a split
+  write, which the shards refuse.
 - **Cost budget.** RAM: the 1 MiB table. Disk: one key of 28 B per (direction, node, type, day, shard). Writes:
   one index transaction per new entry, as one unique-key claim costs (`owner_index.go:226-242`); if a run shows
   it in the profile, the entries of one flush go as one batch before the rows (`syncOwnerIndexBeforeRows`).
@@ -981,7 +994,7 @@ Sizes are estimates.
 | 1 (built) | rho | badger keeps the keys and answers the door; the gather for tiered; the change feed's page iterator sets its prefix | `internal/storeutil/keys.go`, `wire.go`; new `store/badger/badgerstore_adjacency_by_start.go`; hunks in `badgerstore_rel.go`, `_rel_batch.go`, `_history_rel.go`, `_partial.go`, `_flush.go`, `_changelog.go`, `_node_batch.go`, `_index_repair.go`, `_open_image_delta.go`, `badgerstore.go`; `store/capabilities.go`; `docs/api.md`, `docs/badger.md`, `docs/CHANGELOG.md` | the three door tests over memory and badger with one oracle; the reopen test; the rebuild test; the feed page's iterator options carry the prefix (a hook as `propertyDiskIterOptsTestHook`) | large: about 600 lines of code, 400 of tests |
 | 2 | ai-soc | the program opens one badger store from a flag; every edge read goes through the door | the program's main, its writer and rule follower | the program's findings on its medium set equal the memory run's; `MemoryAccount` and live heap at two sizes | medium |
 | 3 | ai-soc | the program's own tables of nodes are bounded | its writer and rule follower | live heap on the late quarter of a 12-day slice at most 1.2 times the early quarter's, the ID sets taken out | medium |
-| 4 | rho | tiered: the days of a node in the global index, the ordered read over the shards | new `store/tiered/tieredstore_adjacency_by_start.go`; hunks in `owner_index.go`, `tieredstore_write_rel.go`, `tieredstore_write_history.go`, `tieredstore.go`; `docs/api.md`, `docs/CHANGELOG.md` | the door tests over tiered; the distance test; the late-edge and moved-start test; the reopen test | large: about 500 lines of code, 400 of tests |
+| 4 (built) | rho | tiered: the days of a node in the global index, the ordered read over the shards | new `store/tiered/tieredstore_adjacency_by_start.go`; hunks in `owner_index.go`, `tieredstore_write_rel.go`, `tieredstore_write_history.go`, `tieredstore.go`; `docs/api.md`, `docs/CHANGELOG.md` | the door tests over tiered; the distance test; the late-edge and moved-start test; the reopen test | large: about 500 lines of code, 400 of tests |
 | 5 | rho | a pull of the tiered change feed leaves out a closed shard whose sealed highest LSN is at or below the cursor | `store/tiered/shard_catalog.go`, `tieredstore_shard_counts.go`, `tieredstore_changelog.go`; `replication/watch.go` (its comment) | the shard opens of one pull with 2, 8 and 32 closed shards behind the cursor: the last at most 1.2 times the first; the feed equals the unbounded merge | small: about 150 lines |
 | 6 | ai-soc | the program opens the tiered store in place of the badger store (the configuration above) | the program's main and writer | the findings on the medium set equal step 2's; shard opens per 1,000 lines on the last third of a 12-day slice at most 1.2 times the first third's | small to medium |
 
@@ -1054,7 +1067,11 @@ designed above and not built; ai-soc's product path does not call the door yet.
 Step 1 (badger) is built on rho's branch `node-edges-by-time-disk`, not released: the door tests run over memory,
 badger and badger flushed with one oracle; the latest-before read counts 1 / 1 / 1 candidates at a node of 10, 100
 and 1,000 relationships on each; a reopen equals an unbroken run; the rebuild, the delta open and a read-only open
-pass over or repair a removed, a ghost and a moved entry. Open: steps 2 to 6.
+pass over or repair a removed, a ghost and a moved entry.
+
+Step 4 (tiered) is built on the same branch, not released: the door tests run over tiered with its cold days
+closed, with the same oracle; the latest-before read 1, 4 and 16 days back opens 1 / 1 / 1 shards; a late edge, a
+moved start, untimed edges and a reopen equal the oracle and an unbroken run. Open: steps 2, 3, 5 and 6.
 
 #### Open points
 
