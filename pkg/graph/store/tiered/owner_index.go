@@ -33,10 +33,6 @@ import (
 // 'W' the days of a node (tieredstore_adjacency_by_start.go).
 const ownerIndexDir = "index"
 
-// ownerIndexMarkerMeta is the reference shard's meta entry whose durable
-// write raises its format marker to 16 at the first declaration (UNIQUELOOK).
-const ownerIndexMarkerMeta = "unique_owner_index"
-
 // ErrUniqueOwnerIndexNotDeclared is returned for a claim on a (label, key)
 // without an owner index.
 var ErrUniqueOwnerIndexNotDeclared = errors.New("graph: no owner index is declared for this label and key")
@@ -152,8 +148,8 @@ func (ts *Store) DeclareUniqueOwnerIndex(label uint16, key string) error {
 		// their holders: the reference shard's marker goes to 16 first, so
 		// such a release refuses the store. One-way. Raised before
 		// ownerIdxMu: the durable meta flush runs syncOwnerIndexBeforeRows,
-		// which takes it.
-		if err := ts.MetaSetDurableRaising(ownerIndexMarkerMeta, []byte{1}, storeutil.UniqueOwnerStoreFormatVersion); err != nil {
+		// which takes it. The marker is a fact of this store's files, so it writes no change record.
+		if err := ts.refShard.MetaSetLocalDurableRaising(storeutil.OwnerIndexMarkerMeta, []byte{1}, storeutil.UniqueOwnerStoreFormatVersion); err != nil {
 			return fmt.Errorf("graph: declare owner index: format marker: %w", err)
 		}
 	}

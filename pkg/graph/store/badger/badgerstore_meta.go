@@ -365,30 +365,44 @@ func (bs *Store) MetaSetDurable(key string, value []byte) error {
 // store, and a replica applies it in LSN order. A marker at or below the
 // store's keeps it.
 func (bs *Store) MetaSetDurableRaising(key string, value []byte, marker uint16) error {
+	return bs.metaSetDurableRaising(key, value, marker, true)
+}
+
+// MetaSetLocalDurableRaising is MetaSetDurableRaising for an entry about this store's own files,
+// which a replica does not apply: it writes no change record.
+func (bs *Store) MetaSetLocalDurableRaising(key string, value []byte, marker uint16) error {
+	return bs.metaSetDurableRaising(key, value, marker, false)
+}
+
+func (bs *Store) metaSetDurableRaising(key string, value []byte, marker uint16, replicate bool) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
 	if marker > maxReadableStoreFormatVersion {
 		return fmt.Errorf("%w: format marker %d above the readable %d", storecontract.ErrInvalidStoreMutation, marker, maxReadableStoreFormatVersion)
 	}
-	payload, err := storepkg.MarshalChangeBody(storepkg.MetaBody{Key: key, Value: value})
-	if err != nil {
-		return fmt.Errorf("graph: meta %q change record: %w", key, err)
-	}
 	// The entry and its record go to the write buffer: refuse what the flush
 	// could not commit (ErrEntryTooLarge), as every buffered door does.
 	if err := bs.checkEntryValue("meta value", len(value)); err != nil {
 		return err
 	}
-	if bs.logEnabled.Load() {
-		if err := bs.checkChangePayload(payload); err != nil {
+	val := append([]byte(nil), value...)
+	op := writeOp{opType: writeOpSet, key: storepkg.MetaKey(key), value: val}
+	if replicate {
+		payload, err := storepkg.MarshalChangeBody(storepkg.MetaBody{Key: key, Value: value})
+		if err != nil {
+			return fmt.Errorf("graph: meta %q change record: %w", key, err)
+		}
+		if bs.logEnabled.Load() {
+			if err := bs.checkChangePayload(payload); err != nil {
+				return err
+			}
+		}
+		if err := bs.appendOpsLoggedRoutedRaising(marker, storecontract.ChangeMeta, payload, 0, op); err != nil {
 			return err
 		}
-	}
-	val := append([]byte(nil), value...)
-	if err := bs.appendOpsLoggedRoutedRaising(marker, storecontract.ChangeMeta, payload, 0,
-		writeOp{opType: writeOpSet, key: storepkg.MetaKey(key), value: val}); err != nil {
-		return err
+	} else {
+		bs.appendOpsRaising(marker, op)
 	}
 	if bs.inMemory {
 		return bs.Flush()

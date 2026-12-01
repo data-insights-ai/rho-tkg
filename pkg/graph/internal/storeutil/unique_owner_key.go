@@ -51,3 +51,7 @@ func UniqueOwnerClaimKey(label uint16, key, valueKey string) []byte {
 // holders and admit duplicates: it must refuse the store. Raised with the
 // first declaration; 4 to 15 are taken, so this is 16.
 const UniqueOwnerStoreFormatVersion = 16
+
+// OwnerIndexMarkerMeta is a tiered reference shard's meta entry whose durable
+// write raises its format marker to 16 at the first owner-index declaration.
+const OwnerIndexMarkerMeta = "unique_owner_index"

@@ -55,6 +55,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `TestDropChangesThroughFreesDroppedPayloads`, `TestReplicationDropChangesThrough`,
   `TestExportSinceDroppedBesideItWritesNothing`, `TestReplicationDropRefusedOnDiskStores`.
 
+### Fixed
+
+- **A tiered store with a unique key gives a feed a replica applies (RHO-1015)** — the owner index's format marker
+  (`unique_owner_index`) is a fact of the store's own files and writes no change record
+  (`badger.Store.MetaSetLocalDurableRaising`); a replica skips the record in a log an earlier version wrote, where it
+  stopped with `unknown replicated meta key`. Tests `TestChangeFeedUniqueKeyReplica`,
+  `TestChangeFeedAppliesOldOwnerIndexRecord`.
+
 ## [4.107.25] - 2026-11-30
 
 ### Added

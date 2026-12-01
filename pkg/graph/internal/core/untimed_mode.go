@@ -699,6 +699,9 @@ func (c *Core) stampRelFirstVersion(id types.RelID) error {
 // primary (key, format marker 7), with its valid axis (round 11). Any other
 // key fails closed: this release does not know what applying it means.
 func (c *Core) applyMetaLocked(body storeutil.MetaBody) error {
+	if body.Key == storeutil.OwnerIndexMarkerMeta {
+		return nil // an earlier tiered store logged its own format marker; a replica has its own files
+	}
 	if body.Key != untimedValidStartMeta {
 		return fmt.Errorf("graph: apply: unknown replicated meta key %q: %w", body.Key, storepkg.ErrCorruptWire)
 	}
