@@ -230,7 +230,7 @@ relationship of the type, read the column; asserts exactly the new relationship.
 - area: RHO
 - kind: fix
 - provides: CORRECT
-- state: building
+- state: built on the branch `rho-1015-records-with-rows`; review next
 - release: next (a patch, the maintainer's word)
 - owner: the coordinating session
 - depends: -
@@ -249,26 +249,26 @@ The change feed is the graph's own account of its changes. The promise:
 
 #### Current state
 
-- A record is written in three ways today: by the door itself (standalone writes, import); through the shared scope
-  (every batch, and transactions on tiered and sharded); through the token scope (transactions on memory and
-  badger). The two scopes hold a transaction's records back until its end. That is the source of every defect below.
-- Released defects, each a red cell of the class table on v4.107.25 and on this branch's base (49 of 106 cells):
-  - tiered: a transaction's records are minted shard by shard, out of the order of its changes; a day's handle that
-    closes inside the transaction (idle close, cap, move) loses its records; a batch loses records at a cap close
-    or a move.
-  - sharded: a transaction's records are minted in shard order.
-  - every store: a standalone write made while a transaction is open comes out of the feed in commit order, not in
-    row order; a replica ends at the wrong value, also when the transaction is rolled back.
-  - badger, sharded, tiered: a crash inside a transaction leaves rows without records.
-  - tiered: a unique key writes a meta record (`unique_owner_index`) that a replica refuses as corrupt.
-- No test applied a tiered transaction's feed to a replica; the tiered feed tests check counts, gaps and order of LSNs.
+- Built on the branch: every door writes its record with its row; the core opens no scope; the sharded pull reads
+  its bound before the flush; the tiered owner-index marker writes no record. The deprecated names keep the release
+  a patch (`go run ./scripts/release kind` prints `patch`).
+- Tests green, one run each: `TestChangeFeedClassTable` (106 cells; 49 red on the base), `TestChangeFeedRandom` on
+  the four stores, `TestChangeFeedReaderInsideOpenTransaction` and `TestChangeFeedDeltaExport`.
+- Stores both ways against v4.107.25 (badger, sharded, tiered; evidence, local): a store this version writes opens
+  under v4.107.25 and under this version, equal, written on. A badger store v4.107.25 wrote does too. A sharded or
+  tiered store v4.107.25 wrote fails a replica from LSN 0 under both versions, in its own old records (shard order,
+  and on tiered the owner-index record under v4.107.25); this version skips that record and writes on.
+- Not done: the cost comparison against v4.107.25 (the maintainer dropped it from this item).
+- The released defects this removes: CHANGELOG, Unreleased, RHO-1015.
 
 #### Design
 
 - One mechanism on memory, badger, tiered and sharded: the door that writes the row writes the record, as a
   standalone write does today. The core opens no scope in `BeginTx`, `Commit`, `Rollback` or `Batch.Execute`; both
-  scope mechanisms are deleted (`store.TxChangeLogScope`, `store.ScopedTxChangeLog`, the `store.Scoped*Capability`
-  interfaces, the stores' scope methods and `*Scoped` doors, the core's scope wrappers).
+  scope mechanisms are deleted, with the core's scope wrappers. Their exported names (`store.TxChangeLogScope`,
+  `store.ScopedTxChangeLog`, the `store.Scoped*Capability` interfaces, the stores' scope methods and `*Scoped` doors,
+  `ChangeLog.TxScope`) stay as deprecated names until the next major: one file per package, `deprecated_scope.go`,
+  no scope state behind them.
 - A transaction's mutations take the shared graph lock on every store. `Commit` and a batch's end flush when the
   log is on and the unit wrote, so a committed transaction is in the feed when `Commit` returns.
 - With the log on, a rollback keeps the token registries append-only, as a batch and an import already do.

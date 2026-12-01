@@ -69,6 +69,7 @@ type IndexAccelerationFacet interface {
 type ChangeLogFacet interface {
 	ChangeFeedCapability
 	ChangeLogStatusCapability
+	TxChangeLogScope
 }
 
 // MetadataFacet groups the durable arbitrary-KV metadata surface used by as-of
@@ -148,6 +149,7 @@ type CapabilityReport struct {
 	ChangeLog struct {
 		Feed        bool
 		StatusQuery bool
+		TxScope     bool // Deprecated: the change log has no scope; always false, goes with the next major.
 	}
 	DestructiveAdmin struct {
 		ExactErasure bool

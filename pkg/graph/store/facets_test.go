@@ -229,6 +229,10 @@ func (fullOptionalStore) ChangeFeed(uint64, int) ([]ChangeRecord, error)      { 
 func (fullOptionalStore) ForEachChange(uint64, func(ChangeRecord) bool) error { return nil }
 func (fullOptionalStore) LastCommittedLSN() (uint64, error)                   { return 0, nil }
 func (fullOptionalStore) ChangeLogEnabled() bool                              { return false }
+func (fullOptionalStore) BeginLogScope() error                                { return nil }
+func (fullOptionalStore) SetLogDivert(bool)                                   {}
+func (fullOptionalStore) CommitLogScope() (uint64, error)                     { return 0, nil }
+func (fullOptionalStore) DiscardLogScope() error                              { return nil }
 func (fullOptionalStore) MetaGet(string) ([]byte, error)                      { return nil, nil }
 func (fullOptionalStore) MetaSet(string, []byte) error                        { return nil }
 func (fullOptionalStore) ExactErasureRelationshipClosure(ExactErasureClosureRequest) (ExactErasureClosure, error) {
