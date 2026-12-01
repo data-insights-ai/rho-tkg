@@ -141,7 +141,8 @@ func (kr *keyRepair) acceptAdjacencyKeys(txn *badgerv4.Txn, rels map[types.RelID
 // delta open reads the entries newer than its image and the touched rows'
 // entries by point reads. An entry whose row disagrees or is gone is deleted;
 // an undecodable row keeps its entries. A trusted image vouches for them.
-func (kr *keyRepair) repairAdjByStart(txn *badgerv4.Txn, img *openImage, rels map[types.RelID]RelDeleteInfo, local *indexpkg.IDSet) error {
+// starts holds each decoded row's valid start.
+func (kr *keyRepair) repairAdjByStart(txn *badgerv4.Txn, img *openImage, rels map[types.RelID]RelDeleteInfo, starts map[types.RelID]types.Instant, local *indexpkg.IDSet) error {
 	if img != nil && !img.delta() {
 		return nil
 	}
@@ -151,7 +152,7 @@ func (kr *keyRepair) repairAdjByStart(txn *badgerv4.Txn, img *openImage, rels ma
 		info, decoded := rels[rid]
 		switch {
 		case !decoded && local.Has(int64(rid)):
-		case !decoded || !adjByStartKeyMatches(key, info):
+		case !decoded || !adjByStartKeyMatches(key, info, starts[rid]):
 			kr.drop(key)
 		default:
 			accepted++
@@ -170,8 +171,8 @@ func (kr *keyRepair) repairAdjByStart(txn *badgerv4.Txn, img *openImage, rels ma
 		}
 		if accepted < 2*len(rels) {
 			want := [2]map[string]struct{}{{}, {}}
-			for _, info := range rels {
-				for i, k := range adjByStartKeys(info, info.start) {
+			for rid, info := range rels {
+				for i, k := range adjByStartKeys(info, starts[rid]) {
 					want[i][string(k)] = struct{}{}
 				}
 			}
@@ -196,8 +197,8 @@ func (kr *keyRepair) repairAdjByStart(txn *badgerv4.Txn, img *openImage, rels ma
 			check([]byte(k))
 		}
 	}
-	for _, info := range rels {
-		for _, k := range adjByStartKeys(info, info.start) {
+	for rid, info := range rels {
+		for _, k := range adjByStartKeys(info, starts[rid]) {
 			ok, err := has(k)
 			if err != nil {
 				return err

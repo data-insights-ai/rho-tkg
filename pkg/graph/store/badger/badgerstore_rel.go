@@ -530,9 +530,6 @@ type RelDeleteInfo struct {
 	// row carries the pre-read row of a deferred delete to deleteRelByInfo for the
 	// planner-statistic decrement. Unset by relDeleteInfoFromRelationship.
 	row *types.Relationship
-	// start is the row's valid start, set by the open's decode for the check
-	// of its by-start entries.
-	start types.Instant
 }
 
 func relDeleteInfoFromRelationship(r *types.Relationship) RelDeleteInfo {

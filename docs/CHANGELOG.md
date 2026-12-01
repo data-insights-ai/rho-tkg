@@ -11,16 +11,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Badger keeps a node's relationships in the order of their valid start (RHO-1013, step 1)** — with
   `badger.Config.AdjacencyByValidStart` a new store writes two keys per live relationship (`0x12` outgoing, `0x13`
   incoming: node, type, start, ID; 27 B, no value) in the row's batch, and answers `Rels().ForEachAdjacentByValidStart`
-  by one prefixed seek per gather of 1, 2, 4, ... up to 256 entries; `GatherAdjacentByValidStart` is the gather
-  without the node test. The write buffer lists the keys per (tag, node, type) in key order. The option marks the
-  store (`adjacency_by_valid_start`, store format marker 20); on a store holding relationships without the mark `New`
-  fails, the split writes are refused, and a rebuild at open rewrites missing keys and drops stale ones. A store that
-  keeps no such order refuses the door with `ErrAdjacencyByValidStartUnsupported` whatever the type name and node
+  by one prefixed seek per gather of 1, 2, 4, ... up to 256 entries; `GatherAdjacentByValidStart` is the gather without
+  the node test. The write buffer lists the keys per (tag, node, type) in key order. The option marks the store
+  (`adjacency_by_valid_start`, store format marker 20); on a store holding relationships without the mark `New` fails,
+  the split writes are refused, and a rebuild at open rewrites missing keys and drops stale ones (the rows' starts it
+  checks them against are kept only on a store with the option). A store that keeps no such order refuses the door with
+  `ErrAdjacencyByValidStartUnsupported` whatever the type name and node
   (`store.AdjacencyByValidStartCapability.KeepsAdjacencyByValidStart`); on one that keeps it a node it does not hold is
-  `ErrNodeNotFound` on every store. The latest-
-  before read counts 1 candidate at a node of 10, 100 and 1,000 relationships, flushed or buffered. The change feed's
-  page iterator now sets its prefix. Tests `TestAdjacentByValidStart_*` over memory and badger,
-  `TestAdjacencyByValidStart_*`, `TestChangeFeed_PageIteratorHasThePrefix`.
+  `ErrNodeNotFound` on every store. The latest-before read counts 1 candidate at a node of 10, 100 and 1,000
+  relationships, flushed or buffered. The change feed's page iterator now sets its prefix. Tests
+  `TestAdjacentByValidStart_*` over memory and badger, `TestAdjacencyByValidStart_*`, `TestRelDeleteInfoHoldsNoStart`,
+  `TestChangeFeed_PageIteratorHasThePrefix`.
 - **Tiered reads a node's relationships in the order of their valid start (RHO-1013, step 4)** — with
   `tiered.Config.AdjacencyByValidStart` a new store opens every shard with the badger option and lists in its global
   index the days on which a node has relationships on a mint shard (keyspace `W`: direction, node, type, the window of

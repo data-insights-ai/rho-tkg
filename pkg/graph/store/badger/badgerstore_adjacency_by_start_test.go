@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"unsafe"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
 	badgerv4 "github.com/dgraph-io/badger/v4"
@@ -147,5 +148,21 @@ func TestAdjacencyByValidStart_GatherTestsNoNode(t *testing.T) {
 	}
 	if err := bs.ForEachAdjacentRelByValidStart(1, 7, false, all, false, nil, func(*types.Relationship) bool { return true }); !errors.Is(err, ErrNodeNotFound) {
 		t.Errorf("the door at a node the store does not hold: %v, want ErrNodeNotFound", err)
+	}
+}
+
+// The open holds one RelDeleteInfo per relationship on every store: it is no
+// larger than the fields every store needs, so a store without the by-start
+// entries pays nothing for them.
+func TestRelDeleteInfoHoldsNoStart(t *testing.T) {
+	var info RelDeleteInfo
+	base := unsafe.Sizeof(struct {
+		ID, StartID, EndID snowflake.ID
+		RelType            uint16
+		Rev                uint64
+		row                *types.Relationship
+	}{})
+	if size := unsafe.Sizeof(info); size > base {
+		t.Errorf("RelDeleteInfo is %d B, the fields every store needs %d B", size, base)
 	}
 }

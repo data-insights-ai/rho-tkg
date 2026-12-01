@@ -1902,6 +1902,10 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 
 		relEntityIDs := &indexpkg.IDSet{} // as nodeEntityIDs
 		decodedRelInfo := make(map[types.RelID]RelDeleteInfo)
+		var decodedRelStart map[types.RelID]types.Instant // the rows' valid starts, kept only for the by-start entries' check
+		if bs.adjByStart {
+			decodedRelStart = make(map[types.RelID]types.Instant)
+		}
 
 		// Scan relationship entities. The entity row is authoritative for liveness: stale
 		// reltype/outgoing keys (interrupted repair/delete) must not manufacture live relIDs.
@@ -1974,8 +1978,10 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 				bs.addRelPropertyTypeClassCounts(r) // rebuild rel type-class counters
 				bs.addRelPropertyStatsCounts(r)     // rebuild rel NDV+min/max counters
 				info := relDeleteInfoFromRelationship(r)
-				info.start = bs.validAxis.Get().RelStart(r) // the by-start entries' check
 				decodedRelInfo[rid] = info
+				if decodedRelStart != nil {
+					decodedRelStart[rid] = bs.validAxis.Get().RelStart(r)
+				}
 				bs.addRelationshipIndexesFromRow(info)
 				// relValidIdx is built lazily on the first temporal traversal,
 				// not during load — see ensureRelValidIdxBuilt.
@@ -2130,7 +2136,7 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 		}
 
 		if bs.adjByStart {
-			if err := kr.repairAdjByStart(txn, img, decodedRelInfo, relEntityIDs); err != nil {
+			if err := kr.repairAdjByStart(txn, img, decodedRelInfo, decodedRelStart, relEntityIDs); err != nil {
 				return err
 			}
 		}

@@ -450,10 +450,10 @@ func keyBefore(k []byte) []byte {
 	return nil
 }
 
-// adjByStartKeyMatches reports whether a by-start key is the entry info's row
-// needs (info.start set by the open's decode).
-func adjByStartKeyMatches(key []byte, info RelDeleteInfo) bool {
-	want := adjByStartKeys(info, info.start)
+// adjByStartKeyMatches reports whether a by-start key is the entry info's row,
+// starting at start, needs.
+func adjByStartKeyMatches(key []byte, info RelDeleteInfo, start types.Instant) bool {
+	want := adjByStartKeys(info, start)
 	return bytes.Equal(key, want[0]) || bytes.Equal(key, want[1])
 }
 
