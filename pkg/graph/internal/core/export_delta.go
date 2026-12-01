@@ -116,17 +116,6 @@ func (o *IOOps) ExportSince(w io.Writer, since tkgio.Cursor) error {
 	if since.LSN > to {
 		return fmt.Errorf("graph: export since: %w (cursor LSN %d ahead of current %d)", ErrCursorUnknown, since.LSN, to)
 	}
-	// A cursor below the records a consumer dropped is refused before the header
-	// is written: the delta would lack those records.
-	if c.changeLogDrop != nil {
-		floor, err := c.changeLogDrop.ChangeLogFloor()
-		if err != nil {
-			return fmt.Errorf("graph: export since: %w", err)
-		}
-		if since.LSN < floor {
-			return fmt.Errorf("graph: export since: cursor LSN %d: %w through LSN %d", since.LSN, storepkg.ErrChangesDropped, floor)
-		}
-	}
 	return c.exportSinceLocked(w, since, to, epoch)
 }
 
@@ -135,32 +124,43 @@ func (c *Core) exportSinceLocked(w io.Writer, since tkgio.Cursor, to, epoch uint
 	if err := c.checkUntimedComplete("export since"); err != nil {
 		return err
 	}
-	hdr := exportHeader{
-		Version:    c.exportVersion(exportFormatVersionDelta),
-		ExportedAt: time.Now().UnixMilli(),
-		IsDelta:    true,
-		FromLSN:    since.LSN,
-		FromEpoch:  since.Epoch,
-		ToLSN:      to,
-		ToEpoch:    epoch,
+	// The header and the registry are written at the first record kept or after
+	// the feed's end: a feed that refuses its start (a cursor below the records
+	// a consumer dropped, store.ErrChangesDropped, checked against the records
+	// it reads under the store's lock) leaves no byte written.
+	started := false
+	start := func() error {
+		if started {
+			return nil
+		}
+		started = true
+		hdr := exportHeader{
+			Version:    c.exportVersion(exportFormatVersionDelta),
+			ExportedAt: time.Now().UnixMilli(),
+			IsDelta:    true,
+			FromLSN:    since.LSN,
+			FromEpoch:  since.Epoch,
+			ToLSN:      to,
+			ToEpoch:    epoch,
 
-		UntimedUnbounded: c.untimedUnbounded.Load(),
-		UntimedWholeAxis: c.untimedWholeAxis.Load(),
-	}
-	if err := marshalAndWrite(w, exportTagHeader, &hdr); err != nil {
-		return fmt.Errorf("export since: header: %w", err)
-	}
-
-	// The full current registry — a SUPERSET-safe set the merge append-extends
-	// onto the base, so every change record's label/rel-type token resolves
-	// locally without a live primary. Property keys are untokenized in the
-	// records and need no registry.
-	reg := tiered.RegistryFileData{
-		Labels:   c.labels.ExportNames(),
-		RelTypes: c.relTypes.ExportNames(),
-	}
-	if err := marshalAndWrite(w, exportTagRegistry, &reg); err != nil {
-		return fmt.Errorf("export since: registry: %w", err)
+			UntimedUnbounded: c.untimedUnbounded.Load(),
+			UntimedWholeAxis: c.untimedWholeAxis.Load(),
+		}
+		if err := marshalAndWrite(w, exportTagHeader, &hdr); err != nil {
+			return fmt.Errorf("export since: header: %w", err)
+		}
+		// The full current registry — a SUPERSET-safe set the merge append-extends
+		// onto the base, so every change record's label/rel-type token resolves
+		// locally without a live primary. Property keys are untokenized in the
+		// records and need no registry.
+		reg := tiered.RegistryFileData{
+			Labels:   c.labels.ExportNames(),
+			RelTypes: c.relTypes.ExportNames(),
+		}
+		if err := marshalAndWrite(w, exportTagRegistry, &reg); err != nil {
+			return fmt.Errorf("export since: registry: %w", err)
+		}
+		return nil
 	}
 
 	var emitErr error
@@ -177,6 +177,9 @@ func (c *Core) exportSinceLocked(w io.Writer, since tkgio.Cursor, to, epoch uint
 		case storepkg.ChangeMeta:
 			return true // not entity state; nothing to reproduce on the target
 		}
+		if emitErr = start(); emitErr != nil {
+			return false
+		}
 		crw := changeRecordWire{LSN: rec.LSN, Tag: uint8(rec.Tag), Payload: rec.Payload}
 		if werr := marshalAndWrite(w, exportTagChange, &crw); werr != nil {
 			emitErr = fmt.Errorf("export since: write change LSN %d: %w", rec.LSN, werr)
@@ -186,5 +189,8 @@ func (c *Core) exportSinceLocked(w io.Writer, since tkgio.Cursor, to, epoch uint
 	}); err != nil {
 		return fmt.Errorf("export since: change feed: %w", err)
 	}
-	return emitErr
+	if emitErr != nil {
+		return emitErr
+	}
+	return start()
 }

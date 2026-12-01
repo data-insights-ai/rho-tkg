@@ -176,3 +176,42 @@ func TestReplicationDropRefusedOnDiskStores(t *testing.T) {
 		})
 	}
 }
+
+// dropOnWrite is an export's writer that drops the whole log at its first
+// write, as a follower dropping beside the export would.
+type dropOnWrite struct {
+	g       *graphpkg.Graph
+	through uint64
+	dropped bool
+	bytes.Buffer
+}
+
+func (w *dropOnWrite) Write(p []byte) (int, error) {
+	if !w.dropped {
+		w.dropped = true
+		if err := w.g.Replication().DropChangesThrough(context.Background(), w.through); err != nil {
+			return 0, err
+		}
+	}
+	return w.Buffer.Write(p)
+}
+
+// An export from the floor that a drop overtakes after its floor check is
+// either whole or refused with ErrChangesDropped before any byte is written.
+func TestExportSinceDroppedBesideItWritesNothing(t *testing.T) {
+	g, err := graphpkg.New(graphpkg.Config{Store: memory.New(memory.WithChangeLog())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = g.Close() }()
+	last := addItems(t, g, 10)
+	cur, err := g.IO().Watermark()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur.LSN = 0
+	w := &dropOnWrite{g: g, through: last}
+	if err := g.IO().ExportSince(w, cur); err != nil && (!errors.Is(err, graphpkg.ErrChangesDropped) || w.Len() != 0) {
+		t.Errorf("an export overtaken by a drop: %v after %d bytes, want the whole export or ErrChangesDropped with none written", err, w.Len())
+	}
+}

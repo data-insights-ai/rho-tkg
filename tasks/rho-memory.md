@@ -386,7 +386,9 @@ after GC, all of them already read. The log's RAM follows the unread part, not t
   (`ErrCapabilityNotSupported`, as `Watch` and `ExportSince` refuse it), a closed store. n at or below the floor is a
   no-op.
 - Readers of the log after a drop: `snapshotChangesLocked` (via `ChangeFeed`, `ForEachChange`, `Watch`) refuses
-  below the floor; `ExportSince` refuses below the floor before it writes its header; full `Export`,
+  below the floor; `ExportSince` writes its header at its first record, after `ForEachChange` took its records
+  under the store's lock, so below the floor it is refused with no byte written, also when a drop runs beside it
+  (`TestExportSinceDroppedBesideItWritesNothing`); full `Export`,
   `Watermark` and `RegistrySnapshot` read only `LastCommittedLSN`, unchanged; `Clear` empties the log and appends
   its marker as before and leaves the floor; `ExactErase` refuses on any store with the log on, unchanged; replica
   apply writes a replica's own store and reads no log.

@@ -46,11 +46,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `Replication().DropChangesThrough(ctx, lsn)` and `ChangeLogFloor()`, new `store.ChangeLogDropCapability` (memory
   store only; badger, tiered and sharded refuse with `ErrCapabilityNotSupported`). The dropped records and their
   payloads are freed; `LastCommittedLSN` and the records above are unchanged; a read that starts below the floor
-  (`ChangeFeed`, `ForEachChange`, `Watch`, `ExportSince`) fails with the new `ErrChangesDropped` instead of a gap.
-  A consumer following 20,000 records and dropping each 100 held at most 100 records in 153 slots, as for 2,000
-  (before: all 20,000 in 23,347 slots). Tests `TestDroppedLogFollowsTheUnreadPart`,
+  (`ChangeFeed`, `ForEachChange`, `Watch`, `ExportSince`) fails with the new `ErrChangesDropped` instead of a gap;
+  `ExportSince` writes its header at its first record, so a drop beside it leaves the export whole or refused with no
+  byte written. A consumer following 20,000 records and dropping each 100 held at most 100 records in 153 slots, as
+  for 2,000 (before: all 20,000 in 23,347 slots). Tests `TestDroppedLogFollowsTheUnreadPart`,
   `TestDropChangesThroughFreesDroppedPayloads`, `TestReplicationDropChangesThrough`,
-  `TestReplicationDropRefusedOnDiskStores`.
+  `TestExportSinceDroppedBesideItWritesNothing`, `TestReplicationDropRefusedOnDiskStores`.
 
 ## [4.107.25] - 2026-11-30
 
