@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -24,7 +25,8 @@ import (
 // not its endpoint's own shard (a relationship placed by mint) is listed, for
 // that endpoint, in the global index under keyspace 'W': (direction, node,
 // type, the window of its start, the window of the shard), no value. The
-// entry is written before the row, so no committed row lacks it; it is never
+// entry is put before the row, pending and read at once, and the flush of the
+// row writes it first, so no committed row lacks it; it is never
 // deleted with the row: an entry no row backs (a crash between the two, a
 // delete, a moved start, a dropped shard) costs a read one shard visit.
 //
@@ -107,8 +109,8 @@ func (ts *Store) daySpan(day int64) (types.Instant, types.Instant) {
 	return max(types.Instant(day), dayFirst), min(types.Instant(end-1), dayLast)
 }
 
-// dayEntryTable remembers the day entries last written, so a repeat costs
-// no index write: a fixed table, each slot one whole key.
+// dayEntryTable remembers the day entries last put, so a repeat costs
+// nothing: a fixed table, each slot one whole key.
 type dayEntryTable struct {
 	mu    sync.Mutex
 	seed  maphash.Seed
@@ -176,17 +178,7 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 			return err
 		}
 	}
-	if err := idx.db.Update(func(txn *badgerv4.Txn) error {
-		for _, k := range keys {
-			if err := txn.Set(k, nil); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		return fmt.Errorf("graph: write the days of a node: %w", err)
-	}
-	idx.dirty.Store(true) // synced before the rows (syncOwnerIndexBeforeRows)
+	idx.pend.putDays(keys) // written and synced before the rows (syncOwnerIndexBeforeRows)
 	for _, k := range keys {
 		ts.dayEntries.add(k)
 	}
@@ -406,7 +398,8 @@ func (d *byStartDays) nextDay(rd *byStartRead) (bool, error) {
 }
 
 // read takes the next page of day entries (2, 4, ... at most dayEntryPageMax)
-// from the global index, each counted as one candidate.
+// from the global index, its pending entries merged in key order with its
+// store's, each counted as one candidate.
 func (d *byStartDays) read(rd *byStartRead) error {
 	d.page = min(max(2*d.page, 2), dayEntryPageMax)
 	rd.ts.ownerIdxMu.Lock()
@@ -424,7 +417,40 @@ func (d *byStartDays) read(rd *byStartRead) error {
 			seek = dayEntryKey(d.prefix, last, math.MaxInt64)
 		}
 	}
+	// ahead reports whether key a comes before key b in the read's order.
+	ahead := func(a, b []byte) bool { return (bytes.Compare(a, b) < 0) != rd.desc }
+	// The pending entries are read first, from the read's position on: an
+	// entry leaves them only once the store holds it.
+	pend := idx.pend.dayKeys(d.prefix)
+	if rd.desc {
+		slices.Reverse(pend)
+	}
+	for len(pend) > 0 && (d.after != nil && !ahead(d.after, pend[0]) || d.after == nil && ahead(pend[0], seek)) {
+		pend = pend[1:]
+	}
 	n := 0
+	// take adds entry k to the page; false when the page is full or k lies
+	// past the read's days.
+	take := func(k []byte) (bool, error) {
+		day, shard, err := parseDayEntry(k)
+		if err != nil {
+			return false, err
+		}
+		if !rd.desc && day > last || rd.desc && day < first {
+			d.end = true
+			return false, nil
+		}
+		if n == d.page {
+			return false, nil
+		}
+		if err := rd.t.Candidates(1); err != nil {
+			return false, err
+		}
+		d.pending = append(d.pending, [2]int64{day, shard})
+		d.after = append(d.after[:0], k...)
+		n++
+		return true, nil
+	}
 	err := idx.db.View(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
 		opts.PrefetchValues = false
@@ -433,31 +459,30 @@ func (d *byStartDays) read(rd *byStartRead) error {
 		it := txn.NewIterator(opts)
 		defer it.Close()
 		for it.Seek(seek); ; it.Next() {
-			if !it.Valid() || !bytes.HasPrefix(it.Item().Key(), d.prefix) {
+			var k []byte
+			if it.Valid() && bytes.HasPrefix(it.Item().Key(), d.prefix) {
+				k = it.Item().Key()
+				if d.after != nil && bytes.Equal(k, d.after) {
+					continue
+				}
+			}
+			for len(pend) > 0 && (k == nil || !ahead(k, pend[0])) {
+				p := pend[0]
+				pend = pend[1:]
+				if k != nil && bytes.Equal(p, k) {
+					continue // the store holds it too
+				}
+				if more, err := take(p); err != nil || !more {
+					return err
+				}
+			}
+			if k == nil {
 				d.end = true
 				return nil
 			}
-			k := it.Item().Key()
-			if d.after != nil && bytes.Equal(k, d.after) {
-				continue
-			}
-			day, shard, err := parseDayEntry(k)
-			if err != nil {
+			if more, err := take(k); err != nil || !more {
 				return err
 			}
-			if !rd.desc && day > last || rd.desc && day < first {
-				d.end = true
-				return nil
-			}
-			if n == d.page {
-				return nil
-			}
-			if err := rd.t.Candidates(1); err != nil {
-				return err
-			}
-			d.pending = append(d.pending, [2]int64{day, shard})
-			d.after = append(d.after[:0], k...)
-			n++
 		}
 	})
 	if err != nil {

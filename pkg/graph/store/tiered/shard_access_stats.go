@@ -55,6 +55,13 @@ type ShardAccessStats struct {
 	// written shard waits IdleTimeout after the last write's close).
 	SweepSettles uint64
 	SweepOwed    int
+
+	// OwnerIndexBatches counts the write batches of the global index (the
+	// owner index's claims and the day entries) since New: the entries put
+	// since the last batch are written as one before the rows that need
+	// them. OwnerIndexSyncs counts the index's syncs before a flush of rows.
+	OwnerIndexBatches uint64
+	OwnerIndexSyncs   uint64
 }
 
 // TierHandles counts the open badger handles of one tier
@@ -154,6 +161,9 @@ func (ts *Store) ShardAccessStats() ShardAccessStats {
 
 		SweepBuildBytes: ts.sweepBuildBytes(),
 		SweepSettles:    uint64(ts.sweep.settles.Load()), // #nosec G115 -- a count, never negative
+
+		OwnerIndexBatches: uint64(ts.ownerIdxBatches.Load()), // #nosec G115 -- a count, never negative
+		OwnerIndexSyncs:   uint64(ts.ownerIdxSyncs.Load()),   // #nosec G115 -- a count, never negative
 	}
 	ts.sweep.mu.Lock()
 	st.SweepOwed = len(ts.sweep.owed)

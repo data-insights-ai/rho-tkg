@@ -530,7 +530,8 @@ type Store struct {
 	closing           atomic.Bool
 	ownerIdxMu        sync.Mutex   // guards ownerIdx
 	ownerIdx          *ownerIndex  // the owner index (owner_index.go); nil until it exists
-	ownerIdxSyncs     atomic.Int64 // owner-index syncs before durable rows (tests)
+	ownerIdxSyncs     atomic.Int64 // owner-index syncs before rows (ShardAccessStats)
+	ownerIdxBatches   atomic.Int64 // owner-index write batches of pending entries (ShardAccessStats)
 	// set when Close begins: a running move stops (shard_move.go)
 	// moveFault is a test hook: a crash after a move step (setMoveFault).
 	moveFault        atomic.Pointer[func(step string) error]

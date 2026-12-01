@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A tiered write pays no global-index transaction per entry (RHO-1019)** — a unique-key claim and a day entry are
+  pending in RAM, read at once, and written as one batch before the rows of the next flush; `ShardAccessStats` gives
+  `OwnerIndexBatches` and `OwnerIndexSyncs` (500 steps, 2,000 entries, 50 flushes: 50 batches, 1,500 before).
 - **A fold over a tiered store's open shards is not an access (RHO-1019)** — a flush, the feed's barrier and page probe
   and the listings take an open cold handle without stamping it, and a flush passes over a read-only one: a program
   that pulls the feed lets untouched cold days idle out, so a third closed day read again opens once, not once a read.

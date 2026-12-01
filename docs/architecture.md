@@ -641,8 +641,13 @@ that test.
     event label (the key stays on NVMe, the row moves with its day), which shrinks the reference shard; built only on
     a measured need after ai-soc's data cleanup. Slice 1 built (UNIQIDX, v4.81.0; the maintainer 26 Oct, shaped by ai-soc): the
     unique-key owner index, `(label, key, value) -> ID` under `DataDir/index`, kept by core under its value locks
-    (claim before row; readers check the claimant's row, so no replay and no change log needed); claims are synced
-    once per durable shard flush (`badger.Config.BeforeFlushRows`), not per claim. Measured: about 18 B a key on
+    (claim before row; readers check the claimant's row, so no replay and no change log needed); a claim and a day
+    entry wait in a pending set in RAM, read first by every lookup and by-start read, until the next shard flush
+    writes them as one write batch before its rows and syncs the index when the rows become durable
+    (`badger.Config.BeforeFlushRows`, `syncOwnerIndexBeforeRows`): one batch per flush, not one transaction per
+    entry (RHO-1019); every other door of the index (declare, drop, seed, ready, clear, close) writes the set first,
+    and a failed batch keeps it and fails the flush. Lock order `ownerIdxMu`, the index's `mu`, `syncMu`, the set's
+    lock (a leaf); a shard's flush lock comes before `syncMu`. Measured: about 18 B a key on
     disk; a hit 2.3-3.1 us however many shards; a keyed create in a transaction 19 us against 12 us on the reference
     shard without SyncWrites. UNIQUELOOK (ai-soc, 3 Nov: 21.3 s CPU in 2-3 property
     index seeks per edge) widens it to every UniqueCurrent key: tiered reference labels in the same index, plain

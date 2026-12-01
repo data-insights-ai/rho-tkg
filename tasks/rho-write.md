@@ -660,10 +660,15 @@ The owner ordered the fix on 1 Dec 2026.
 
 #### Current state
 
-- Design point 1 built on a working branch: the fold over open shards, `DurableFlush` and `ListShards` take a handle
-  without an access (`checkoutOpenStore(ts, false)`), a flush passes over a read-only handle, and the feed's page
-  passes over an open shard whose log holds nothing after the cursor (`openLogAtOrBelow`), since that page, a read,
-  also stamped every open cold handle on every pull (`TestFold_*`). Points 2 and 3 not built.
+- Built on a working branch, both commits. Point 1: the fold over open shards, `DurableFlush` and `ListShards` take
+  a handle without an access (`checkoutOpenStore(ts, false)`), a flush passes over a read-only handle, and the feed's
+  page passes over an open shard whose log holds nothing after the cursor (`openLogAtOrBelow`), since that page, a
+  read, also stamped every open cold handle on every pull (`TestFold_*`). Points 2 and 3: claims and day entries
+  wait in the index's pending set (claims by key, day entries by prefix in key order), read first by `UniqueOwner`
+  and merged into the by-start read; `syncOwnerIndexBeforeRows` writes the set as one batch on every flush of rows
+  and syncs under the old condition; `ShardAccessStats.OwnerIndexBatches` / `OwnerIndexSyncs`
+  (`TestOwnerIndex_BatchesFollowFlushes`: 2,000 entries, 50 flushes, 50 batches; `TestGlobalIndex_*`,
+  `TestOwnerIndex_CrashKeepsNoRowWithoutItsEntries`). Open: ai-soc's benchmark sets and its batches per 1,000 edges.
 
 #### Design
 

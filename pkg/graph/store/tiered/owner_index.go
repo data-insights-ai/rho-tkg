@@ -1,12 +1,14 @@
 package tiered
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -21,10 +23,11 @@ import (
 // declared (label, key) of a label whose rows live on event shards, the ID
 // that claimed each value, in one badger under DataDir/index on the hot
 // volume, so a unique check or a keyed lookup reads one key instead of every
-// shard. It holds keys and IDs only, never rows. A claim is written before
-// its row and every reader checks the row, so a claim the row does not back
-// (a crash between the two, a rollback, a later change, a delete, a dropped
-// shard) is ignored, and no claim is ever missing. The index opens at New
+// shard. It holds keys and IDs only, never rows. A claim is put before its
+// row, pending until the flush of that row writes it, and every reader checks
+// the row, so a claim the row does not back (a crash between the two, a
+// rollback, a later change, a delete, a dropped shard) is ignored, and no
+// claim is ever missing. The index opens at New
 // when its directory exists and at the first declaration otherwise.
 //
 // Keys: 'D' label key -> "" (a declaration); 'R' label key -> "" (seeded
@@ -42,11 +45,177 @@ type ownerIndex struct {
 	db       *badgerv4.DB
 	declared map[ownerDecl]struct{}
 	ready    map[ownerDecl]struct{}
-	// Claims are not synced one by one: a shard's durable flush syncs the
-	// index first (syncOwnerIndexBeforeRows). syncMu orders that sync with
-	// the dirty mark, so no flush skips a sync another one has not finished.
+	// Claims and day entries are not written one by one: they wait in pend,
+	// which every read of the index reads first, and a shard's flush writes
+	// them as one batch and syncs the index before its rows
+	// (syncOwnerIndexBeforeRows). syncMu orders that batch and sync with the
+	// dirty mark, so no flush skips a write or sync another one has not
+	// finished. Lock order: ownerIdxMu, mu, syncMu, pend.mu.
 	syncMu sync.Mutex
 	dirty  atomic.Bool
+	pend   ownerPending
+}
+
+// ownerPending holds the index's entries not yet written: cur takes new
+// ones; batch is the set a batch is writing, nil between batches. An entry
+// leaves both only after its batch is written, so a reader that finds it in
+// neither finds it in the store.
+type ownerPending struct {
+	mu    sync.RWMutex
+	cur   ownerEntries
+	batch *ownerEntries
+}
+
+// ownerEntries is a set of index entries: claims by key, and day entries by
+// their prefix (direction, node, type), each prefix's (day, shard) suffixes
+// in key order, so a node's days are a range.
+type ownerEntries struct {
+	claims map[string][]byte
+	days   map[string][][dayEntrySize - dayEntryPrefixLen]byte
+	n      int
+}
+
+func (e *ownerEntries) putClaim(k string, v []byte) {
+	if e.claims == nil {
+		e.claims = make(map[string][]byte)
+	}
+	if _, ok := e.claims[k]; !ok {
+		e.n++
+	}
+	e.claims[k] = v
+}
+
+func (e *ownerEntries) putDay(k []byte) {
+	if e.days == nil {
+		e.days = make(map[string][][dayEntrySize - dayEntryPrefixLen]byte)
+	}
+	var sfx [dayEntrySize - dayEntryPrefixLen]byte
+	copy(sfx[:], k[dayEntryPrefixLen:])
+	p := string(k[:dayEntryPrefixLen])
+	list := e.days[p]
+	i, found := slices.BinarySearchFunc(list, sfx, func(a, b [dayEntrySize - dayEntryPrefixLen]byte) int { return bytes.Compare(a[:], b[:]) })
+	if found {
+		return
+	}
+	e.days[p] = slices.Insert(list, i, sfx)
+	e.n++
+}
+
+// mergeOlder adds the entries of older that e does not hold: a claim put
+// since stays the newer one.
+func (e *ownerEntries) mergeOlder(older *ownerEntries) {
+	for k, v := range older.claims {
+		if _, ok := e.claims[k]; !ok {
+			e.putClaim(k, v)
+		}
+	}
+	for p, list := range older.days {
+		for _, sfx := range list {
+			e.putDay(append([]byte(p), sfx[:]...))
+		}
+	}
+}
+
+// putClaim makes the claim k -> v pending.
+func (p *ownerPending) putClaim(k []byte, v []byte) {
+	p.mu.Lock()
+	p.cur.putClaim(string(k), v)
+	p.mu.Unlock()
+}
+
+// putDays makes the day entries keys pending.
+func (p *ownerPending) putDays(keys [][]byte) {
+	p.mu.Lock()
+	for _, k := range keys {
+		p.cur.putDay(k)
+	}
+	p.mu.Unlock()
+}
+
+// claim returns the pending claim of k, the newest first.
+func (p *ownerPending) claim(k []byte) ([]byte, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if v, ok := p.cur.claims[string(k)]; ok {
+		return v, true
+	}
+	if p.batch != nil {
+		v, ok := p.batch.claims[string(k)]
+		return v, ok
+	}
+	return nil, false
+}
+
+// dayKeys returns the pending day entries under prefix as whole keys, in key
+// order.
+func (p *ownerPending) dayKeys(prefix []byte) [][]byte {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	var out [][]byte
+	for _, e := range []*ownerEntries{&p.cur, p.batch} {
+		if e == nil {
+			continue
+		}
+		for _, sfx := range e.days[string(prefix)] {
+			out = append(out, append(slices.Clip(prefix), sfx[:]...))
+		}
+	}
+	slices.SortFunc(out, bytes.Compare)
+	return slices.CompactFunc(out, bytes.Equal)
+}
+
+// writePendingLocked writes the pending entries as one write batch and marks
+// the index dirty; on a failure they stay pending. Caller holds idx.syncMu.
+func (ts *Store) writePendingLocked(idx *ownerIndex) error {
+	p := &idx.pend
+	p.mu.Lock()
+	if p.cur.n == 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	batch := p.cur
+	p.cur = ownerEntries{}
+	p.batch = &batch
+	p.mu.Unlock()
+	err := idx.writeEntries(&batch)
+	p.mu.Lock()
+	p.batch = nil
+	if err != nil {
+		p.cur.mergeOlder(&batch)
+	}
+	p.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("graph: write the global index: %w", err)
+	}
+	idx.dirty.Store(true)
+	ts.ownerIdxBatches.Add(1)
+	return nil
+}
+
+// writePending is writePendingLocked under idx.syncMu.
+func (ts *Store) writePending(idx *ownerIndex) error {
+	idx.syncMu.Lock()
+	defer idx.syncMu.Unlock()
+	return ts.writePendingLocked(idx)
+}
+
+// writeEntries writes e to the index's store in one write batch.
+func (idx *ownerIndex) writeEntries(e *ownerEntries) error {
+	wb := idx.db.NewWriteBatch()
+	defer wb.Cancel()
+	for k, v := range e.claims {
+		if err := wb.Set([]byte(k), v); err != nil {
+			return err
+		}
+	}
+	for p, list := range e.days {
+		for _, sfx := range list {
+			if err := wb.Set(append([]byte(p), sfx[:]...), nil); err != nil {
+				return err
+			}
+		}
+	}
+	return wb.Flush()
 }
 
 type ownerDecl struct {
@@ -164,6 +333,9 @@ func (ts *Store) DeclareUniqueOwnerIndex(label uint16, key string) error {
 	if _, ok := idx.declared[ownerDecl{label, key}]; ok {
 		return nil
 	}
+	if err := ts.writePending(idx); err != nil {
+		return err
+	}
 	if err := idx.db.Update(func(txn *badgerv4.Txn) error { return txn.Set(ownerDeclKey(label, key), nil) }); err != nil {
 		return fmt.Errorf("graph: declare owner index: %w", err)
 	}
@@ -187,6 +359,9 @@ func (ts *Store) DropUniqueOwnerIndex(label uint16, key string) error {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	if err := ts.writePending(idx); err != nil {
+		return err
+	}
 	if err := idx.db.Update(func(txn *badgerv4.Txn) error {
 		if err := txn.Delete(ownerReadyKey(label, key)); err != nil {
 			return err
@@ -218,8 +393,9 @@ func (ts *Store) UniqueOwnerIndexDeclared(label uint16, key string) bool {
 }
 
 // PutUniqueOwner records id as the claimant of valueKey under (label, key),
-// replacing an earlier claim; durable as the store's writes are (SyncWrites).
-// The caller writes it before the row it backs.
+// replacing an earlier claim. The claim is pending and read at once; the
+// flush of the row it backs writes it first, durable as the row is
+// (syncOwnerIndexBeforeRows). The caller puts it before the row.
 func (ts *Store) PutUniqueOwner(label uint16, key, valueKey string, id types.NodeID) error {
 	if err := ts.checkOpen(); err != nil {
 		return err
@@ -228,11 +404,7 @@ func (ts *Store) PutUniqueOwner(label uint16, key, valueKey string, id types.Nod
 	if err != nil {
 		return err
 	}
-	v := binary.BigEndian.AppendUint64(nil, uint64(id)) // #nosec G115 -- an ID's bits round-trip
-	if err := idx.db.Update(func(txn *badgerv4.Txn) error { return txn.Set(ownerKey(label, key, valueKey), v) }); err != nil {
-		return fmt.Errorf("graph: claim owner: %w", err)
-	}
-	idx.dirty.Store(true)
+	idx.pend.putClaim(ownerKey(label, key, valueKey), binary.BigEndian.AppendUint64(nil, uint64(id))) // #nosec G115 -- an ID's bits round-trip
 	return nil
 }
 
@@ -249,6 +421,13 @@ func (ts *Store) SeedUniqueOwner(label uint16, key, valueKey string, id types.No
 	}
 	k := ownerKey(label, key, valueKey)
 	v := binary.BigEndian.AppendUint64(nil, uint64(id)) // #nosec G115 -- an ID's bits round-trip
+	// Under syncMu no batch writes between the check and the set, and a
+	// writer's claim pending meanwhile is written after the seed and wins.
+	idx.syncMu.Lock()
+	defer idx.syncMu.Unlock()
+	if err := ts.writePendingLocked(idx); err != nil {
+		return err
+	}
 	err = idx.db.Update(func(txn *badgerv4.Txn) error {
 		if _, err := txn.Get(k); err == nil {
 			return nil
@@ -280,6 +459,9 @@ func (ts *Store) MarkUniqueOwnerIndexReady(label uint16, key string) error {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	if err := ts.writePending(idx); err != nil {
+		return err
+	}
 	if err := idx.db.Update(func(txn *badgerv4.Txn) error { return txn.Set(ownerReadyKey(label, key), nil) }); err != nil {
 		return fmt.Errorf("graph: mark owner index ready: %w", err)
 	}
@@ -315,10 +497,14 @@ func (ts *Store) UniqueOwner(label uint16, key, valueKey string) (types.NodeID, 
 	if err != nil {
 		return 0, false, err
 	}
+	k := ownerKey(label, key, valueKey)
+	if v, ok := idx.pend.claim(k); ok {
+		return types.NodeID(binary.BigEndian.Uint64(v)), true, nil // #nosec G115 -- an ID's bits round-trip
+	}
 	var id types.NodeID
 	found := false
 	err = idx.db.View(func(txn *badgerv4.Txn) error {
-		item, err := txn.Get(ownerKey(label, key, valueKey))
+		item, err := txn.Get(k)
 		if errors.Is(err, badgerv4.ErrKeyNotFound) {
 			return nil
 		}
@@ -365,6 +551,9 @@ func (ts *Store) clearOwnerIndex() error {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	if err := ts.writePending(idx); err != nil {
+		return err
+	}
 	if err := idx.db.DropPrefix([]byte{'U'}, []byte{'R'}, []byte{'D'}, []byte{dayEntryTag}); err != nil {
 		return fmt.Errorf("graph: clear owner index: %w", err)
 	}
@@ -387,19 +576,18 @@ func (idx *ownerIndex) sync() error {
 }
 
 // syncOwnerIndexBeforeRows is every non-reference shard's Config.BeforeFlushRows
-// and the first step of the reference shard's: before a
-// flush whose rows become durable (SyncWrites, DurableFlush) it syncs the
-// claims written so far, which include the claims of those rows (a claim is
-// written before its row enters the flush's snapshot). A store that keeps the
-// day entries syncs before every flush: an unsynced flush's rows can reach
-// the disk before a power loss, and a row kept without its day entry would be
-// missing from the by-start read, which nothing rebuilds.
+// and the first step of the reference shard's: before every flush of rows it
+// writes the pending entries as one batch, which include the claims and day
+// entries of those rows (an entry is put before its row enters the flush's
+// snapshot), so no row reaches the disk ahead of its entries. Before a flush
+// whose rows become durable (SyncWrites, DurableFlush) it syncs the index. A
+// store that keeps the day entries syncs before every flush: an unsynced
+// flush's rows can reach the disk before a power loss, and a row kept without
+// its day entry would be missing from the by-start read, which nothing
+// rebuilds. A failed batch keeps its entries pending and fails the flush.
 func (ts *Store) syncOwnerIndexBeforeRows(durable bool) error {
 	if h := ts.flushRowsHook; h != nil {
 		h()
-	}
-	if !durable && !ts.adjByStart {
-		return nil
 	}
 	ts.ownerIdxMu.Lock()
 	idx := ts.ownerIdx
@@ -409,6 +597,12 @@ func (ts *Store) syncOwnerIndexBeforeRows(durable bool) error {
 	}
 	idx.syncMu.Lock()
 	defer idx.syncMu.Unlock()
+	if err := ts.writePendingLocked(idx); err != nil {
+		return err
+	}
+	if !durable && !ts.adjByStart {
+		return nil
+	}
 	if !idx.dirty.Swap(false) {
 		return nil
 	}
@@ -427,7 +621,7 @@ func (ts *Store) closeOwnerIndex() error {
 	if ts.ownerIdx == nil {
 		return nil
 	}
-	err := ts.ownerIdx.db.Close()
+	err := errors.Join(ts.writePending(ts.ownerIdx), ts.ownerIdx.db.Close())
 	ts.ownerIdx = nil
 	return err
 }
