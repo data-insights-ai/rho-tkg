@@ -394,12 +394,15 @@ func (idx *ownerIndex) sync() error {
 // and the first step of the reference shard's: before a
 // flush whose rows become durable (SyncWrites, DurableFlush) it syncs the
 // claims written so far, which include the claims of those rows (a claim is
-// written before its row enters the flush's snapshot).
+// written before its row enters the flush's snapshot). A store that keeps the
+// day entries syncs before every flush: an unsynced flush's rows can reach
+// the disk before a power loss, and a row kept without its day entry would be
+// missing from the by-start read, which nothing rebuilds.
 func (ts *Store) syncOwnerIndexBeforeRows(durable bool) error {
 	if h := ts.flushRowsHook; h != nil {
 		h()
 	}
-	if !durable {
+	if !durable && !ts.adjByStart {
 		return nil
 	}
 	ts.ownerIdxMu.Lock()

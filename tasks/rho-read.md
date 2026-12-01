@@ -917,7 +917,9 @@ memory store, and a production-sized dataset (12 days, about 270 million lines) 
   hashes (`:318`), and in the two replace doors (`:361`, `tieredstore_write_history.go:63`). Built: an entry names
   the shard that holds the row: a create's is the shard it writes to, a replace's the shard its routing found the
   row on (`shardForRelReplace`), never the shard of the ID's window, which a rotation moves for an ID no window
-  holds (`TestAdjacentByValidStart_MovedStartOfARowHeldAwayFromItsID`). It is never deleted with an
+  holds (`TestAdjacentByValidStart_MovedStartOfARowHeldAwayFromItsID`). The index is synced before every flush of
+  rows after a new entry, also without `SyncWrites` (`syncOwnerIndexBeforeRows`): a row an unsynced flush wrote can
+  survive a power loss, so its entry must (`TestAdjacencyByValidStart_DayEntrySyncedBeforeItsRow`). It is never deleted with an
   edge: an entry no edge backs costs the read one shard visit, and no entry is ever missing, the contract of the
   unique-key claims. `clearOwnerIndex` drops it; an entry of a dropped shard is passed over by the catalog. A
   fixed table of the entries last written (1 MiB) spares the repeat.
@@ -955,7 +957,8 @@ memory store, and a production-sized dataset (12 days, about 270 million lines) 
   meter holds shards. `ArchiveNode` of a node with an edge on the reference shard would move it as a split write,
   which the shards refuse: it is refused before any effect; a node whose edges all lie on mint shards moves alone.
 - **Cost budget.** RAM: the 1 MiB table. Disk: one key of 28 B per (direction, node, type, day, shard). Writes:
-  one index transaction per new entry, as one unique-key claim costs (`owner_index.go:226-242`); if a run shows
+  one index transaction per new entry, as one unique-key claim costs (`owner_index.go:226-242`), and one index sync
+  per shard flush after a new entry; if a run shows
   it in the profile, the entries of one flush go as one batch before the rows (`syncOwnerIndexBeforeRows`).
 
 **What ai-soc's small program needs beyond the door.**
