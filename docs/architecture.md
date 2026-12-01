@@ -757,7 +757,9 @@ that test.
   the highest change-log LSN the shard holds (`BadgerStore.ChangeLogHighLSN`, the persisted one at open raised by
   every LSN it mints; catalog `log_lsn`), dropped with the seal before a write opens the shard. The feed's merge
   leaves out a closed shard whose LSN is at or below the cursor, so a tail reading new records opens only the shards
-  that hold them. A shard sealed before the LSN existed has none and is paged, once; its next close records it.
+  that hold them. A shard sealed before the LSN existed (a catalog of v4.107.25 or earlier) has none: the first pull
+  opens it read-only, and that handle's close records the LSN its open read from the shard's log (the handle wrote
+  nothing, so the seal still holds), so the next pulls pass it over (`TestChangeFeed_CatalogWithoutLogLSNLearnsIt`).
 - **Label membership enumerations skip sealed shards without former members** (Sigma the maintainer-S7). The sealed counts also
   carry the label tokens the shard holds former members of (`BadgerStore.FormerLabelTokens`, the lazily built
   membership sidecar's non-empty sets, or a seal's own walk of the history rows; catalog `former_labels_known`,

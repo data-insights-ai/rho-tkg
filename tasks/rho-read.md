@@ -1090,7 +1090,9 @@ it holds (`BadgerStore.ChangeLogHighLSN`, the persisted one at open raised by ev
 no seek; catalog `log_lsn`), and the merge does not open a closed shard whose recorded LSN is at or below the cursor. Where the code
 answered: no sealed LSN existed per shard; it is recorded with the other sealed counts and dropped with them. One pull
 with 2, 8 and 32 closed days behind the cursor opened 2 / 8 / 32 shards before, 0 / 0 / 0 after, and 0 after a
-reopen; the records equal the pull from the start after the cursor.
+reopen; the records equal the pull from the start after the cursor. A shard sealed by an earlier version has no
+recorded LSN: the close of the first pull's read-only handle records it, so the later pulls open none
+(`TestChangeFeed_CatalogWithoutLogLSNLearnsIt`: 8 shards on each pull before, then 0).
 
 #### Open points
 

@@ -512,6 +512,39 @@ func (ts *Store) enforceColdShardCap() {
 	}
 }
 
+// sealAtReadCloseLocked is the seal of a close on a read's path (the check-in
+// close, the held shard's close): a read-only handle on a shard the catalog
+// holds sealed changed nothing, so it seals only the highest change-log LSN
+// the entry lacks (learnLogLSNLocked); any other handle seals its counts
+// without a build. Reports whether the catalog changed. Caller holds
+// es.shardMu and es.store is open.
+func (es *EventShard) sealAtReadCloseLocked(ts *Store) bool {
+	if es.storeRO && es.adoptSealedLocked(ts) {
+		return es.learnLogLSNLocked(ts)
+	}
+	return es.snapshotCountsNoBuildLocked(ts)
+}
+
+// learnLogLSNLocked records the highest change-log LSN of a sealed shard whose
+// entry lacks it (a catalog written before the LSN was recorded), from the
+// open handle, which read it from the shard's log at its open: the shard is
+// unchanged since its seal, so the change feed then passes it over. Reports
+// whether the catalog changed. Caller holds es.shardMu.
+func (es *EventShard) learnLogLSNLocked(ts *Store) bool {
+	c := es.counts.Load()
+	if c == nil || c.logLSN != nil || es.store == nil {
+		return false
+	}
+	lsn, err := es.store.ChangeLogHighLSN()
+	if err != nil {
+		return false
+	}
+	learned := *c
+	learned.logLSN = &lsn
+	es.counts.Store(&learned)
+	return ts.catalog.SetShardLogLSN(es.name, &lsn)
+}
+
 // adoptSealedLocked adopts es's counts from the catalog (adoptSealedCounts) when
 // the catalog holds them sealed with the relationship ID range recorded, and
 // reports whether it did: the close of a read-only handle on such a shard then

@@ -77,10 +77,7 @@ func (es *EventShard) releaseHeld(ts *Store, opens *storecontract.ReadTally) {
 		ts.sweepPend(es) // another caller has it: the handle sweep looks at it when that one is done
 		return
 	}
-	sealed := false
-	if !es.storeRO || !es.adoptSealedLocked(ts) { // a read-only handle on a sealed shard changed nothing (checkinReadStore)
-		sealed = es.snapshotCountsNoBuildLocked(ts)
-	}
+	sealed := es.sealAtReadCloseLocked(ts)
 	if !es.storeRO {
 		es.wroteAt = time.Now().UnixMilli() // a write's close: the build waits for the writes to stop, as at a check-in
 	}

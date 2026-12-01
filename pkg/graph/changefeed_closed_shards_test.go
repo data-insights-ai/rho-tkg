@@ -2,6 +2,9 @@ package graph_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -115,5 +118,76 @@ func TestChangeFeed_PullLeavesClosedShardsBehindTheCursor(t *testing.T) {
 		if float64(n) > 1.2*float64(opens[0]) {
 			t.Errorf("32 closed days behind the cursor open %d shards, 2 open %d: want at most 1.2 times", n, opens[0])
 		}
+	}
+}
+
+// A store whose catalog records no shard's highest LSN, as a version before
+// the record wrote it: the first pull at the head opens the closed days once,
+// read-only, and records it, so the next pulls, and those after a reopen,
+// open none, with the same records.
+func TestChangeFeed_CatalogWithoutLogLSNLearnsIt(t *testing.T) {
+	testtier.Slow(t)
+	dir := t.TempDir()
+	open := func() *tiered.Store {
+		ts, err := tiered.New(tiered.Config{DataDir: dir, RefLabels: []string{"File", "Proc"},
+			ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC, ColdAfter: 48 * time.Hour,
+			MintAtValidFrom: true, RelsByMint: true, MemTableSize: 8 << 20,
+			ChangeLog: true, Clock: func() time.Time { return byStartClock }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ts
+	}
+	ts := open()
+	g, err := graphpkg.New(graphpkg.Config{SnowflakeNodeID: 1, UntimedValidStart: graphpkg.UntimedUnbounded, Store: ts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := byStartOn(t, g, nil, nil)
+	w.tx(t, func(tx *graphpkg.GraphTx) error {
+		for d := range 8 {
+			if _, err := tx.AddRelationshipByID("LOAD", w.peer, w.hub, map[string]any{"tkg_valid_from": int64(byStartDay(d, 6))}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	byStartSeal(ts)
+	cursor, err := ts.LastCommittedLSN()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.tx(t, func(tx *graphpkg.GraphTx) error {
+		_, err := tx.AddNode([]string{"File"}, nil)
+		return err
+	})
+	all, _ := feedLSNs(t, ts, 0)
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cat := filepath.Join(dir, "meta", "shard_catalog.json")
+	data, err := os.ReadFile(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cat, regexp.MustCompile(`(?m)^\s*"log_lsn": \d+,?\n`).ReplaceAll(data, nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var opens []uint64
+	for range 2 {
+		ts = open()
+		for range 3 {
+			got, n := feedLSNs(t, ts, cursor)
+			if want := all[cursor:]; !slices.Equal(got, want) {
+				t.Fatalf("after %d: %v, want %v", cursor, got, want)
+			}
+			opens = append(opens, n)
+		}
+		if err := ts.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if opens[0] == 0 || slices.ContainsFunc(opens[1:], func(n uint64) bool { return n != 0 }) {
+		t.Errorf("shard opens of three pulls at the head, then three after a reopen: %v, want the first only", opens)
 	}
 }

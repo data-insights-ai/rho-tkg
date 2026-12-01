@@ -685,10 +685,7 @@ func (es *EventShard) checkinReadStore(ts *Store) {
 	// holds sealed changed nothing, so it seals nothing: the seal's count
 	// snapshot and ID-range scans were most of a by-ID read of a closed day
 	// shard (Sigma's run log reading every output row, 29 Nov).
-	sealedCounts := false
-	if !es.storeRO || !es.adoptSealedLocked(ts) {
-		sealedCounts = es.snapshotCountsNoBuildLocked(ts)
-	}
+	sealedCounts := es.sealAtReadCloseLocked(ts)
 	if !es.storeRO {
 		es.wroteAt = time.Now().UnixMilli() // a write's close: the build waits for the writes to stop
 	}
