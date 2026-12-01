@@ -203,6 +203,10 @@ func (ts *Store) writeDayEntriesOfReplace(r *types.Relationship, holder *EventSh
 	return ts.writeDayEntries(r, holder, store)
 }
 
+// KeepsAdjacencyByValidStart is store.AdjacencyByValidStartCapability:
+// whether the store keeps the entries (the reference shard's marker).
+func (ts *Store) KeepsAdjacencyByValidStart() bool { return ts.adjByStart }
+
 // ForEachAdjacentRelByValidStart is store.AdjacencyByValidStartCapability:
 // the node's own shard and the shards of its listed days, merged by (start,
 // ID). Each day entry visited counts one candidate, each closed shard opened
@@ -310,8 +314,9 @@ func (s *byStartSource) head(rd *byStartRead) (*byStartSource, error) {
 	return s, nil
 }
 
-// checkout pins the source's shard: the node's own, or the listed event
-// shard, its open charged before it.
+// checkout pins the source's shard: the node's own, ErrNodeNotFound when it
+// does not hold the node, or the listed event shard, its open charged before
+// it.
 func (s *byStartSource) checkout(rd *byStartRead) (*BadgerStore, func(), error) {
 	if s.es != nil {
 		return s.es.checkoutBudgeted(rd.ts, rd.t)
@@ -321,6 +326,11 @@ func (s *byStartSource) checkout(rd *byStartRead) (*BadgerStore, func(), error) 
 	if err != nil {
 		move.unlock()
 		return nil, nil, err
+	}
+	if !store.HasNodeID(rd.nid.SnowflakeID()) { // as badger, each gather tests the node
+		checkin()
+		move.unlock()
+		return nil, nil, ErrNodeNotFound
 	}
 	return store, func() {
 		checkin()

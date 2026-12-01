@@ -1117,3 +1117,44 @@ func TestAdjacentByValidStart_MovedStartOfARowHeldAwayFromItsID(t *testing.T) {
 		})
 	}
 }
+
+// The door answers alike on every store: a store made without the option
+// refuses it for a type written and one never written, at a live node and a
+// missing one; a store with it answers a missing node with ErrNodeNotFound
+// under either type.
+func TestAdjacentByValidStart_RefusalsAlikeOnEveryStore(t *testing.T) {
+	ctx := context.Background()
+	all := storepkg.ValidStartRange{From: math.MinInt64, To: math.MaxInt64}
+	for _, kind := range []string{"memory", "badger", "tiered"} {
+		for _, option := range []bool{true, false} {
+			if kind == "memory" && !option {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s option=%v", kind, option), func(t *testing.T) {
+				g, _, _ := byStartGraph(t, kind, "", option)
+				defer func() { _ = g.Close() }()
+				w := byStartOn(t, g, nil, nil)
+				w.tx(t, func(tx *graphpkg.GraphTx) error {
+					_, err := w.add(tx, "LOAD", true, 1000, 1)
+					return err
+				})
+				missing := w.hub + 12345
+				for _, typ := range []string{"LOAD", "NEVER_WRITTEN"} {
+					for _, node := range []types.NodeID{w.hub, missing} {
+						err := g.Rels().ForEachAdjacentByValidStart(ctx, node, typ, true, all, false, func(*types.Relationship) bool { return true })
+						var want error
+						switch {
+						case !option:
+							want = graphpkg.ErrAdjacencyByValidStartUnsupported
+						case node == missing:
+							want = graphpkg.ErrNodeNotFound
+						}
+						if want == nil && err != nil || want != nil && !errors.Is(err, want) {
+							t.Errorf("type %s, missing node %v: %v, want %v", typ, node == missing, err, want)
+						}
+					}
+				}
+			})
+		}
+	}
+}

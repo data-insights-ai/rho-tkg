@@ -18,8 +18,9 @@ import (
 // it visits counts as one candidate under the door name
 // "ForEachAdjacentByValidStart", and it visits fewer than twice the rows fn
 // took plus two, whatever the node's degree. A store without the index is
-// refused (ErrAdjacencyByValidStartUnsupported). fn may read the graph; it must
-// not write to it.
+// refused (ErrAdjacencyByValidStartUnsupported) whatever the type and node; on
+// a store with it a node it does not hold is ErrNodeNotFound. fn may read the
+// graph; it must not write to it.
 func (r *RelOps) ForEachAdjacentByValidStart(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(*types.Relationship) bool) error {
 	const door = "ForEachAdjacentByValidStart"
 	c := r.c
@@ -42,7 +43,7 @@ func (r *RelOps) ForEachAdjacentByValidStart(ctx context.Context, nodeID types.N
 		return fmt.Errorf("%w: valid start from %d > to %d", storepkg.ErrInvalidTimeRange, starts.From, starts.To)
 	}
 	ordered, ok := c.store.(storepkg.AdjacencyByValidStartCapability)
-	if !ok {
+	if !ok || !ordered.KeepsAdjacencyByValidStart() {
 		return storepkg.ErrAdjacencyByValidStartUnsupported
 	}
 	var (

@@ -14,7 +14,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   by one prefixed seek per gather of 1, 2, 4, ... up to 256 entries; `GatherAdjacentByValidStart` is the gather
   without the node test. The write buffer lists the keys per (tag, node, type) in key order. The option marks the
   store (`adjacency_by_valid_start`, store format marker 20); on a store holding relationships without the mark `New`
-  fails, the split writes are refused, and a rebuild at open rewrites missing keys and drops stale ones. The latest-
+  fails, the split writes are refused, and a rebuild at open rewrites missing keys and drops stale ones. A store that
+  keeps no such order refuses the door with `ErrAdjacencyByValidStartUnsupported` whatever the type name and node
+  (`store.AdjacencyByValidStartCapability.KeepsAdjacencyByValidStart`); on one that keeps it a node it does not hold is
+  `ErrNodeNotFound` on every store. The latest-
   before read counts 1 candidate at a node of 10, 100 and 1,000 relationships, flushed or buffered. The change feed's
   page iterator now sets its prefix. Tests `TestAdjacentByValidStart_*` over memory and badger,
   `TestAdjacencyByValidStart_*`, `TestChangeFeed_PageIteratorHasThePrefix`.

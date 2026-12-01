@@ -284,11 +284,16 @@ type AdjacencyValidStartCapability interface {
 // from an index ordered by start: it counts in t one candidate per entry it
 // visits, and visits fewer than twice the rows it hands to fn plus two, plus
 // on badger the buffered deletes and the entries whose row is gone. fn runs
-// outside the store's lock and may read the store; rows are frozen. The graph
-// refuses the door on a store without it (ErrAdjacencyByValidStartUnsupported).
-// Memory; badger, which refuses it unless the store keeps the entries
-// (badger.Config.AdjacencyByValidStart).
+// outside the store's lock and may read the store; rows are frozen. A node the
+// store does not hold is ErrNodeNotFound. KeepsAdjacencyByValidStart reports
+// whether the store keeps the order; the graph refuses the door
+// (ErrAdjacencyByValidStartUnsupported) on a store without the capability or
+// that does not keep it, before it looks at the type or the node. Memory
+// (unless it has declared segment types); badger and tiered when the store
+// was made with the option (badger.Config.AdjacencyByValidStart,
+// tiered.Config.AdjacencyByValidStart).
 type AdjacencyByValidStartCapability interface {
+	KeepsAdjacencyByValidStart() bool
 	ForEachAdjacentRelByValidStart(nodeID types.NodeID, typeToken uint16, incoming bool, starts ValidStartRange, descending bool, t *ReadTally, fn func(*types.Relationship) bool) error
 }
 

@@ -13,6 +13,18 @@ var _ storecontract.AdjacencyByValidStartCapability = (*Store)(nil)
 // ForEachAdjacentRelByValidStart takes under the store's lock.
 const adjacentByStartPageMax = 256
 
+// KeepsAdjacencyByValidStart is store.AdjacencyByValidStartCapability: true
+// unless the store has declared segment types, whose sealed rows are not in
+// the adjacency.
+func (ms *Store) KeepsAdjacencyByValidStart() bool {
+	if ms == nil {
+		return false
+	}
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+	return len(ms.segTypes) == 0
+}
+
 // ForEachAdjacentRelByValidStart is store.AdjacencyByValidStartCapability: it
 // reads the node's ordered adjacency (adjOrder) in gathers of 1, 2, 4, ...
 // entries, each under the read lock, and hands their rows to fn outside it, so

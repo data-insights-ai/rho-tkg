@@ -457,6 +457,6 @@ func adjByStartKeyMatches(key []byte, info RelDeleteInfo) bool {
 	return bytes.Equal(key, want[0]) || bytes.Equal(key, want[1])
 }
 
-// KeepsAdjacencyByValidStart reports whether the store keeps the by-start
-// entries (its marker at open).
+// KeepsAdjacencyByValidStart is store.AdjacencyByValidStartCapability: whether
+// the store keeps the by-start entries (its marker at open).
 func (bs *Store) KeepsAdjacencyByValidStart() bool { return bs.adjByStart }
