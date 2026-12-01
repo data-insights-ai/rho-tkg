@@ -615,6 +615,8 @@ type Store struct {
 	// total commit order across shards. See tieredstore_changelog.go.
 	logEnabled     bool
 	changeLogAlloc *changeLogAllocator
+	// logDropMu serializes the drops of a read change-log prefix (DropChangesThrough).
+	logDropMu sync.Mutex
 
 	// nodeCreateLocks / relCreateLocks use the SAME 256-shard
 	// per-ID striping internal/locks.Manager provides for entity-level

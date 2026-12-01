@@ -260,7 +260,7 @@ type Core struct {
 	// tiered, wrappers). Used only by the concurrent ingest bulk apply.
 	ownedPut         storepkg.OwnedPreEncodedPutCapability
 	changeFeed       storepkg.ChangeFeedCapability
-	changeLogDrop    storepkg.ChangeLogDropCapability // nil when the backend's log cannot be dropped (disk backends)
+	changeLogDrop    storepkg.ChangeLogDropCapability // nil when the backend's log cannot be dropped (sharded)
 	changeLogEnabled bool                             // store's change-log actually on (records emitted)
 	// Metadata facet (ADR-0003) — durable arbitrary-KV + atomic history
 	// compaction. Both are bare optional capabilities: the store is fixed after

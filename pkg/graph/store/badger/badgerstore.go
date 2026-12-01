@@ -1147,6 +1147,10 @@ type Store struct {
 	// logHigh is the highest LSN of a record the store holds or has buffered:
 	// the persisted one at open, raised by every LSN it mints (ChangeLogHighLSN).
 	logHigh atomic.Uint64
+	// logFloor is the highest LSN a consumer dropped (ChangeLogFloorKey); logSwept
+	// is set once a drop in this open deleted from the log's start (flushMu).
+	logFloor atomic.Uint64
+	logSwept bool
 	// onChangeLogFlush (Config.OnChangeLogFlush) persists the store-global
 	// allocator watermark after a log-bearing flush commits. nil = standalone.
 	onChangeLogFlush func() error
@@ -2167,7 +2171,12 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 
 		// Seed the LSN allocator so LSNs stay monotonic across restart. LastLSNKey commits
 		// with the records it covers; fall back to scanning the max key if absent.
-		lastLSN, err := seedLogLSN(txn)
+		floor, err := readChangeLogFloor(txn)
+		if err != nil {
+			return err
+		}
+		bs.logFloor.Store(floor)
+		lastLSN, err := seedLogLSN(txn, floor)
 		if err != nil {
 			return err
 		}

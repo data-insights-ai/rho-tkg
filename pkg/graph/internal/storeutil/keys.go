@@ -396,6 +396,10 @@ var AdjacencyByValidStartKey = MetaKey("adjacency_by_valid_start")
 // Absent (or zero) means an empty change-log; the LSN allocator seeds from 0.
 var LastLSNKey = MetaKey("last_lsn")
 
+// ChangeLogFloorKey holds the highest change-log LSN a consumer dropped, a
+// big-endian uint64: the log holds no record a read may return at or below it.
+var ChangeLogFloorKey = MetaKey("changelog_floor")
+
 // FlushStageMarkerKey marks a committed staged flush: 8B staging sequence +
 // 8B entry count. Present only between a staged flush's commit and its apply.
 var FlushStageMarkerKey = MetaKey("flush_stage")

@@ -513,7 +513,10 @@ order. Before, each ID took the move lock and pinned the reference shard, the ar
 
 **Change-log** (opt-in, `ChangeLog`): each backend writes one record per public mutation, inside a transaction or
 batch too, under an LSN drawn at the mutation in the same `WriteBatch` as the data, so log and data cannot diverge on
-a crash. `ChangeFeed` / `ExportSince` read it.
+a crash. `ChangeFeed` / `ExportSince` read it. A consumer drops what it has read with
+`Replication().DropChangesThrough` (memory, badger, tiered): the log then holds the unread part; badger and tiered
+keep a durable floor (tiered: the reference shard's) and delete the records by key, and a tiered day shard that seals
+after the consumer passed it drops its whole log keyspace; sharded keeps its whole log.
 
 **Replication.** A replica tails the primary's feed through `ApplyChange` / `ApplyChanges`, which reproduce the
 primary's rows byte for byte (never re-minting IDs or re-stamping metadata), verify every hash, flush, and only then
@@ -771,6 +774,8 @@ that test.
   that hold them. A shard sealed before the LSN existed (a catalog of v4.107.25 or earlier) has none: the first pull
   opens it read-only, and that handle's close records the LSN its open read from the shard's log (the handle wrote
   nothing, so the seal still holds), so the next pulls pass it over (`TestChangeFeed_CatalogWithoutLogLSNLearnsIt`).
+  A writable shard whose records all lie at or below the store's dropped floor drops its log keyspace before the seal
+  and seals 0 (RHO-1018, `TestTieredDaySealedAfterTheConsumerPassedHoldsNoLogKey`).
 - **Label membership enumerations skip sealed shards without former members** (Sigma the maintainer-S7). The sealed counts also
   carry the label tokens the shard holds former members of (`BadgerStore.FormerLabelTokens`, the lazily built
   membership sidecar's non-empty sets, or a seal's own walk of the history rows; catalog `former_labels_known`,

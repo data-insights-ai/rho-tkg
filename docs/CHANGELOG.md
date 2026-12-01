@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A consumer drops the part of a disk store's change log it has read (RHO-1018)** — `badger.Store` and `tiered.Store`
+  implement `Replication().DropChangesThrough` / `ChangeLogFloor` with RHO-1014's contract: a durable floor, the read
+  records deleted by key, a tiered day that seals after the consumer passed it drops its whole log; sharded refuses.
+
 ### Fixed
 
 - **The tiered hang tests count moves instead of timing a step** — a move refused after its bound is tried again, an

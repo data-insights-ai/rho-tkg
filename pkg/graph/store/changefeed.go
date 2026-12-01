@@ -208,10 +208,9 @@ type ChangeLogStatusCapability interface {
 	ChangeLogEnabled() bool
 }
 
-// ChangeLogDropCapability is OPTIONAL. A backend whose change log lives in RAM
-// implements it so a consumer that has read the log through an LSN can drop
-// those records and their memory. Only the memory store implements it; the
-// disk backends keep their log on disk and do not.
+// ChangeLogDropCapability is OPTIONAL. A backend implements it so a consumer
+// that has read the log through an LSN can drop those records, their memory
+// (memory) or their keys (badger, tiered). The sharded store does not.
 //
 // After DropChangesThrough(n) the records with LSN at or below n are gone;
 // LastCommittedLSN and the records above n are unchanged. A feed read with

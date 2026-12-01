@@ -318,6 +318,9 @@ func (es *EventShard) sealCountsLocked(ts *Store, store *BadgerStore, walk func(
 		es.seedRelHull(store) // the sweep's own handle; an installed one was seeded at its install
 	}
 	hull := storeRelHull(store)
+	if store == es.store && !es.storeRO {
+		es.dropReadLogLocked(ts, store)
+	}
 	var logLSN *uint64
 	if lsn, err := store.ChangeLogHighLSN(); err == nil {
 		logLSN = &lsn

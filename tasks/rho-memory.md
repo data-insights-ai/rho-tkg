@@ -401,7 +401,7 @@ In `store/memory/memorystore_changelog_drop_test.go`: `TestDropChangesThroughKee
 and `TestDroppedLogFollowsTheUnreadPart` (10 times the records with a consumer that follows and drops: the
 records and slots the log holds at the end are at most 1.2 times those of the short run). In `pkg/graph`:
 `TestReplicationDropChangesThrough` (the door, `Watch` and `ExportSince` below the floor) and
-`TestReplicationDropRefusedOnDiskStores` (badger and tiered).
+`TestReplicationDropRefusedOnShardedStore` (sharded; badger and tiered drop since RHO-1018).
 
 #### Open points
 
@@ -417,16 +417,24 @@ unread records. The owner ordered it on 1 Dec 2026 as the first of three steps o
 
 #### Current state
 
-- Not built. RHO-1014 built the door for the memory store; `badger`, `tiered` and `sharded` refuse it
-  (`store.ChangeLogDropCapability`, `pkg/graph/store/changefeed.go`; `TestReplicationDropRefusedOnDiskStores`).
+- Built on branch `rho-1018-drop`; waits for review and merge. `badger.Store` and `tiered.Store` implement
+  `store.ChangeLogDropCapability` (`store/badger/badgerstore_changelog_drop.go`; `store/tiered/tieredstore_changelog.go`
+  `DropChangesThrough`, `ChangeLogFloor`, `dropReadLogLocked`); `sharded` refuses
+  (`TestReplicationDropRefusedOnShardedStore`).
+- Badger: the floor is `ChangeLogFloorKey` in meta, the first entry of the batch that deletes the records at or below
+  the drop; a feed page reads it in its own transaction and refuses a start below it. The first drop of an open deletes
+  from the log's start, so records a crash left below the floor go then. `Clear` keeps the floor. `LastLSNKey` and the
+  allocator are untouched; `seedLogLSN` skips the max-key scan when the watermark is at or below the floor.
+- Tiered: the store's floor is the reference shard's; a drop writes it there first, then deletes in every other open,
+  writable shard that holds a record, and opens no closed shard. The feed's first page of the reference shard refuses a
+  start below the floor. A writable day shard whose records all lie at or below the floor drops its log keyspace
+  (`DropPrefix`) at its seal and seals highest LSN 0. A day sealed before the consumer passed it keeps its records until
+  it next opens writable.
 - ai-soc's reasoner already calls the door after each evaluated batch when the store supports it, so no change of
   the consumer is needed.
-- A record is the key `KeyChangeLog || LSN` in its shard's badger, written in the batch of its rows
-  (`store/badger/badgerstore_changelog.go` `logChangeRaw`, `changeFeedPage`). The LSN's high-water is `LastLSNKey`
-  in the same batch, and the tiered allocator's watermark lies in the reference shard's meta, so removing records
-  moves no LSN (`clearAndReanchorChangeLog` already drops the keyspace and keeps `LastLSNKey`).
-- The tiered feed already leaves out a closed day whose sealed highest LSN is at or below the cursor
-  (`store/tiered/tieredstore_changelog.go` `logShardSource.page`, `sealedLogAtOrBelow`).
+- Open: tombstones of deleted records stay until badger compacts them (the reference shard never seals); the first
+  drop after an open walks the tombstones below the floor not yet compacted; a drop beside a disk feed read of more than
+  one page (256 records) fails that read, an `ExportSince` too, after what it already handed out.
 
 #### Design
 

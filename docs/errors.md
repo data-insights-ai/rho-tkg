@@ -159,7 +159,7 @@ Coverage spans three sources:
 |----------|---------|---------|---------------|
 | `ErrPrimaryRegistryStale` | store | Primary's registry snapshot has not yet caught up to the change record (retryable) | `g.Replication().ApplyChange()` during token refetch |
 | `ErrRegistryDiverged` | store | Replica's registry is not a prefix of primary's (fatal, re-bootstrap required) | `g.Replication().ApplyChange()` during token refetch |
-| `ErrChangesDropped` | store | A change-feed read starts below the records a consumer dropped with `g.Replication().DropChangesThrough`: those records are gone, so the read fails instead of returning a gap. A read with `afterLSN` equal to `ChangeLogFloor()` is the normal feed | `g.Replication().ChangeFeed()` / `ForEachChange()` with `afterLSN` below the floor, `Watch()` from an LSN at or below it, `g.IO().ExportSince()` from a cursor below it (before any byte is written); memory store only (RHO-1014) |
+| `ErrChangesDropped` | store | A change-feed read starts below the records a consumer dropped with `g.Replication().DropChangesThrough`: those records are gone, so the read fails instead of returning a gap. A read with `afterLSN` equal to `ChangeLogFloor()` is the normal feed | `g.Replication().ChangeFeed()` / `ForEachChange()` with `afterLSN` below the floor, `Watch()` from an LSN at or below it, `g.IO().ExportSince()` from a cursor below it (before any byte is written); memory, badger and tiered stores (RHO-1014, RHO-1018) |
 
 ## Transaction Handles
 

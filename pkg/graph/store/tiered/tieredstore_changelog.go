@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 
@@ -346,7 +347,99 @@ func (ts *Store) ForEachChange(afterLSN uint64, fn func(storecontract.ChangeReco
 	return ts.mergeChangeFeed(afterLSN, w, fn)
 }
 
-// mergeChangeFeed is the W-bounded paged k-way merge (ADR-0005 §2.2 option 1). It
+// DropChangesThrough drops the committed change-log records with LSN at or
+// below lsn (store.ChangeLogDropCapability). The floor goes to the reference
+// shard first; then each shard whose store is open and writable deletes its
+// records, and no closed shard is opened. A closed day keeps its records until
+// it next opens writable; its seal says the feed passes it over.
+func (ts *Store) DropChangesThrough(lsn uint64) error {
+	if err := ts.checkOpen(); err != nil {
+		return err
+	}
+	if err := ts.changeLogFenceErr(); err != nil {
+		return err
+	}
+	if !ts.logEnabled {
+		return fmt.Errorf("graph: drop changes: %w (no change-log)", storecontract.ErrCapabilityNotSupported)
+	}
+	if err := ts.checkWritable(); err != nil {
+		return err
+	}
+	ts.logDropMu.Lock()
+	defer ts.logDropMu.Unlock()
+	last, err := ts.LastCommittedLSN()
+	if err != nil {
+		return err
+	}
+	if lsn > last {
+		return fmt.Errorf("graph: %w: drop changes through LSN %d above the last committed LSN %d", ErrInvalidStoreMutation, lsn, last)
+	}
+	floor, err := ts.changeLogFloor()
+	if err != nil || lsn <= floor {
+		return err
+	}
+	ref, checkin, err := ts.checkoutRefShard()
+	if err != nil {
+		return err
+	}
+	err = ref.DropChangeLogThrough(lsn)
+	checkin()
+	if err != nil {
+		return err
+	}
+	return ts.forEachOpenShard(func(bs *BadgerStore) error {
+		if bs == ref || bs.ReadOnlyStore() {
+			return nil
+		}
+		if high, err := bs.ChangeLogHighLSN(); err != nil || high == 0 {
+			return err // a shard holding no record has none to drop
+		}
+		return bs.DropChangeLogThrough(lsn)
+	})
+}
+
+// ChangeLogFloor returns the highest dropped LSN, 0 when nothing was dropped.
+func (ts *Store) ChangeLogFloor() (uint64, error) {
+	if err := ts.checkOpen(); err != nil {
+		return 0, err
+	}
+	if err := ts.changeLogFenceErr(); err != nil {
+		return 0, err
+	}
+	if !ts.logEnabled {
+		return 0, fmt.Errorf("graph: change-log floor: %w (no change-log)", storecontract.ErrCapabilityNotSupported)
+	}
+	return ts.changeLogFloor()
+}
+
+// changeLogFloor reads the store's floor, which the reference shard holds.
+func (ts *Store) changeLogFloor() (uint64, error) {
+	ref, checkin, err := ts.checkoutRefShard()
+	if err != nil {
+		return 0, err
+	}
+	defer checkin()
+	return ref.ChangeLogFloor()
+}
+
+// dropReadLogLocked drops the whole log of a writable shard about to seal when
+// the store's floor covers every record it holds. Caller holds es.shardMu.
+func (es *EventShard) dropReadLogLocked(ts *Store, store *BadgerStore) {
+	if !ts.logEnabled || ts.refShard == nil || store.ReadOnlyStore() {
+		return
+	}
+	floor, err := ts.refShard.ChangeLogFloor()
+	if err != nil || floor == 0 {
+		return
+	}
+	if _, err := store.DropChangeLogAtOrBelow(floor); err != nil {
+		slog.Warn("graph: drop a sealing shard's read change log; kept", "shard", es.name, "err", err)
+	}
+}
+
+// mergeChangeFeed is the W-bounded paged k-way merge (ADR-0005 §2.2 option 1).
+// The reference shard holds the store's floor, so its first page refuses an
+// afterLSN below it with ErrChangesDropped before any record is emitted. It
 // pages every catalog-listed shard's log (ref + archive + all event shards,
 // regardless of tier; a closed one with nothing after the cursor is not
 // opened), buffering a bounded page per shard, and emits the

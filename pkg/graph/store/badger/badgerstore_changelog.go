@@ -267,11 +267,12 @@ func (bs *Store) clearAndReanchorChangeLog() error {
 // one, never rows without the metadata that interprets them: (1) the entity
 // counters, (2) the data, (3) the rest of the metadata.
 func (bs *Store) clearDataPreservingLastLSN() error {
-	// Collect every metadata key except LastLSNKey and the by-start marker (the
-	// store keeps the entries for good). Scanning (rather than a hard-coded
-	// list) also reaps dynamically-set meta keys (registries, index defs, the
-	// replica watermark, the id-slot lease, …).
-	lastLSN, byStart := string(storepkg.LastLSNKey), string(storepkg.AdjacencyByValidStartKey)
+	// Collect every metadata key except LastLSNKey, the by-start marker (the
+	// store keeps the entries for good) and the change-log floor (a read below
+	// it stays refused). Scanning (rather than a hard-coded list) also reaps
+	// dynamically-set meta keys (registries, index defs, the replica watermark,
+	// the id-slot lease, …).
+	lastLSN, byStart, floor := string(storepkg.LastLSNKey), string(storepkg.AdjacencyByValidStartKey), string(storepkg.ChangeLogFloorKey)
 	var metaKeys [][]byte
 	if err := bs.view(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
@@ -281,7 +282,7 @@ func (bs *Store) clearDataPreservingLastLSN() error {
 		defer it.Close()
 		for it.Rewind(); it.Valid(); it.Next() {
 			k := it.Item().KeyCopy(nil)
-			if string(k) == lastLSN || string(k) == byStart {
+			if string(k) == lastLSN || string(k) == byStart || string(k) == floor {
 				continue
 			}
 			metaKeys = append(metaKeys, k)
@@ -375,8 +376,8 @@ func clearStepFault(step int) error {
 // record. LastLSNKey commits in the same WriteBatch as its records, so it is
 // crash-consistent with the maximum KeyChangeLog key; the max-key scan is a
 // defensive fallback for an absent marker (a fresh store has neither and
-// seeds 0).
-func seedLogLSN(txn *badgerv4.Txn) (uint64, error) {
+// seeds 0). A marker at or below the dropped floor leaves no record to scan.
+func seedLogLSN(txn *badgerv4.Txn, floor uint64) (uint64, error) {
 	item, err := txn.Get(storepkg.LastLSNKey)
 	switch {
 	case err == badgerv4.ErrKeyNotFound:
@@ -394,6 +395,9 @@ func seedLogLSN(txn *badgerv4.Txn) (uint64, error) {
 	}); e != nil {
 		return 0, e
 	}
+	if marker <= floor {
+		return marker, nil
+	}
 	if scanned := maxChangeLogLSN(txn); scanned > marker {
 		marker = scanned
 	}
@@ -407,10 +411,11 @@ func maxChangeLogLSN(txn *badgerv4.Txn) uint64 {
 	opts := badgerv4.DefaultIteratorOptions
 	opts.PrefetchValues = false
 	opts.Reverse = true
+	prefix := storepkg.ChangeLogPrefix()
+	opts.Prefix = prefix // dropped records' tombstones end the walk at the prefix
 	it := txn.NewIterator(opts)
 	defer it.Close()
 
-	prefix := storepkg.ChangeLogPrefix()
 	// Largest possible key in the prefix: prefix byte followed by 8 x 0xFF. The
 	// reverse iterator lands on the greatest key <= seek, i.e. the max LSN.
 	seek := append(storepkg.ChangeLogPrefix(), 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff)
@@ -421,6 +426,27 @@ func maxChangeLogLSN(txn *badgerv4.Txn) uint64 {
 		}
 	}
 	return 0
+}
+
+// readChangeLogFloor reads the durable change-log floor, 0 when nothing was
+// dropped.
+func readChangeLogFloor(txn *badgerv4.Txn) (uint64, error) {
+	item, err := txn.Get(storepkg.ChangeLogFloorKey)
+	if err == badgerv4.ErrKeyNotFound {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var floor uint64
+	err = item.Value(func(v []byte) error {
+		if len(v) != 8 {
+			return fmt.Errorf("graph: change-log floor value size %d, want 8: %w", len(v), storecontract.ErrCorruptWire)
+		}
+		floor = binary.BigEndian.Uint64(v)
+		return nil
+	})
+	return floor, err
 }
 
 // LastCommittedLSN returns the highest durably-committed change-log LSN, or 0
@@ -588,13 +614,21 @@ var changeFeedIterOptsTestHook func(badgerv4.IteratorOptions)
 // changeFeedPage reads up to limit committed records with LSN > afterLSN within
 // one Badger read transaction, copying each value so the records outlive the
 // transaction. A corrupt or hostile record value fails closed with
-// store.ErrCorruptWire via SplitChangeValue.
+// store.ErrCorruptWire via SplitChangeValue. An afterLSN below the floor the
+// same transaction reads fails with ErrChangesDropped.
 func (bs *Store) changeFeedPage(afterLSN uint64, limit int) ([]storecontract.ChangeRecord, error) {
 	if afterLSN == ^uint64(0) {
 		return nil, nil // no LSN can exceed MaxUint64
 	}
 	recs := make([]storecontract.ChangeRecord, 0, limit)
 	err := bs.view(func(txn *badgerv4.Txn) error {
+		floor, err := readChangeLogFloor(txn)
+		if err != nil {
+			return err
+		}
+		if afterLSN < floor {
+			return fmt.Errorf("graph: change feed after LSN %d: %w through LSN %d", afterLSN, storecontract.ErrChangesDropped, floor)
+		}
 		opts := badgerv4.DefaultIteratorOptions
 		opts.PrefetchValues = false // values are inline: no goroutine per row (PREFETCH)
 		prefix := storepkg.ChangeLogPrefix()

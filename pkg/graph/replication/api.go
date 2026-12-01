@@ -80,12 +80,12 @@ func (a *API) LastCommittedLSN() (uint64, error) {
 }
 
 // DropChangesThrough drops the committed change-log records with LSN at or
-// below lsn, which the caller has read, and frees their memory. LastCommittedLSN
-// and the records above lsn are unchanged; a later read that starts below the
-// dropped records fails with ErrChangesDropped. An lsn above LastCommittedLSN is
-// refused with ErrInvalidStoreMutation before any effect; an lsn at or below
-// ChangeLogFloor is a no-op. Only the memory store implements it; the disk
-// backends (badger, tiered, sharded) and a store whose log is off return
+// below lsn, which the caller has read, and frees their memory or disk keys.
+// LastCommittedLSN and the records above lsn are unchanged; a later read that
+// starts below the dropped records fails with ErrChangesDropped. An lsn above
+// LastCommittedLSN is refused with ErrInvalidStoreMutation before any effect; an
+// lsn at or below ChangeLogFloor is a no-op. The memory, badger and tiered
+// stores implement it; the sharded store and a store whose log is off return
 // ErrCapabilityNotSupported.
 func (a *API) DropChangesThrough(ctx context.Context, lsn uint64) error {
 	ops, err := a.ready()
