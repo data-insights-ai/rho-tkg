@@ -225,166 +225,45 @@ relationship of the type, read the column; asserts exactly the new relationship.
 
 - ai-soc does not call Clear in production.
 
-### RHO-1015 Every change writes its change record with its row, so a reader of the feed arrives at the same graph
+### RHO-1017 What the change feed's and the gate's fixes left open on the tiered store
 
 - area: RHO
 - kind: fix
 - provides: CORRECT
-- state: built on the branch `rho-1015-records-with-rows`; review next
-- release: next (a patch, the maintainer's word)
-- owner: the coordinating session
+- state: parked: each point waits for a failing run or a consumer's request
+- release: later
+- owner: -
 - depends: -
-- blocks: a consumer of the change feed (`Replication().Watch`, `ApplyChanges`, `ExportSince`)
-- links: the design's report, its class table and the prototype's diff in `tasks/evidence/RHO-1015/design/` (local)
+- blocks: -
+- links: `TestChangeFeedRandom`, `TestChangeFeedClassTable`, `TestTieredSoakBesideMovers`
 
 #### Goal
 
-The change feed is the graph's own account of its changes. The promise:
-
-- Every row change writes its record in the same batch as the row, with an LSN drawn when the row is written.
-- A reader that has applied the records up to any LSN equals the primary's store at that LSN, also inside an open
-  transaction or batch. No read of the feed waits for a transaction or a batch to end.
-- A rolled-back transaction is in the feed: its changes, then the changes that undo them (the maintainer's
-  decision: hiding them was a defect).
+The points the change feed's fix (records with their rows, no scope) and the gate's fix (a wait for a shard's pins
+never stops a holder of a pin) left open are each shown by a run or closed.
 
 #### Current state
 
-- Built on the branch: every door writes its record with its row; the core opens no scope; the sharded pull reads
-  its bound before the flush; the tiered owner-index marker writes no record. The deprecated names keep the release
-  a patch (`go run ./scripts/release kind` prints `patch`).
-- Tests green, one run each: `TestChangeFeedClassTable` (106 cells; 49 red on the base), `TestChangeFeedRandom` on
-  the four stores, `TestChangeFeedReaderInsideOpenTransaction` and `TestChangeFeedDeltaExport`.
-- Stores both ways against v4.107.25 (badger, sharded, tiered; evidence, local): a store this version writes opens
-  under v4.107.25 and under this version, equal, written on. A badger store v4.107.25 wrote does too. A sharded or
-  tiered store v4.107.25 wrote fails a replica from LSN 0 under both versions, in its own old records (shard order,
-  and on tiered the owner-index record under v4.107.25); this version skips that record and writes on.
-- Not done: the cost comparison against v4.107.25 (the maintainer dropped it from this item).
-- The released defects this removes: CHANGELOG, Unreleased, RHO-1015.
-
-#### Design
-
-- One mechanism on memory, badger, tiered and sharded: the door that writes the row writes the record, as a
-  standalone write does today. The core opens no scope in `BeginTx`, `Commit`, `Rollback` or `Batch.Execute`; both
-  scope mechanisms are deleted, with the core's scope wrappers. Their exported names (`store.TxChangeLogScope`,
-  `store.ScopedTxChangeLog`, the `store.Scoped*Capability` interfaces, the stores' scope methods and `*Scoped` doors,
-  `ChangeLog.TxScope`) stay as deprecated names until the next major: one file per package, `deprecated_scope.go`,
-  no scope state behind them.
-- A transaction's mutations take the shared graph lock on every store. `Commit` and a batch's end flush when the
-  log is on and the unit wrote, so a committed transaction is in the feed when `Commit` returns.
-- With the log on, a rollback keeps the token registries append-only, as a batch and an import already do.
-- A record lies on the shard that holds its row and gets its LSN from the store's one allocator at the mutation:
-  one order, a day's records leave with their day, and the pull's skip of closed days keeps working.
-- The tiered owner-index marker is a fact about this store's files: it writes no record, and the replay skips the
-  key in logs a released version wrote.
-- No format change. A released store opens as it is; its old log keeps the released defects, and the promise holds
-  from the first record this version writes.
-- `GraphTx.CommittedLSN` and `BatchResult.CommittedLSN` become the highest LSN at the unit's end; 0 for a unit that
-  wrote nothing.
-- No feed read is bound by an open transaction or batch (the maintainer's decision). A consumer that wants whole
-  units reads up to `CommittedLSN`.
-- The sharded pull and `LastCommittedLSN` read their bound, the allocator's minted high water, before the flush, as
-  tiered does: a bound read after the flush could lie above a record still in another shard's buffer, and the pull
-  then skipped it.
-- The earlier attempts (records carried to the commit; one store-wide list minted on the reference shard) are not on
-  this branch and no code of them is kept.
-
-#### Test
-
-- First: a consumer's path with a replica that follows the feed and skips no error; red on the base at the
-  owner-index record.
-- The class table as a test of `pkg/graph`, results only. A cell: a follower applies the feed in steps and a replica
-  is built from LSN 0; each equals the primary in nodes, relationships, histories and both adjacency reads. Rows: the
-  kind of write (standalone, transaction, batch, rollback, import, a standalone write during an open transaction and
-  during a rolled-back one). Columns: what happens meanwhile (nothing, idle close, cap close, move, reopen, a crash
-  inside the unit, a crash after it). On each store the column applies to. Red first: 49 cells on the base.
-- A random run on the four stores: a writer of transactions with rollbacks, a writer of standalone writes beside it,
-  a follower pulling, short idle close and a cap of one cold day on tiered.
-- A tiered store with a unique key gives a feed a replica applies; a log that holds the old record is applied too.
-- A rolled-back new label keeps its token.
-- A reader inside an open transaction equals the primary after every mutation, for a commit and for a rollback.
-- A delta export after a commit, after a rollback, after a rollback that overwrote a standalone write, and one cut
-  inside an open transaction and continued after it.
-- A store written by v4.107.25 opens, gives an equal replica and is written on; v4.107.25 reads a store this
-  version wrote.
-- The tests that pin the two scopes are replaced by the table's rows.
-- Cost against v4.107.25 on one workload (transactions of 200 lines, most on the current day, a follower pulling):
-  time and allocations per line at most the released ones; live heap inside an open transaction at 40,000 lines at
-  most 1.2 times that at 10,000; a pull after one transaction over 64 closed days at most 1.2 times that over 4.
-
-#### Open points
-
-- A crash inside a batch or an import, and between two shards' flushes, is not in the table.
-- The sharded pull takes its bound after the flush; a retention drop of a day removes records a slow reader has not
-  read. Both read from code, not shown red.
-
-### RHO-1016 A wait for a tiered shard's pins never stops a holder of a pin
-
-- area: RHO
-- kind: fix
-- provides: CORRECT
-- state: built on the branch `rho-1015-records-with-rows`; review next
-- release: next
-- owner: the coordinating session
-- depends: -
-- blocks: RHO-1015 (its random run hangs on tiered); every caller of a tiered store that moves shards, or that reads
-  a deleted entity's history beside a writer on a cold day
-- links: the prototypes and the hang workload in `tasks/evidence/RHO-1016/design/` (local)
-
-#### Goal
-
-A caller of a tiered store never waits for ever. Whoever waits for a shard's pins does not, while it waits, stop a
-holder of a pin on that shard.
-
-#### Current state
-
-- Built. A gate closes only where the pins allow it, in one step under the shard's lock (`tryGateLocked`,
-  `handle_sweep.go`); the mover, the writable upgrade and the handle sweep wait with the gate open (`awaitGate`), the
-  mover at most 2 s (a promotion's move without bound), the sweep at most 1 s; readers keep a moved shard's source
-  until none holds it (`endMoveRead`). The settle step skips a pinned shard.
-- Shown: the five hang cases stall on the base (`TestTieredRollbackBesideMover`,
-  `TestTieredDeletedHistoryReadBesideMover`, `TestTieredDeletedHistoryReadBesideWriterOnClosedDay`) and finish after
-  the change; the soak (`TestTieredSoakBesideMovers`) stalls on the base in one of two seeds and is green after;
-  three readers pinning back to back keep neither a move nor a write out (`TestMoveBesideSteadyReaderCompletes`,
-  `TestColdUpgradeBesideSteadyReaderCompletes`); over the tiered suite no caller asks for a pin that waits for one
-  it holds (the package's `TestMain` under `RHO_GATE=1`).
-- The tests that pinned a gate closed over a pin were changed: `TestHandleSweep_PinDefersSwap`,
-  `TestRotation_MovedWindowWaitsForPinOutsideStoreLock`.
-- Not done, as no result shows it: the history walk skipping the caller's shard before it pins it, and a
-  relationship door asking for an endpoint's shard only when it differs. Their second pins are safe, since a gate
-  never closes over a pin.
-
-#### Design
-
-- A gate closes only on a shard without pins: the check and the closing are one step under the shard's lock, as the
-  idle close and the cap pass already skip a pinned shard.
-- A mover that finds pins waits with the gate open and gives up after a bound; the idle tick tries again, as it does
-  after a failed move.
-- After the copy, readers keep the source's read-only handle until none holds it; only then is it withdrawn.
-- A writer that needs a writable handle waits for the readers with the gate open; the swap runs under the shard's
-  lock.
-- The handle sweep follows the same rule.
-- Beside it, as a saving and not as the fix: the history walk skips the caller's shard before it pins it, and a
-  relationship door asks for an endpoint's shard only when it differs from the one it holds.
-
-#### Test
-
-- Each test fails when no unit finishes for 5 s, with every goroutine printed, and compares the result where there
-  is one. Red first on the base: the rollback of a created node and of a created relationship beside a mover on
-  the unit's day; a read of a deleted node's history beside it; two such readers on two days with a mover each; a
-  reader of a deleted node's history beside a standalone writer on the same cold day with no move.
-- A soak: transactions with rollbacks, standalone writes and a follower pulling, while every cold day moves all the
-  time; the follower, a replica from 0 and the reopened store equal the primary.
-- Over the tiered suite, no goroutine asks for a waiting pin on a shard it holds (the store's checkout hook).
-- A mover is not starved: beside a steady reader a move still completes within a bound.
-- The store's own move tests and the tiered suite stay green, also under the race detector.
-
-#### Open points
-
-- `Clear` waits for pins under the shard's lock without a bound; it sets no gate.
+- `TestChangeFeedRandom` went red once on the tiered store (seed 8, not a hang, its message not kept) in about 18
+  runs during the build; 26 later runs of that case were green. The cause is not known.
+- `Clear` waits for a shard's pins under the shard's lock without a bound; it sets no gate.
 - A write to a moving shard waits for the copy: 300 committed transactions on a day whose shard moves all the time
-  take 57.0 to 57.6 s, 50 to 54 ms without the mover (57.3 to 58.6 s and 52 to 54 ms before the change;
-  `go test -tags measure -run TestMeasureCommitsBesideMover ./pkg/graph/`).
+  take about 57 s, 50 to 54 ms without the mover, before and after the gate's fix
+  (`go test -tags measure -run TestMeasureCommitsBesideMover ./pkg/graph/`).
 - Readers that hold a shard's pins without a gap keep a move out until its bound; the idle tick tries again.
+- The class table runs its events before or after a unit. Columns where a background actor runs during the unit
+  (the mover, the store's own tick, a handle closed in between, a standalone writer, a history reader) are written
+  and not run (local evidence of RHO-1015).
+- A sharded or tiered store written by v4.107.25 keeps the released defects in its old log: a replica from LSN 0
+  fails in those records. A replica of such a store starts from an export.
+
+#### Design
+
+- Not designed. The first point needs the red run's message before anything else.
+
+#### Test
+
+- The red run of the first point, kept with its message; then the case as a test.
 
 ### RHO-38 A catalog rollback restores only what its own operation changed
 
