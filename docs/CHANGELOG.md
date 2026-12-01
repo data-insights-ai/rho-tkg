@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.26] - 2026-12-01
+
 ### Added
 
 - **Badger keeps a node's relationships in the order of their valid start (RHO-1013, step 1)** — with
