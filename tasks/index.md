@@ -42,6 +42,7 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-10 | Where the the extra storage goes: the split by layer | parked: waits for the maintainer's word and a free test host | later | - | [rho-memory](rho-memory.md) |
 | RHO-11 | ai-soc's store layout is agreed: encoding per label and the tier of each kind of node | designed | later | - | [rho-memory](rho-memory.md) |
 | RHO-1014 | A consumer drops the part of the memory store's change log it has read | review | next | the coordinating session | [rho-memory](rho-memory.md) |
+| RHO-1018 | A consumer drops the part of a disk store's change log it has read | designed | next | the coordinating session | [rho-memory](rho-memory.md) |
 | RHO-12 | Code without a caller is removed from rho | parked: paused | later | - | [rho-proc](rho-proc.md) |
 | PROC-56 | rho's warm gate takes 60 seconds or less | parked: waits for measured reductions | later | - | [rho-proc](rho-proc.md) |
 | PROC-57 | `testtier.Slow` is the only way a rho test skips | parked: paused 19 Nov, necessary work first | later | - | [rho-proc](rho-proc.md) |

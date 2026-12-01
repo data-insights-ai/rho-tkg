@@ -406,3 +406,61 @@ records and slots the log holds at the end are at most 1.2 times those of the sh
 #### Open points
 
 - ai-soc's reasoner calls the door after each batch it has evaluated; that change is ai-soc's.
+
+### RHO-1018 A consumer drops the part of a disk store's change log it has read
+
+ai-soc's small program keeps its graph in the tiered store of day shards and follows the log with
+`Replication().Watch`. On its 12-day example (1.1 million lines) the change log is 916 MB of the 2,539 MB on disk:
+429 MB in the reference shard, which never closes, and 487 MB in the day shards. Every record holds its row a second
+time and is read once. The store on disk follows the lines ever written, where the log's part should follow the
+unread records. The owner ordered it on 1 Dec 2026 as the first of three steps on the part that never closes.
+
+#### Current state
+
+- Not built. RHO-1014 built the door for the memory store; `badger`, `tiered` and `sharded` refuse it
+  (`store.ChangeLogDropCapability`, `pkg/graph/store/changefeed.go`; `TestReplicationDropRefusedOnDiskStores`).
+- ai-soc's reasoner already calls the door after each evaluated batch when the store supports it, so no change of
+  the consumer is needed.
+- A record is the key `KeyChangeLog || LSN` in its shard's badger, written in the batch of its rows
+  (`store/badger/badgerstore_changelog.go` `logChangeRaw`, `changeFeedPage`). The LSN's high-water is `LastLSNKey`
+  in the same batch, and the tiered allocator's watermark lies in the reference shard's meta, so removing records
+  moves no LSN (`clearAndReanchorChangeLog` already drops the keyspace and keeps `LastLSNKey`).
+- The tiered feed already leaves out a closed day whose sealed highest LSN is at or below the cursor
+  (`store/tiered/tieredstore_changelog.go` `logShardSource.page`, `sealedLogAtOrBelow`).
+
+#### Design
+
+- `badger.Store` and `tiered.Store` implement `ChangeLogDropCapability` with the contract RHO-1014 set: after
+  `DropChangesThrough(n)` the records at or below n are gone, a feed read below the floor fails with
+  `store.ErrChangesDropped`, `LastCommittedLSN` and the records above n are unchanged, n above `LastCommittedLSN`
+  is refused before any effect, n at or below the floor is a no-op. `sharded` keeps refusing.
+- The floor is durable: one meta key, written before any record is removed (badger: in the batch of the deletes;
+  tiered: in the reference shard first). A crash between the floor and a delete leaves records below the floor
+  that no read returns; the next drop removes them. A reopen reads the floor and keeps `LastCommittedLSN`.
+- `badger`: the records in (floor, n] are deleted by key in one batch per call; the work of a call is the records
+  it drops plus one seek.
+- `tiered`: a drop deletes in the shards whose store is open (the reference shard, the archive when open, the open
+  day shards) and opens no closed shard. A day shard that seals with its highest LSN at or below the floor drops
+  its whole log keyspace before it seals, so a closed day holds no read record. A day sealed before the consumer
+  passed it keeps its records until it next opens writable; that is counted in the test, not hidden.
+- Readers of the log after a drop are RHO-1014's list, checked again for the disk stores: `ChangeFeed`,
+  `ForEachChange`, `Watch`, `ExportSince` refuse below the floor; a full `Export`, `Watermark`, the allocator's
+  reseed and `RecoverChangeLog` read only watermarks; a replica that starts below the floor is refused and takes
+  a full export.
+
+#### Test
+
+- One per behaviour, on `badger` and on `tiered` with day shards: the feed above the floor equals the same run's
+  without a drop; a read below the floor fails; a refusal has no effect; after a reopen the floor, the feed above
+  it and `LastCommittedLSN` are the same; a day that seals after the consumer passed it holds no log key.
+- The bound as a relation over scale, on a count no load moves: with a consumer that follows and drops, the
+  change-log keys the store holds after 10 times the records are at most 1.2 times those of the short run.
+- In ai-soc's program, after the release: the 12-day example on day shards gives the same findings, and the log's
+  part of the store on disk is the unread tail instead of 916 MB.
+
+#### Open points
+
+- A deleted record is a tombstone until badger compacts it; how much of the 429 MB the reference shard gives back,
+  and when, is measured on the 12-day example before the item closes.
+- Whether a record needs its row at all for a consumer that reads the current state by ID is a second, larger
+  question (the replica needs it); not this item.
