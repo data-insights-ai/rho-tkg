@@ -37,7 +37,7 @@ func TestCascadeDeleteInner_CorruptionFallback_BumpsNodeEpochSalt(t *testing.T) 
 
 	before := bs.nodeEpochSalt.Load()
 
-	_, corruptErr, fatalErr := bs.cascadeDelete(nid, cascadeDeletePrefetch{})
+	corruptErr, fatalErr := bs.cascadeDelete(nid, cascadeDeletePrefetch{})
 	if fatalErr != nil {
 		t.Fatalf("cascadeDelete fatal error: %v", fatalErr)
 	}

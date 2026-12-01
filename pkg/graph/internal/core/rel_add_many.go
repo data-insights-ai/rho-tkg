@@ -58,10 +58,7 @@ func (tx *GraphTx) AddRelationships(typeName string, rels []RelCreate) ([]*types
 // per-relationship kernel: no temporal constraint needs the live endpoints
 // checked against each relationship.
 func (c *Core) canBatchRelCreates() bool {
-	if c.constraints.Len() > 0 {
-		return false
-	}
-	return true
+	return c.constraints.Len() == 0
 }
 
 // addRelationshipsInternal is the lock-free body of GraphTx.AddRelationships.

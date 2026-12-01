@@ -31,7 +31,7 @@ func (bs *Store) deleteNodeCascade(nid types.NodeID) error {
 	if err != nil {
 		return err
 	}
-	_, corruptErr, err := bs.cascadeDelete(nid, prefetched)
+	corruptErr, err := bs.cascadeDelete(nid, prefetched)
 	if err != nil {
 		return err
 	}
@@ -279,23 +279,23 @@ func (bs *Store) cascadeDeleteApply(nid types.NodeID, prefetched cascadeDeletePr
 }
 
 // cascadeDelete takes idxMu.Lock, deletes the node with its relationships and logs one record.
-func (bs *Store) cascadeDelete(nid types.NodeID, prefetched cascadeDeletePrefetch) ([]RelDeleteInfo, error, error) {
+func (bs *Store) cascadeDelete(nid types.NodeID, prefetched cascadeDeletePrefetch) (corrupt, fatal error) {
 	bs.idxMu.Lock()
 	defer bs.idxMu.Unlock()
 	// The cascade's change-log record names every cascaded relationship and is
 	// built after the mutation, so its size is bounded here, before it.
 	if err := bs.checkCascadeRecordLocked(nid); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	deleted, corruptErr, fatalErr := bs.cascadeDeleteInner(nid, prefetched, nil, 0)
 	// Emit the single ChangeNodeDelete under the same lock as the cascade ops
 	// (cascadeDeleteInner / deleteRelByInfo emit nothing). Skipped on fatalErr.
 	if fatalErr == nil {
 		if logErr := bs.logCascadeNodeDelete(nid.SnowflakeID(), deleted); logErr != nil {
-			return deleted, corruptErr, logErr
+			return corruptErr, logErr
 		}
 	}
-	return deleted, corruptErr, fatalErr
+	return corruptErr, fatalErr
 }
 
 // PurgeOrphanRelationshipIndexes removes type and adjacency index entries for
