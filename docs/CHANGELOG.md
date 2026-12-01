@@ -20,7 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`store.AdjacencyByValidStartCapability.KeepsAdjacencyByValidStart`); on one that keeps it a node it does not hold is
   `ErrNodeNotFound` on every store. The latest-before read counts 1 candidate at a node of 10, 100 and 1,000
   relationships, flushed or buffered. The change feed's page iterator now sets its prefix. Tests
-  `TestAdjacentByValidStart_*` over memory and badger, `TestAdjacencyByValidStart_*`, `TestRelDeleteInfoHoldsNoStart`,
+  `TestAdjacentByValidStart_*` over memory and badger, `TestAdjacencyByValidStart_*` (a buffered delete is counted as
+  the buffer's walk reaches it, so the walk stops at the meter's limit), `TestRelDeleteInfoHoldsNoStart`,
   `TestChangeFeed_PageIteratorHasThePrefix`.
 - **Tiered reads a node's relationships in the order of their valid start (RHO-1013, step 4)** — with
   `tiered.Config.AdjacencyByValidStart` a new store opens every shard with the badger option and lists in its global

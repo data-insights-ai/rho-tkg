@@ -141,6 +141,9 @@ type AdjacentByStartRow struct {
 type AdjacentByStartPos struct {
 	Start types.Instant
 	ID    types.RelID
+	// walked is the last buffered entry the read walked: its deletes up to it
+	// are counted, the next gather counts only those after it.
+	walked string
 }
 
 // ForEachAdjacentRelByValidStart is store.AdjacencyByValidStartCapability:
@@ -192,8 +195,9 @@ func (bs *Store) ForEachAdjacentRelByValidStart(nid types.NodeID, typeToken uint
 // elsewhere): at most limit live entries of the node's relationships of the
 // type with a start in starts, after the position after (nil: from the
 // range's start), ascending or descending, their live rows appended to dst.
-// Each entry visited counts one candidate in t, a buffered delete too, and
-// each row read from badger its stored bytes before the decode. next is the
+// Each entry visited counts one candidate in t, a buffered delete once per
+// read as the buffer's walk reaches it, and each row read from badger its
+// stored bytes before the decode. next is the
 // position of the last entry taken, nil when the range holds no more.
 func (bs *Store) GatherAdjacentByValidStart(nid types.NodeID, typeToken uint16, incoming bool, starts storecontract.ValidStartRange, descending bool, after *AdjacentByStartPos, limit int, t *storecontract.ReadTally, dst []AdjacentByStartRow) (rows []AdjacentByStartRow, next *AdjacentByStartPos, err error) {
 	if err := bs.checkOpen(); err != nil {
@@ -245,7 +249,14 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 	if bytes.Compare(lo, hi) > 0 {
 		return dst, nil, nil
 	}
-	buffered := bs.bufferedAdjByStart(prefix, string(lo), string(hi), descending, limit)
+	var walked string
+	if after != nil {
+		walked = after.walked
+	}
+	buffered, walked, err := bs.bufferedAdjByStart(prefix, string(lo), string(hi), descending, limit, walked, t)
+	if err != nil {
+		return dst, nil, err
+	}
 	// first reports whether key a comes before key b in the read's order.
 	first := func(a, b string) bool {
 		if descending {
@@ -256,16 +267,17 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 
 	var taken []adjByStartEntry
 	visit := func(e adjByStartEntry) error {
+		if e.del {
+			return nil // counted by the buffer's walk
+		}
 		if err := t.Candidates(1); err != nil {
 			return err
 		}
-		if !e.del {
-			taken = append(taken, e)
-		}
+		taken = append(taken, e)
 		return nil
 	}
 	epoch := bs.relCache.FlushEpoch() // before the transaction opens: see LoadCleanAt
-	err := bs.view(func(txn *badgerv4.Txn) error {
+	err = bs.view(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
 		opts.PrefetchValues = false
 		opts.Prefix = prefix // ends badger's skip of deleted entries at the type's run (rule 12)
@@ -316,7 +328,7 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 		return dst, nil, nil
 	}
 	last := []byte(taken[len(taken)-1].key)
-	return dst, &AdjacentByStartPos{Start: storepkg.AdjByStartOfKey(last), ID: types.RelID(storepkg.ParseRelIDFromAdjKey(last))}, nil
+	return dst, &AdjacentByStartPos{Start: storepkg.AdjByStartOfKey(last), ID: types.RelID(storepkg.ParseRelIDFromAdjKey(last)), walked: walked}, nil
 }
 
 // adjByStartRowsLocked appends to dst the live row of each taken entry whose
@@ -371,7 +383,10 @@ func (bs *Store) adjByStartRowsLocked(txn *badgerv4.Txn, taken []adjByStartEntry
 // bufferedAdjByStart returns the write buffer's entries under prefix in
 // [lo, hi], in the read's order, the newer buffer's op per key, up to the
 // one that makes limit sets (every buffered entry before it, deletes too).
-func (bs *Store) bufferedAdjByStart(prefix []byte, lo, hi string, descending bool, limit int) []adjByStartEntry {
+// Each delete after walked (the read's last walk; "" none) is counted in t as
+// it is walked, so a walk over many deletes stops at the meter's limit; a set
+// is counted when the merge takes it. It returns the last entry walked.
+func (bs *Store) bufferedAdjByStart(prefix []byte, lo, hi string, descending bool, limit int, walked string, t *storecontract.ReadTally) ([]adjByStartEntry, string, error) {
 	bs.wbMu.Lock()
 	defer bs.wbMu.Unlock()
 	lists := [2][]string{bs.flushingByPrefix[string(prefix)], bs.pendingByPrefix[string(prefix)]}
@@ -410,13 +425,19 @@ func (bs *Store) bufferedAdjByStart(prefix []byte, lo, hi string, descending boo
 			}
 		}
 		notePendingKeyVisited()
-		op := maps[pick][k]
-		out = append(out, adjByStartEntry{key: k, del: op.opType == writeOpDelete})
-		if op.opType != writeOpDelete {
+		del := maps[pick][k].opType == writeOpDelete
+		switch {
+		case !del:
 			sets++
+		case walked == "" || !descending && k > walked || descending && k < walked:
+			if err := t.Candidates(1); err != nil {
+				return nil, "", err
+			}
+			walked = k
 		}
+		out = append(out, adjByStartEntry{key: k, del: del})
 	}
-	return out
+	return out, walked, nil
 }
 
 // insertListedSorted puts k into the sorted list l at its place.

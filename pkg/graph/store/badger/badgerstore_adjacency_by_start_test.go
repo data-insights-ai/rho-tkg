@@ -166,3 +166,39 @@ func TestRelDeleteInfoHoldsNoStart(t *testing.T) {
 		t.Errorf("RelDeleteInfo is %d B, the fields every store needs %d B", size, base)
 	}
 }
+
+// A read under a candidate limit over buffered deletes is refused after the
+// same buffer walk whether 8 or 512 deletes lie before its first row: each
+// buffered delete is counted as it is walked.
+func TestAdjacencyByValidStart_BufferedDeletesCountedAsWalked(t *testing.T) {
+	var walked [2]int64
+	for i, n := range []int64{8, 512} {
+		bs := newFlushParkStore(t, func(c *Config) { c.AdjacencyByValidStart = true })
+		putTestNode(t, bs, 1, 10, nil)
+		putTestNode(t, bs, 2, 10, nil)
+		for id := range n + 1 {
+			if err := bs.PutRelationship(byStartRel(100+id, types.Instant(100+id))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := bs.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		for id := range n {
+			if err := bs.DeleteRelationship(types.RelID(100 + id)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, _ := storecontract.WithReadBudget(context.Background(), storecontract.ReadBudget{Candidates: 4})
+		visited, stop := CountPendingKeysVisitedForTest()
+		err := bs.ForEachAdjacentRelByValidStart(1, 7, false, storecontract.ValidStartRange{From: math.MinInt64, To: math.MaxInt64}, false, storecontract.ReadMeterFrom(ctx).Tally("test"), func(*types.Relationship) bool { return true })
+		walked[i] = visited()
+		stop()
+		if !errors.Is(err, storecontract.ErrReadBudget) {
+			t.Fatalf("%d deletes before the first row under a limit of 4 candidates: %v, want ErrReadBudget", n, err)
+		}
+	}
+	if float64(walked[1]) > 1.2*float64(walked[0]) {
+		t.Errorf("buffered entries walked before the refusal: %d with 512 deletes, %d with 8; want at most 1.2 times", walked[1], walked[0])
+	}
+}

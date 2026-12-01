@@ -873,7 +873,10 @@ memory store, and a production-sized dataset (12 days, about 270 million lines) 
   deleted entries badger skips inside a seek (`docs/badger.md` §7 rule 12); the prefix ends that skip at the
   type's run in an ascending read. Built: in reverse badger does not test the prefix (`iterator.go:717-724`), so
   a descending gather stops at its own bounds and the skip can run on before the run's start until a live key
-  (`docs/badger.md` §9 item 13). An entry whose row is gone or starts elsewhere is counted and passed over.
+  (`docs/badger.md` §9 item 13). An entry whose row is gone or starts elsewhere is counted and passed over. Built: a
+  buffered delete is counted as the buffer's walk reaches it, once per read (the position carries the last one
+  walked), so a walk over many deletes stops at the meter's limit
+  (`TestAdjacencyByValidStart_BufferedDeletesCountedAsWalked`: the same walk before the refusal at 8 and 512).
 
 | what changes a live row | function | what keeps the index |
 |---|---|---|
