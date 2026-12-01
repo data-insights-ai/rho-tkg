@@ -80,12 +80,22 @@ type overCapFixture struct {
 
 func newOverCapFixture(t *testing.T, days, cap int, whileHot ...func(f *overCapFixture, day int)) *overCapFixture {
 	t.Helper()
+	return newOverCapFixtureCfg(t, days, cap, nil, whileHot...)
+}
+
+// newOverCapFixtureCfg is newOverCapFixture with edit applied to the config
+// before the store opens.
+func newOverCapFixtureCfg(t *testing.T, days, cap int, edit func(*Config), whileHot ...func(f *overCapFixture, day int)) *overCapFixture {
+	t.Helper()
 	cfg := mintCfg(t.TempDir(), true)
 	cfg.MaxOpenColdShards = cap
 	cfg.BlockCacheSize = 64 << 20
 	cfg.MemTableSize = 8 << 20
 	cfg.IdleTimeout = time.Hour
 	cfg.ColdAfter = time.Millisecond // a rotation demotes a warm shard (TestColdCap_RotationDoesNotCountATransientHandle)
+	if edit != nil {
+		edit(&cfg)
+	}
 	f := &overCapFixture{ts: openMintStore(t, cfg)}
 	holdHandleSweep(f.ts) // the test closes the demoted handles itself
 	gen := tieredNodeGen(t)

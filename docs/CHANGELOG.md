@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A fold over a tiered store's open shards is not an access (RHO-1019)** — a flush, the feed's barrier and page probe
+  and the listings take an open cold handle without stamping it, and a flush passes over a read-only one: a program
+  that pulls the feed lets untouched cold days idle out, so a third closed day read again opens once, not once a read.
 - **The tiered hang tests count moves instead of timing a step** — a move refused after its bound is tried again, an
   actor fails when more mover calls return than its allowance (20, a rolling-back transaction's from its operations
   and days) without a step of its own, a call when it runs 60 s, and a pin left after

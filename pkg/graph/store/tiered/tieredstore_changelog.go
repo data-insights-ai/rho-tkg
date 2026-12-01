@@ -607,8 +607,8 @@ func (s *logShardSource) page(ts *Store, afterLSN, w uint64) ([]storecontract.Ch
 		}
 		return pageBoundedFeed(archive, afterLSN, w)
 	case logShardEvent:
-		if s.es.sealedLogAtOrBelow(afterLSN) {
-			return nil, nil // closed and holding no record after the cursor: not opened
+		if s.es.sealedLogAtOrBelow(afterLSN) || s.es.openLogAtOrBelow(ts, afterLSN) {
+			return nil, nil // holding no record after the cursor: neither opened nor read
 		}
 		store, release, err := s.es.checkoutStoreReadOnly(ts)
 		if err != nil {
@@ -618,6 +618,18 @@ func (s *logShardSource) page(ts *Store, afterLSN, w uint64) ([]storecontract.Ch
 		return pageBoundedFeed(store, afterLSN, w)
 	}
 	return nil, nil
+}
+
+// openLogAtOrBelow reports that es's store is open and its log holds no
+// record after lsn; the look is a fold, not an access of the shard.
+func (es *EventShard) openLogAtOrBelow(ts *Store, lsn uint64) bool {
+	store, release, open, err := es.checkoutOpenStore(ts, false)
+	if err != nil || !open {
+		return false
+	}
+	defer release()
+	high, err := store.ChangeLogHighLSN()
+	return err == nil && high <= lsn
 }
 
 // pageBoundedFeed reads one page from a shard's log and drops any head > w (the
@@ -658,7 +670,9 @@ func (ts *Store) collectLogShards() []*logShardSource {
 
 // forEachOpenShard folds fn over the shards whose store is open: refShard,
 // the archive when it is open, and every event shard with an open handle, one
-// at a time under checkout/checkin. It never opens a closed cold shard (a
+// at a time under checkout/checkin. The fold is no access of an event shard
+// (checkoutOpenStore), so it keeps no cold handle from going idle. It never
+// opens a closed cold shard (a
 // closed shard has nothing pending, and one opened later takes the store's
 // settings at its open, badgerCfg): OPENCOLD, a graph's open (SetValidAxis)
 // and every Flush opened each cold shard of the store. A cold shard that opens
@@ -697,7 +711,7 @@ func (ts *Store) forEachOpenShardNamed(fn func(name string, s *BadgerStore) erro
 	shards := ts.eventShardsToRead(DepthAll)
 	ts.mu.RUnlock()
 	for _, es := range shards {
-		store, release, open, err := es.checkoutOpenStoreForRead(ts)
+		store, release, open, err := es.checkoutOpenStore(ts, false)
 		if err != nil {
 			return err
 		}
@@ -769,6 +783,9 @@ func (ts *Store) Flush() error {
 	}
 	var joined error
 	if err := ts.forEachOpenShard(func(bs *BadgerStore) error {
+		if bs.ReadOnlyStore() {
+			return nil // a read-only handle has nothing to flush
+		}
 		return bs.Flush()
 	}); err != nil {
 		joined = errors.Join(joined, err)

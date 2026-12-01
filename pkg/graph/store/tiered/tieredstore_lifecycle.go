@@ -605,14 +605,16 @@ func (es *EventShard) pinForRead(ts *Store, readOnly bool, opens *storecontract.
 	return store, func() { es.checkinReadStore(ts) }, nil
 }
 
-// checkoutOpenStoreForRead pins an already-open shard for informational reads
-// without lazy-opening a closed cold shard or promoting a transient cold read
-// handle into a long-lived open handle.
+// checkoutOpenStore pins an already-open shard without lazy-opening a closed
+// cold shard or promoting a transient cold read handle into a long-lived open
+// handle. A read passes access true; a fold over the open shards (a flush, the
+// feed's barrier, a listing) passes false and neither moves lastAccess nor
+// counts an access, so a cold handle that only folds pass goes idle.
 //
 // It never waits for a move: a moving shard is pinned while its store is still
 // open and reported closed once the move has closed it (the close flushed and
 // synced it), so DurableFlush and the listing do not stall for a copy.
-func (es *EventShard) checkoutOpenStoreForRead(ts *Store) (*BadgerStore, func(), bool, error) {
+func (es *EventShard) checkoutOpenStore(ts *Store, access bool) (*BadgerStore, func(), bool, error) {
 	noop := func() {}
 	if err := ts.backgroundError(); err != nil {
 		return nil, noop, false, err
@@ -624,7 +626,9 @@ func (es *EventShard) checkoutOpenStoreForRead(ts *Store) (*BadgerStore, func(),
 			return nil, noop, false, ErrStoreClosed
 		}
 		if !es.moving.Load() && es.currentTier() != TierCold {
-			es.countAccess()
+			if access {
+				es.countAccess()
+			}
 			return es.store, es.checkinStore, true, nil
 		}
 		es.unpin() // moving or just demoted: the locked path below
@@ -645,12 +649,21 @@ func (es *EventShard) checkoutOpenStoreForRead(ts *Store) (*BadgerStore, func(),
 		es.shardMu.Unlock()
 		return nil, noop, false, ErrStoreClosed
 	}
-	es.lastAccess.Store(time.Now().UnixMilli())
+	if access {
+		es.lastAccess.Store(time.Now().UnixMilli())
+	}
 	store := es.store
 	es.shardMu.Unlock()
-	es.countAccess()
+	if access {
+		es.countAccess()
+	}
 
 	return store, func() { es.checkinReadStore(ts) }, true, nil
+}
+
+// checkoutOpenStoreForRead is checkoutOpenStore for a read: an access.
+func (es *EventShard) checkoutOpenStoreForRead(ts *Store) (*BadgerStore, func(), bool, error) {
+	return es.checkoutOpenStore(ts, true)
 }
 
 func (es *EventShard) checkinReadStore(ts *Store) {

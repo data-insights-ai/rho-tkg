@@ -170,7 +170,7 @@ func (ts *Store) ListShards() ([]ShardInfo, error) {
 		si.Volume, si.Path, si.DiskBytes = ts.shardDisk(sn.path)
 		si.ColdOpens = sn.es.coldOpens.Load()
 		if sn.wasOpen {
-			store, release, open, err := sn.es.checkoutOpenStoreForRead(ts)
+			store, release, open, err := sn.es.checkoutOpenStore(ts, false)
 			if err == nil && open {
 				si.Open = true
 				si.Nodes, _ = store.NodeCount() // informational; 0 on failure is acceptable

@@ -660,8 +660,10 @@ The owner ordered the fix on 1 Dec 2026.
 
 #### Current state
 
-- Not built. The design below is the item's; `tasks/rho-read.md` already names its first part for the case that a
-  run shows the entries in the profile ("the entries of one flush go as one batch before the rows").
+- Design point 1 built on a working branch: the fold over open shards, `DurableFlush` and `ListShards` take a handle
+  without an access (`checkoutOpenStore(ts, false)`), a flush passes over a read-only handle, and the feed's page
+  passes over an open shard whose log holds nothing after the cursor (`openLogAtOrBelow`), since that page, a read,
+  also stamped every open cold handle on every pull (`TestFold_*`). Points 2 and 3 not built.
 
 #### Design
 

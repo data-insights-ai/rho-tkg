@@ -37,12 +37,13 @@ func (ts *Store) DurableFlush() error {
 	shards := ts.eventShardSnapshot(DepthAll)
 	ts.mu.RUnlock()
 	for _, es := range shards {
-		store, release, open, err := es.checkoutOpenStoreForRead(ts)
+		store, release, open, err := es.checkoutOpenStore(ts, false)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if !open {
+		if !open || store.ReadOnlyStore() { // a read-only handle has nothing to flush
+			release()
 			continue
 		}
 		if err := store.DurableFlush(); err != nil {

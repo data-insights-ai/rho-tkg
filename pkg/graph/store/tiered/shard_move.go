@@ -127,7 +127,7 @@ func (ts *Store) moveShard(ctx context.Context, name, vol, dstRoot string, bound
 }
 
 // closeForMove closes es's store. Its gate closed with no pin held, so the
-// only pins it waits for are those of checkoutOpenStoreForRead, which never
+// only pins it waits for are those of checkoutOpenStore, which never
 // wait for a gate. A cold shard's counts are sealed first, as on its idle close.
 func (ts *Store) closeForMove(ctx context.Context, es *EventShard) error {
 	for {

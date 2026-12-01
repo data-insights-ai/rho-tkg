@@ -313,7 +313,10 @@ ADR-0012.
   fault lands still commits. A
   demoted shard still on the handle it had while hot or warm has it closed by the handle sweep (below); every other demoted shard
   keeps its handle until the idle sweep closes it after `IdleTimeout` unused, counted from its last cold access (a demoted shard no cold read touched closes at the next
-  sweep; hot and warm reads stamp no access). A read reopens a cold shard read-only (COLDRO: 1.3 ms against 27.6 ms writable; with
+  sweep; hot and warm reads stamp no access). A fold over the open shards (`Flush`, `DurableFlush`, `LastCommittedLSN`,
+  the feed's barrier, `DropChangesThrough`, `ListShards`, `PropertyIndexStats`) is no access, a flush passes over a
+  read-only handle, and the feed does not page an open shard whose log holds nothing after its cursor, so a program
+  that pulls the feed all the time keeps no untouched cold handle from going idle (RHO-1019). A read reopens a cold shard read-only (COLDRO: 1.3 ms against 27.6 ms writable; with
   `MaxOpenColdShards` 0 it closes again at check-in, so a burst of reads is one open each: 100 `GetNode` on a day shard of
   50,000 rows, 100 opens and 110 MB of allocation (704 MB before the handle was made cheap, below), 1 open and 8 MB at a
   cap of 2; the close seals the shard's counts and saves the catalog, a JSON rewrite and two fsyncs, only when the seal
