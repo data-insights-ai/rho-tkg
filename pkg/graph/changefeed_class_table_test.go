@@ -401,8 +401,14 @@ func (w *ftWorld) mid(col string) func() error {
 		// Reads keep day 1 the newest, so the tick's cap pass (one cold handle may stay) closes day 0.
 		return func() error {
 			day0 := w.ts.EventShardsForTest()[w.shardNames()[0]]
+			// The handle is read under the shard's lock: the tick closes it meanwhile.
+			open := func() bool {
+				day0.LockShardMuForTest()
+				defer day0.UnlockShardMuForTest()
+				return day0.Store() != nil
+			}
 			start := time.Now()
-			for day0.Store() != nil {
+			for open() {
 				if time.Since(start) > 1900*time.Millisecond {
 					return errors.New("the column did not happen: the cap pass did not close day 0 before it was idle")
 				}
