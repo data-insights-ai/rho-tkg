@@ -256,6 +256,9 @@ never stops a holder of a pin) left open are each shown by a run or closed.
   and not run (local evidence of RHO-1015).
 - A sharded or tiered store written by v4.107.25 keeps the released defects in its old log: a replica from LSN 0
   fails in those records. A replica of such a store starts from an export.
+- The gate's test step takes several minutes since 4.107.26: the tests of `pkg/graph` take about 330 s, against
+  rho's budget of a warm gate within 60 s, mostly the change feed's random run and class table and the tiered hang
+  tests; they are trimmed for the gate in this item.
 
 #### Design
 

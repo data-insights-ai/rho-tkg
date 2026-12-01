@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.27] - 2026-12-01
+
+### Fixed
+
+- **The change feed's class table test reads a tiered shard's handle under the shard's lock** — the race run of
+  4.107.26 was red in `TestChangeFeedClassTable`'s tiered cap-close cells, where the test read the handle without the
+  lock; the store's code is unchanged.
+
 ## [4.107.26] - 2026-12-01
 
 ### Added
