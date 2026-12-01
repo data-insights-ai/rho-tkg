@@ -69,7 +69,6 @@ type IndexAccelerationFacet interface {
 type ChangeLogFacet interface {
 	ChangeFeedCapability
 	ChangeLogStatusCapability
-	TxChangeLogScope
 }
 
 // MetadataFacet groups the durable arbitrary-KV metadata surface used by as-of
@@ -149,7 +148,6 @@ type CapabilityReport struct {
 	ChangeLog struct {
 		Feed        bool
 		StatusQuery bool
-		TxScope     bool
 	}
 	DestructiveAdmin struct {
 		ExactErasure bool
@@ -228,7 +226,6 @@ func CapabilitiesOf(s MandatoryStore) CapabilityReport {
 
 	_, r.ChangeLog.Feed = s.(ChangeFeedCapability)
 	_, r.ChangeLog.StatusQuery = s.(ChangeLogStatusCapability)
-	_, r.ChangeLog.TxScope = s.(TxChangeLogScope)
 
 	_, r.DestructiveAdmin.ExactErasure = s.(ExactErasureCapability)
 	_, r.MetaKV = s.(MetaKVCapability)

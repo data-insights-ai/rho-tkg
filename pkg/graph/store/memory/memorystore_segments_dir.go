@@ -200,7 +200,7 @@ func (ms *Store) installLoadedSegmentLocked(tok uint16, sg *memSeg) {
 }
 
 // accountSealedRowLocked records a sealed row that enters the logical row
-// set without passing the memtable: what putRelationshipRouted does besides
+// set without passing the memtable: what putRelationship does besides
 // rels / typeIdx / outIdx / inIdx and the change-log.
 func (ms *Store) accountSealedRowLocked(r *types.Relationship) {
 	id := r.ID()

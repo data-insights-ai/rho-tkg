@@ -119,7 +119,7 @@ func TestExAdjacency(t *testing.T) {
 
 // TestUndoRelationshipCreate: the undo doors remove the relationship like
 // DeleteRelationship, record no ex-adjacency, and fail like it on a missing,
-// invalid or closed target (the scoped door with token 0 too).
+// invalid or closed target.
 func TestUndoRelationshipCreate(t *testing.T) {
 	testtier.Slow(t)
 	t.Parallel()
@@ -132,9 +132,6 @@ func TestUndoRelationshipCreate(t *testing.T) {
 				t.Fatalf("%T lacks RelCreateUndoCapability", st)
 			}
 			undos := []func(types.RelID) error{u.UndoRelationshipCreate}
-			if s, ok := st.(storecontract.ScopedRelCreateUndoCapability); ok {
-				undos = append(undos, func(id types.RelID) error { return s.UndoRelationshipCreateScoped(id, 0) })
-			}
 			for _, n := range []types.NodeID{a, b} {
 				if err := st.PutNode(types.NewNode(n, 1, nil)); err != nil {
 					t.Fatal(err)

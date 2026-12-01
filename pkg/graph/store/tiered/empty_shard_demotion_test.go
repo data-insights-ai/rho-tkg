@@ -67,12 +67,11 @@ func TestEmptyShardDemotion_WarmThenCold(t *testing.T) {
 
 func TestEmptyShardDemotion_RetainsProtectedHandles(t *testing.T) {
 	testtier.Slow(t)
-	for _, mode := range []string{"write-pin", "read-pin", "open-read-pin", "scope", "memory"} {
+	for _, mode := range []string{"write-pin", "read-pin", "open-read-pin", "memory"} {
 		t.Run(mode, func(t *testing.T) {
 			clock := &tierClock{}
 			clock.set(julDay(22, 12))
 			cfg := tierClockCfg(t.TempDir(), clock)
-			cfg.ChangeLog = mode == "scope"
 			if mode == "memory" {
 				cfg.DataDir, cfg.InMemory = "", true
 			}
@@ -92,8 +91,6 @@ func TestEmptyShardDemotion_RetainsProtectedHandles(t *testing.T) {
 				if !ok {
 					t.Fatal("open hot handle was not checked out")
 				}
-			case "scope":
-				err = ts.BeginLogScope()
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -111,11 +108,6 @@ func TestEmptyShardDemotion_RetainsProtectedHandles(t *testing.T) {
 			}
 			if got := ts.openColdShards.Load(); got != 1 {
 				t.Fatalf("retained cold handles = %d, want 1", got)
-			}
-			if mode == "scope" {
-				if _, err := ts.CommitLogScope(); err != nil {
-					t.Fatal(err)
-				}
 			}
 			release()
 			release = func() {}

@@ -18,21 +18,10 @@ import (
 // Returns ErrNodeNotFound if start or end node does not exist.
 // Returns ErrRelExists if a relationship with the same ID already exists.
 func (ms *Store) PutRelationship(r *types.Relationship) error {
-	return ms.putRelationshipRouted(r, 0)
+	return ms.putRelationship(r)
 }
 
-// PutRelationshipScoped mirrors PutRelationship but routes the change-log
-// record into the store.ScopedTxChangeLog buffer named by token instead of
-// the eager pending log. token == 0 is exactly PutRelationship. See
-// memorystore_changelog_scoped.go (Batch A — foundation only).
-func (ms *Store) PutRelationshipScoped(r *types.Relationship, token uint64) error {
-	if token == 0 {
-		return ms.PutRelationship(r)
-	}
-	return ms.putRelationshipRouted(r, token)
-}
-
-func (ms *Store) putRelationshipRouted(r *types.Relationship, token uint64) error {
+func (ms *Store) putRelationship(r *types.Relationship) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -82,31 +71,18 @@ func (ms *Store) putRelationshipRouted(r *types.Relationship, token uint64) erro
 	ms.adjustRelPropertyTypeClassCounts(r, 1)
 	ms.adjustRelPropertyKeyCounts(r, 1)
 	ms.addRelToTemporalIndexesLocked(r, id.SnowflakeID())
-	return ms.logRelPutRoutedLocked(r, false, token)
+	return ms.logRelPutLocked(r, false)
 }
 
 // PutRelationshipGeneratedIDWithEndpointHashes stores a graph-generated
 // relationship while capturing live endpoint hashes under the same store lock.
 func (ms *Store) PutRelationshipGeneratedIDWithEndpointHashes(r *types.Relationship, proof generatedcreate.Proof) (string, string, error) {
-	return ms.putRelationshipGeneratedIDWithEndpointHashesRouted(r, proof, 0)
+	return ms.putRelationshipGeneratedIDWithEndpointHashes(r, proof)
 }
 
-// PutRelationshipGeneratedIDWithEndpointHashesScoped mirrors
-// PutRelationshipGeneratedIDWithEndpointHashes but routes the change-log
-// record into the store.ScopedTxChangeLog buffer named by token instead of
-// the eager pending log. token == 0 is exactly
-// PutRelationshipGeneratedIDWithEndpointHashes. See
-// memorystore_changelog_scoped.go (Batch A — foundation only).
-func (ms *Store) PutRelationshipGeneratedIDWithEndpointHashesScoped(r *types.Relationship, token uint64, proof generatedcreate.Proof) (string, string, error) {
-	if token == 0 {
-		return ms.PutRelationshipGeneratedIDWithEndpointHashes(r, proof)
-	}
-	return ms.putRelationshipGeneratedIDWithEndpointHashesRouted(r, proof, token)
-}
-
-func (ms *Store) putRelationshipGeneratedIDWithEndpointHashesRouted(r *types.Relationship, proof generatedcreate.Proof, token uint64) (string, string, error) {
+func (ms *Store) putRelationshipGeneratedIDWithEndpointHashes(r *types.Relationship, proof generatedcreate.Proof) (string, string, error) {
 	if !proof.Valid() {
-		if err := ms.putRelationshipRouted(r, token); err != nil {
+		if err := ms.putRelationship(r); err != nil {
 			return "", "", err
 		}
 		if ig := r.Integrity(); ig != nil {
@@ -176,7 +152,7 @@ func (ms *Store) putRelationshipGeneratedIDWithEndpointHashesRouted(r *types.Rel
 	ms.adjustRelPropertyTypeClassCounts(r, 1)
 	ms.adjustRelPropertyKeyCounts(r, 1)
 	ms.addRelToTemporalIndexesLocked(r, id.SnowflakeID())
-	if err := ms.logRelPutRoutedLocked(r, false, token); err != nil {
+	if err := ms.logRelPutLocked(r, false); err != nil {
 		return "", "", err
 	}
 	return fromHash, toHash, nil
@@ -218,22 +194,10 @@ func (ms *Store) GetRelationship(rid types.RelID) (*types.Relationship, error) {
 // Returns ErrRelNotFound if the relationship does not exist.
 // No index changes — type and endpoints are immutable after creation.
 func (ms *Store) ReplaceRelationship(r *types.Relationship) error {
-	return ms.replaceRelationshipRouted(r, 0)
+	return ms.replaceRelationship(r)
 }
 
-// ReplaceRelationshipScoped mirrors ReplaceRelationship but routes the
-// change-log record into the store.ScopedTxChangeLog buffer named by token
-// instead of the eager pending log. token == 0 is exactly
-// ReplaceRelationship. See memorystore_changelog_scoped.go (Batch E —
-// foundation only).
-func (ms *Store) ReplaceRelationshipScoped(r *types.Relationship, token uint64) error {
-	if token == 0 {
-		return ms.ReplaceRelationship(r)
-	}
-	return ms.replaceRelationshipRouted(r, token)
-}
-
-func (ms *Store) replaceRelationshipRouted(r *types.Relationship, token uint64) error {
+func (ms *Store) replaceRelationship(r *types.Relationship) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -276,46 +240,28 @@ func (ms *Store) replaceRelationshipRouted(r *types.Relationship, token uint64) 
 	ms.adjustRelPropertyTypeClassCounts(r, 1)
 	ms.adjustRelPropertyKeyCounts(r, 1)
 	ms.addRelToTemporalIndexesLocked(r, id.SnowflakeID())
-	return ms.logRelPutRoutedLocked(r, false, token)
+	return ms.logRelPutLocked(r, false)
 }
 
 // DeleteRelationship removes a relationship and cleans up type + adjacency indexes.
 // Returns ErrRelNotFound if the relationship does not exist.
 func (ms *Store) DeleteRelationship(rid types.RelID) error {
-	return ms.deleteRelationshipRouted(rid, 0, true)
+	return ms.deleteRelationship(rid, true)
 }
 
 var (
-	_ storecontract.RelCreateUndoCapability       = (*Store)(nil)
-	_ storecontract.ScopedRelCreateUndoCapability = (*Store)(nil)
+	_ storecontract.RelCreateUndoCapability = (*Store)(nil)
 )
 
 // UndoRelationshipCreate implements store.RelCreateUndoCapability:
 // DeleteRelationship without the ex-adjacency legs.
 func (ms *Store) UndoRelationshipCreate(rid types.RelID) error {
-	return ms.deleteRelationshipRouted(rid, 0, false)
+	return ms.deleteRelationship(rid, false)
 }
 
-// UndoRelationshipCreateScoped implements store.ScopedRelCreateUndoCapability.
-func (ms *Store) UndoRelationshipCreateScoped(rid types.RelID, token uint64) error {
-	return ms.deleteRelationshipRouted(rid, token, false)
-}
-
-// DeleteRelationshipScoped mirrors DeleteRelationship but routes the
-// change-log record into the store.ScopedTxChangeLog buffer named by token
-// instead of the eager pending log. token == 0 is exactly DeleteRelationship.
-// See memorystore_changelog_scoped.go (Batch F — foundation
-// only).
-func (ms *Store) DeleteRelationshipScoped(rid types.RelID, token uint64) error {
-	if token == 0 {
-		return ms.DeleteRelationship(rid)
-	}
-	return ms.deleteRelationshipRouted(rid, token, true)
-}
-
-// deleteRelationshipRouted removes rid; exLeg records its legs in the
+// deleteRelationship removes rid; exLeg records its legs in the
 // ex-adjacency (a delete; not an undone create).
-func (ms *Store) deleteRelationshipRouted(rid types.RelID, token uint64, exLeg bool) error {
+func (ms *Store) deleteRelationship(rid types.RelID, exLeg bool) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -333,7 +279,7 @@ func (ms *Store) deleteRelationshipRouted(rid types.RelID, token uint64, exLeg b
 	if err := ms.removeRelLocked(rid, exLeg); err != nil {
 		return err
 	}
-	return ms.logRelHardDeleteRoutedLocked(rid.SnowflakeID(), token)
+	return ms.logRelHardDeleteLocked(rid.SnowflakeID())
 }
 
 // deleteRelLocked removes a relationship and cleans up indexes.

@@ -333,7 +333,7 @@ type Config struct {
 	// feed methods (ForEachChange/ChangeFeed/LastCommittedLSN) k-way merge the
 	// per-shard logs by LSN behind a flush-before-read durability barrier
 	// (ADR-0005 §2). Off by default (zero overhead). Surfaces
-	// store.ChangeFeedCapability / ChangeLogStatusCapability / TxChangeLogScope.
+	// store.ChangeFeedCapability and ChangeLogStatusCapability.
 	ChangeLog bool
 	// SyncWrites gives every writable shard (reference, archive, hot, warm,
 	// lazy cold, rotation-created) badger.Config.SyncWrites: each mutation is
@@ -615,20 +615,6 @@ type Store struct {
 	// total commit order across shards. See tieredstore_changelog.go.
 	logEnabled     bool
 	changeLogAlloc *changeLogAllocator
-
-	// scopeMu guards scopeOpen/scopeDivertOn — a leaf lock, never held while
-	// acquiring ts.mu, so it is safe to take from inside rotateHotShardLocked
-	// (which already holds ts.mu.Lock). They track whether a change-log scope
-	// is currently open store-wide and its current divert state,
-	// so a shard created by mid-tx rotation can be brought into the open scope
-	// immediately — before the rotation-triggering write reaches it — instead
-	// of that write self-committing eagerly outside the scope (which a
-	// subsequent DiscardLogScope on rollback could never reach, leaking a
-	// record). At most one scope is ever open at a time (the core serializes
-	// tx/batch via c.txMu), so these need no finer-grained tracking.
-	scopeMu       sync.Mutex
-	scopeOpen     bool
-	scopeDivertOn bool
 
 	// nodeCreateLocks / relCreateLocks use the SAME 256-shard
 	// per-ID striping internal/locks.Manager provides for entity-level

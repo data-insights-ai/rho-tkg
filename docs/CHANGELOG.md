@@ -81,6 +81,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `TestChangeFeedClassTable` (106 cells: store, kind of write, event meanwhile; 49 red before),
   `TestChangeFeedRollbackNewLabelKeepsToken`, `TestBatchExecute_ChangeLogFlushErrorSurfaced*`.
 
+### Removed
+
+- **The transaction change-log scopes (RHO-1015)** — the exported interfaces `store.TxChangeLogScope`,
+  `store.ScopedTxChangeLog`, `store.ScopedPutCapability`, `store.ScopedReplaceCapability`,
+  `store.ScopedDeleteCapability`, `store.ScopedLabelCapability`, `store.ScopedCascadeCapability`,
+  `store.ScopedRollbackCapability`, `store.ScopedRelCreateUndoCapability` and `store.ScopedTxCapability`; the stores'
+  `BeginLogScope`, `SetLogDivert`, `CommitLogScope`, `DiscardLogScope`, `badger.Store.EnsureLogScope`,
+  `BeginScopedLog`, `CommitScopedLog`, `DiscardScopedLog` and every `*Scoped` door; the facet report's
+  `ChangeLog.TxScope`. A store implementer drops these methods; nothing calls them.
+
 ## [4.107.25] - 2026-11-30
 
 ### Added

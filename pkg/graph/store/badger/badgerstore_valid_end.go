@@ -30,7 +30,7 @@ import (
 // rebuild its RAM indexes, linear in the history.
 //
 // Maintained where rows enter the write buffer: appendOps and
-// appendOpsLoggedRouted pass each op to noteValidEndOp under wbMu (the funnel
+// appendOpsLogged pass each op to noteValidEndOp under wbMu (the funnel
 // noteHistoryKey uses), so no door writes a current row (0x01 / 0x02) or a
 // history row (0x07 / 0x08) of a held entity unseen. While no token of the
 // kind is tracked a note is one atomic load; otherwise a map lookup, and only

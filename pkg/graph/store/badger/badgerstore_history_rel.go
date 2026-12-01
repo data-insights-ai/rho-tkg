@@ -16,19 +16,10 @@ import (
 // Relationship-history methods.
 
 func (bs *Store) ReplaceRelWithHistory(current *types.Relationship, prevVersion uint32, prevState *types.Relationship) error {
-	return bs.replaceRelWithHistoryRouted(current, prevVersion, prevState, 0)
+	return bs.replaceRelWithHistory(current, prevVersion, prevState)
 }
 
-// ReplaceRelWithHistoryScoped is ReplaceRelWithHistory with the change-log record
-// routed to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) ReplaceRelWithHistoryScoped(current *types.Relationship, prevVersion uint32, prevState *types.Relationship, token uint64) error {
-	if token == 0 {
-		return bs.ReplaceRelWithHistory(current, prevVersion, prevState)
-	}
-	return bs.replaceRelWithHistoryRouted(current, prevVersion, prevState, token)
-}
-
-func (bs *Store) replaceRelWithHistoryRouted(current *types.Relationship, prevVersion uint32, prevState *types.Relationship, token uint64) error {
+func (bs *Store) replaceRelWithHistory(current *types.Relationship, prevVersion uint32, prevState *types.Relationship) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -123,29 +114,17 @@ func (bs *Store) replaceRelWithHistoryRouted(current *types.Relationship, prevVe
 		{opType: writeOpSet, key: storepkg.RelKey(id), value: data},
 		{opType: writeOpSet, key: histKey, value: histData},
 	}, diskOps...), func() { bs.putMovedRelLocked(id, current) })
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeRelPut, changePayload, token)
+	bs.logChangeRaw(storecontract.ChangeRelPut, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
 
 func (bs *Store) DeleteRelWithHistory(rid types.RelID, prevVersion uint32, tombstone *types.Relationship) error {
-	return bs.deleteRelWithHistoryRouted(rid, prevVersion, tombstone, 0)
+	return bs.deleteRelWithHistory(rid, prevVersion, tombstone)
 }
 
-// DeleteRelWithHistoryScoped is DeleteRelWithHistory with the change-log record
-// routed to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) DeleteRelWithHistoryScoped(rid types.RelID, prevVersion uint32, tombstone *types.Relationship, token uint64) error {
-	if token == 0 {
-		return bs.DeleteRelWithHistory(rid, prevVersion, tombstone)
-	}
-	return bs.deleteRelWithHistoryRouted(rid, prevVersion, tombstone, token)
-}
-
-func (bs *Store) deleteRelWithHistoryRouted(rid types.RelID, prevVersion uint32, tombstone *types.Relationship, token uint64) error {
+func (bs *Store) deleteRelWithHistory(rid types.RelID, prevVersion uint32, tombstone *types.Relationship) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -194,11 +173,8 @@ func (bs *Store) deleteRelWithHistoryRouted(rid types.RelID, prevVersion uint32,
 	// time-ordered entries move with its end).
 	tombOps := append([]writeOp{{opType: writeOpSet, key: histKey, value: tombData}}, bs.relTombMemberOpsLocked(tombstone, id)...)
 	bs.publishMoveLocked(historyRowMarker(tombstone.Temporal()), tombOps, func() { bs.deleteRelByInfo(info, r) })
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeRelDelete, delPayload, token)
+	bs.logChangeRaw(storecontract.ChangeRelDelete, delPayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
@@ -208,19 +184,10 @@ func (bs *Store) marshalRelToBytes(r *types.Relationship) ([]byte, error) {
 }
 
 func (bs *Store) PutRelVersion(rid types.RelID, version uint32, r *types.Relationship) error {
-	return bs.putRelVersionRouted(rid, version, r, 0)
+	return bs.putRelVersion(rid, version, r)
 }
 
-// PutRelVersionScoped is PutRelVersion with the change-log record routed to the
-// ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) PutRelVersionScoped(rid types.RelID, version uint32, r *types.Relationship, token uint64) error {
-	if token == 0 {
-		return bs.PutRelVersion(rid, version, r)
-	}
-	return bs.putRelVersionRouted(rid, version, r, token)
-}
-
-func (bs *Store) putRelVersionRouted(rid types.RelID, version uint32, r *types.Relationship, token uint64) error {
+func (bs *Store) putRelVersion(rid types.RelID, version uint32, r *types.Relationship) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -240,7 +207,7 @@ func (bs *Store) putRelVersionRouted(rid types.RelID, version uint32, r *types.R
 	key := storepkg.HistRelKey(id, uint64(version))
 	// Capture a history-only rel in the rel-type sidecar and belief watermark;
 	// op and record are enqueued under one wbMu section
-	// (appendOpsLoggedRouted) for snapshot atomicity.
+	// (appendOpsLogged) for snapshot atomicity.
 	// A live or covered rel's envelope covers every row since the index existed, so
 	// this version joins it. An uncovered rel without a current row stays uncovered
 	// (never pruned): extending would vouch for this one version only. While the index
@@ -273,7 +240,8 @@ func (bs *Store) putRelVersionRouted(rid types.RelID, version uint32, r *types.R
 				return err
 			}
 			ops := append(ops, bs.relIndexDiskOpsLocked(r, id, writeOpSet, false)...)
-			return bs.appendOpsLoggedRoutedRaising(historyRowMarker(r.Temporal()), storecontract.ChangeRelHistoryVersion, logPayload, token, ops...)
+			bs.appendOpsLoggedRaising(historyRowMarker(r.Temporal()), storecontract.ChangeRelHistoryVersion, logPayload, ops...)
+			return nil
 		},
 	)
 	if err != nil {
@@ -516,19 +484,10 @@ func (bs *Store) relHistoryVersionsFromPrefix(prefix []byte, startVersion uint32
 }
 
 func (bs *Store) TruncateRelHistory(rid types.RelID, keepVersions int) error {
-	return bs.truncateRelHistoryRouted(rid, keepVersions, 0)
+	return bs.truncateRelHistory(rid, keepVersions)
 }
 
-// TruncateRelHistoryScoped is TruncateRelHistory with the change-log record routed
-// to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) TruncateRelHistoryScoped(rid types.RelID, keepVersions int, token uint64) error {
-	if token == 0 {
-		return bs.TruncateRelHistory(rid, keepVersions)
-	}
-	return bs.truncateRelHistoryRouted(rid, keepVersions, token)
-}
-
-func (bs *Store) truncateRelHistoryRouted(rid types.RelID, keepVersions int, token uint64) error {
+func (bs *Store) truncateRelHistory(rid types.RelID, keepVersions int) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -541,24 +500,15 @@ func (bs *Store) truncateRelHistoryRouted(rid types.RelID, keepVersions int, tok
 	if err != nil {
 		return fmt.Errorf("graph: encode change-log: %w", err)
 	}
-	return bs.truncateHistoryByPrefixRouted(prefix, keepVersions, storecontract.ChangeRelHistoryTruncate, payload, token)
+	return bs.truncateHistoryByPrefix(prefix, keepVersions, storecontract.ChangeRelHistoryTruncate, payload)
 }
 
 // TrimRelHistoryFrom removes relationship history entries at or after minVersion.
 func (bs *Store) TrimRelHistoryFrom(rid types.RelID, minVersion uint32) error {
-	return bs.trimRelHistoryFromRouted(rid, minVersion, 0)
+	return bs.trimRelHistoryFrom(rid, minVersion)
 }
 
-// TrimRelHistoryFromScoped is TrimRelHistoryFrom with the change-log record routed
-// to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) TrimRelHistoryFromScoped(rid types.RelID, minVersion uint32, token uint64) error {
-	if token == 0 {
-		return bs.TrimRelHistoryFrom(rid, minVersion)
-	}
-	return bs.trimRelHistoryFromRouted(rid, minVersion, token)
-}
-
-func (bs *Store) trimRelHistoryFromRouted(rid types.RelID, minVersion uint32, token uint64) error {
+func (bs *Store) trimRelHistoryFrom(rid types.RelID, minVersion uint32) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -571,7 +521,7 @@ func (bs *Store) trimRelHistoryFromRouted(rid types.RelID, minVersion uint32, to
 	if err != nil {
 		return fmt.Errorf("graph: encode change-log: %w", err)
 	}
-	return bs.trimHistoryFromPrefixRouted(prefix, minVersion, storecontract.ChangeRelHistoryTruncate, payload, token)
+	return bs.trimHistoryFromPrefix(prefix, minVersion, storecontract.ChangeRelHistoryTruncate, payload)
 }
 
 func (bs *Store) ForEachRelHistoryID(fn func(types.RelID) bool) error {

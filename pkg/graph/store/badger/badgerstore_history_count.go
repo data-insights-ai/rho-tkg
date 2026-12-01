@@ -48,7 +48,7 @@ func (h *historyCount) get(epoch uint64, count func() (int, error)) (int, error)
 // node or relationship history key, and records the op in that kind's history
 // presence set (badgerstore_history_presence.go) and history-stamps sidecar
 // (badgerstore_history_stamps.go). Every history row write and
-// delete enters the write buffer through appendOps / appendOpsLoggedRouted,
+// delete enters the write buffer through appendOps / appendOpsLogged,
 // which call this under wbMu with the op.
 //
 // The kind's epoch advances LAST, after the presence set has the op: the

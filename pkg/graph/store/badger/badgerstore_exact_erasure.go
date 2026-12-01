@@ -806,7 +806,7 @@ func (bs *Store) exactErasureChangeLogRetainedLocked() (bool, error) {
 		return true, nil
 	}
 	bs.wbMu.Lock()
-	buffered := len(bs.pendingLog) != 0 || bs.scopeActive || len(bs.scopeLog) != 0 || len(bs.scopedLogs) != 0
+	buffered := len(bs.pendingLog) != 0
 	bs.wbMu.Unlock()
 	if buffered {
 		return true, nil

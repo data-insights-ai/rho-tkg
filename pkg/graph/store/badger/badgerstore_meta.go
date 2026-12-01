@@ -398,9 +398,7 @@ func (bs *Store) metaSetDurableRaising(key string, value []byte, marker uint16, 
 				return err
 			}
 		}
-		if err := bs.appendOpsLoggedRoutedRaising(marker, storecontract.ChangeMeta, payload, 0, op); err != nil {
-			return err
-		}
+		bs.appendOpsLoggedRaising(marker, storecontract.ChangeMeta, payload, op)
 	} else {
 		bs.appendOpsRaising(marker, op)
 	}

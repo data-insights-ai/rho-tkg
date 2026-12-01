@@ -285,33 +285,6 @@ func TestHandleSweep_InMemoryNoOp(t *testing.T) {
 	}
 }
 
-// TestHandleSweep_ScopeDefers pins that while a change-log scope is open
-// the sweep leaves the warm shard's handle alone; after the scope ends the
-// next pass swaps it. Catches a swap mid-scope (the scope's buffered records
-// live on the handle).
-func TestHandleSweep_ScopeDefers(t *testing.T) {
-	testtier.Slow(t)
-	t.Parallel()
-	ts, n, _ := handleSweepFixture(t, func(c *Config) { c.ChangeLog = true })
-	old := ts.HotShardForTest()
-	if err := ts.BeginLogScope(); err != nil {
-		t.Fatal(err)
-	}
-	forceRotation(t, ts)
-	ts.SweepHandlesForTest()
-	if swaps, _ := ts.HandleSweepCountsForTest(); swaps != 0 || !old.HotArenaForTest() {
-		t.Fatalf("swapped %d times inside a scope (hot-size %v)", swaps, old.HotArenaForTest())
-	}
-	if _, err := ts.CommitLogScope(); err != nil {
-		t.Fatal(err)
-	}
-	ts.SweepHandlesForTest()
-	if swaps, _ := ts.HandleSweepCountsForTest(); swaps != 1 || old.HotArenaForTest() {
-		t.Fatalf("after the scope: swaps %d (hot-size %v), want 1", swaps, old.HotArenaForTest())
-	}
-	lateWrite(t, ts, n, "after-scope")
-}
-
 // holdHandleSweep ends every swap at its gate, before it closes a handle: a
 // test whose premise is a demoted shard keeping its handle, or a warm shard
 // on its hot-size handle, sets it before the rotations.
@@ -327,60 +300,6 @@ func awaitSweepStep[T any](t *testing.T, ch <-chan T, step string) {
 	case <-ch:
 	case <-time.After(30 * time.Second):
 		t.Fatalf("the sweep never reached %q", step)
-	}
-}
-
-// TestHandleSweep_ScopeOpenedMidSwapReachesReopenedHandle: a change-log scope
-// opened while a warm swap is held between its close and its reopen (the
-// scope's fold skips the closed shard) is handed to the reopened handle, so a
-// diverted write to that shard is buffered and a DiscardLogScope drops it.
-// Catches an install that skips the scope hand-off: the write self-commits a
-// change-log record no rollback can reach.
-func TestHandleSweep_ScopeOpenedMidSwapReachesReopenedHandle(t *testing.T) {
-	testtier.Slow(t)
-	t.Parallel()
-	ts, n, _ := handleSweepFixture(t, func(c *Config) { c.ChangeLog = true })
-	old := ts.HotShardForTest()
-	reached, release := make(chan struct{}), make(chan struct{})
-	unhold := sync.OnceFunc(func() { close(release) })
-	defer unhold()
-	var once sync.Once
-	ts.SetSweepFaultForTest(func(step string) error {
-		if step == "closed" {
-			once.Do(func() { close(reached) })
-			<-release
-		}
-		return nil
-	})
-	forceRotation(t, ts)
-	awaitSweepStep(t, reached, "closed")
-	if err := ts.BeginLogScope(); err != nil {
-		t.Fatal(err)
-	}
-	ts.SetLogDivert(true)
-	unhold()
-	ts.SweepHandlesForTest() // waits for the held swap's reopen
-	if swaps, _ := ts.HandleSweepCountsForTest(); swaps != 1 || old.HotArenaForTest() {
-		t.Fatalf("swaps %d (hot-size %v), want 1", swaps, old.HotArenaForTest())
-	}
-	before, err := ts.ChangeFeed(0, 0) // the gated shard's feed waits for the swap
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = n.SetProperty("late", "rolled-back")
-	if err := ts.ReplaceNode(n); err != nil {
-		t.Fatalf("diverted write to the reopened shard: %v", err)
-	}
-	ts.SetLogDivert(false)
-	if err := ts.DiscardLogScope(); err != nil {
-		t.Fatal(err)
-	}
-	after, err := ts.ChangeFeed(0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(after) != len(before) {
-		t.Fatalf("change feed %d records after a discarded scope, want %d: the reopened handle missed the scope", len(after), len(before))
 	}
 }
 

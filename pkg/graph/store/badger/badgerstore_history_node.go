@@ -18,21 +18,10 @@ import (
 
 func (bs *Store) RemoveNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node,
 	prevVersion uint32, prevState *types.Node) error {
-	return bs.removeNodeLabelTokenWithHistoryRouted(nid, tok, updatedNode, prevVersion, prevState, 0)
+	return bs.removeNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
 }
 
-// RemoveNodeLabelTokenWithHistoryScoped is RemoveNodeLabelTokenWithHistory with the
-// change-log record routed to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) RemoveNodeLabelTokenWithHistoryScoped(nid types.NodeID, tok uint16, updatedNode *types.Node,
-	prevVersion uint32, prevState *types.Node, token uint64) error {
-	if token == 0 {
-		return bs.RemoveNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
-	}
-	return bs.removeNodeLabelTokenWithHistoryRouted(nid, tok, updatedNode, prevVersion, prevState, token)
-}
-
-func (bs *Store) removeNodeLabelTokenWithHistoryRouted(nid types.NodeID, tok uint16, updatedNode *types.Node,
-	prevVersion uint32, prevState *types.Node, token uint64) error {
+func (bs *Store) removeNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node, prevVersion uint32, prevState *types.Node) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -148,32 +137,18 @@ func (bs *Store) removeNodeLabelTokenWithHistoryRouted(nid types.NodeID, tok uin
 		writeOp{opType: writeOpDelete, key: storepkg.LabelIndexKey(tok, id)},
 	)
 	bs.publishMoveLocked(0, ops, func() { bs.putMovedNodeLocked(id, updatedNode) })
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeNodePut, changePayload, token)
+	bs.logChangeRaw(storecontract.ChangeNodePut, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
 
 func (bs *Store) AddNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node,
 	prevVersion uint32, prevState *types.Node) error {
-	return bs.addNodeLabelTokenWithHistoryRouted(nid, tok, updatedNode, prevVersion, prevState, 0)
+	return bs.addNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
 }
 
-// AddNodeLabelTokenWithHistoryScoped is AddNodeLabelTokenWithHistory with the
-// change-log record routed to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) AddNodeLabelTokenWithHistoryScoped(nid types.NodeID, tok uint16, updatedNode *types.Node,
-	prevVersion uint32, prevState *types.Node, token uint64) error {
-	if token == 0 {
-		return bs.AddNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
-	}
-	return bs.addNodeLabelTokenWithHistoryRouted(nid, tok, updatedNode, prevVersion, prevState, token)
-}
-
-func (bs *Store) addNodeLabelTokenWithHistoryRouted(nid types.NodeID, tok uint16, updatedNode *types.Node,
-	prevVersion uint32, prevState *types.Node, token uint64) error {
+func (bs *Store) addNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node, prevVersion uint32, prevState *types.Node) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -290,29 +265,17 @@ func (bs *Store) addNodeLabelTokenWithHistoryRouted(nid types.NodeID, tok uint16
 		writeOp{opType: writeOpSet, key: storepkg.LabelIndexKey(tok, id)},
 	)
 	bs.publishMoveLocked(0, ops, func() { bs.putMovedNodeLocked(id, updatedNode) })
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeNodePut, changePayload, token)
+	bs.logChangeRaw(storecontract.ChangeNodePut, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
 
 func (bs *Store) ReplaceNodeWithHistory(current *types.Node, prevVersion uint32, prevState *types.Node) error {
-	return bs.replaceNodeWithHistoryRouted(current, prevVersion, prevState, 0)
+	return bs.replaceNodeWithHistory(current, prevVersion, prevState)
 }
 
-// ReplaceNodeWithHistoryScoped is ReplaceNodeWithHistory with the change-log
-// record routed to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) ReplaceNodeWithHistoryScoped(current *types.Node, prevVersion uint32, prevState *types.Node, token uint64) error {
-	if token == 0 {
-		return bs.ReplaceNodeWithHistory(current, prevVersion, prevState)
-	}
-	return bs.replaceNodeWithHistoryRouted(current, prevVersion, prevState, token)
-}
-
-func (bs *Store) replaceNodeWithHistoryRouted(current *types.Node, prevVersion uint32, prevState *types.Node, token uint64) error {
+func (bs *Store) replaceNodeWithHistory(current *types.Node, prevVersion uint32, prevState *types.Node) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -415,29 +378,17 @@ func (bs *Store) replaceNodeWithHistoryRouted(current *types.Node, prevVersion u
 		writeOp{opType: writeOpSet, key: histKey, value: histData},
 	)
 	bs.publishMoveLocked(0, ops, func() { bs.putMovedNodeLocked(id, current) })
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeNodePut, changePayload, token)
+	bs.logChangeRaw(storecontract.ChangeNodePut, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
 
 func (bs *Store) DeleteNodeWithHistory(nid types.NodeID, prevNodeVersion uint32, nodeTombstone *types.Node, relTombstones []RelTombstone) error {
-	return bs.deleteNodeWithHistoryRouted(nid, prevNodeVersion, nodeTombstone, relTombstones, 0)
+	return bs.deleteNodeWithHistory(nid, prevNodeVersion, nodeTombstone, relTombstones)
 }
 
-// DeleteNodeWithHistoryScoped is DeleteNodeWithHistory with the change-log record
-// routed to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) DeleteNodeWithHistoryScoped(nid types.NodeID, prevNodeVersion uint32, nodeTombstone *types.Node, relTombstones []RelTombstone, token uint64) error {
-	if token == 0 {
-		return bs.DeleteNodeWithHistory(nid, prevNodeVersion, nodeTombstone, relTombstones)
-	}
-	return bs.deleteNodeWithHistoryRouted(nid, prevNodeVersion, nodeTombstone, relTombstones, token)
-}
-
-func (bs *Store) deleteNodeWithHistoryRouted(nid types.NodeID, prevNodeVersion uint32, nodeTombstone *types.Node, relTombstones []RelTombstone, token uint64) error {
+func (bs *Store) deleteNodeWithHistory(nid types.NodeID, prevNodeVersion uint32, nodeTombstone *types.Node, relTombstones []RelTombstone) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -534,14 +485,11 @@ func (bs *Store) deleteNodeWithHistoryRouted(nid types.NodeID, prevNodeVersion u
 		bs.recordRelRowLocked(rt.Tombstone, false)
 		bs.forgetRelPropTxCurrentLocked(rt.Tombstone)
 	}
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeNodeDelete, delPayload, token)
+	bs.logChangeRaw(storecontract.ChangeNodeDelete, delPayload)
 	bs.idxMu.Unlock()
 
 	if corruptErr != nil {
 		return corruptErr
-	}
-	if logErr != nil {
-		return logErr
 	}
 	return bs.flushIfNeeded()
 }
@@ -609,19 +557,10 @@ func (bs *Store) marshalNodeToBytes(n *types.Node) ([]byte, error) {
 }
 
 func (bs *Store) PutNodeVersion(nid types.NodeID, version uint32, n *types.Node) error {
-	return bs.putNodeVersionRouted(nid, version, n, 0)
+	return bs.putNodeVersion(nid, version, n)
 }
 
-// PutNodeVersionScoped is PutNodeVersion with the change-log record routed to the
-// ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) PutNodeVersionScoped(nid types.NodeID, version uint32, n *types.Node, token uint64) error {
-	if token == 0 {
-		return bs.PutNodeVersion(nid, version, n)
-	}
-	return bs.putNodeVersionRouted(nid, version, n, token)
-}
-
-func (bs *Store) putNodeVersionRouted(nid types.NodeID, version uint32, n *types.Node, token uint64) error {
+func (bs *Store) putNodeVersion(nid types.NodeID, version uint32, n *types.Node) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -641,7 +580,7 @@ func (bs *Store) putNodeVersionRouted(nid types.NodeID, version uint32, n *types
 	key := storepkg.HistNodeKey(id, uint64(version))
 	// A historical version may carry a label the current row lacks and a TxFrom that
 	// raises the belief watermark. Op and record are enqueued under one
-	// wbMu section (appendOpsLoggedRouted) for snapshot atomicity.
+	// wbMu section (appendOpsLogged) for snapshot atomicity.
 	err = bs.enqueueVersionAgainstLazyBuilds(
 		func() bool {
 			return bs.labelTxMembersBuilt.Load() || bs.nodeBeliefWatermarkBuilt.Load() || len(bs.nodePropTx) > 0 || bs.nodeHasTemporalIndexLocked(n)
@@ -657,7 +596,8 @@ func (bs *Store) putNodeVersionRouted(nid types.NodeID, version uint32, n *types
 				return err
 			}
 			ops := append([]writeOp{{opType: writeOpSet, key: key, value: data}}, bs.nodeMemberOpsLocked(n, id)...)
-			return bs.appendOpsLoggedRoutedRaising(historyRowMarker(n.Temporal()), storecontract.ChangeNodeHistoryVersion, logPayload, token, ops...)
+			bs.appendOpsLoggedRaising(historyRowMarker(n.Temporal()), storecontract.ChangeNodeHistoryVersion, logPayload, ops...)
+			return nil
 		},
 	)
 	if err != nil {
@@ -958,19 +898,10 @@ func (bs *Store) nodeHistoryVersionsFromPrefix(prefix []byte, startVersion uint3
 }
 
 func (bs *Store) TruncateNodeHistory(nid types.NodeID, keepVersions int) error {
-	return bs.truncateNodeHistoryRouted(nid, keepVersions, 0)
+	return bs.truncateNodeHistory(nid, keepVersions)
 }
 
-// TruncateNodeHistoryScoped is TruncateNodeHistory with the change-log record
-// routed to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) TruncateNodeHistoryScoped(nid types.NodeID, keepVersions int, token uint64) error {
-	if token == 0 {
-		return bs.TruncateNodeHistory(nid, keepVersions)
-	}
-	return bs.truncateNodeHistoryRouted(nid, keepVersions, token)
-}
-
-func (bs *Store) truncateNodeHistoryRouted(nid types.NodeID, keepVersions int, token uint64) error {
+func (bs *Store) truncateNodeHistory(nid types.NodeID, keepVersions int) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -983,24 +914,15 @@ func (bs *Store) truncateNodeHistoryRouted(nid types.NodeID, keepVersions int, t
 	if err != nil {
 		return fmt.Errorf("graph: encode change-log: %w", err)
 	}
-	return bs.truncateHistoryByPrefixRouted(prefix, keepVersions, storecontract.ChangeNodeHistoryTruncate, payload, token)
+	return bs.truncateHistoryByPrefix(prefix, keepVersions, storecontract.ChangeNodeHistoryTruncate, payload)
 }
 
 // TrimNodeHistoryFrom removes node history entries at or after minVersion.
 func (bs *Store) TrimNodeHistoryFrom(nid types.NodeID, minVersion uint32) error {
-	return bs.trimNodeHistoryFromRouted(nid, minVersion, 0)
+	return bs.trimNodeHistoryFrom(nid, minVersion)
 }
 
-// TrimNodeHistoryFromScoped is TrimNodeHistoryFrom with the change-log record
-// routed to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) TrimNodeHistoryFromScoped(nid types.NodeID, minVersion uint32, token uint64) error {
-	if token == 0 {
-		return bs.TrimNodeHistoryFrom(nid, minVersion)
-	}
-	return bs.trimNodeHistoryFromRouted(nid, minVersion, token)
-}
-
-func (bs *Store) trimNodeHistoryFromRouted(nid types.NodeID, minVersion uint32, token uint64) error {
+func (bs *Store) trimNodeHistoryFrom(nid types.NodeID, minVersion uint32) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -1013,7 +935,7 @@ func (bs *Store) trimNodeHistoryFromRouted(nid types.NodeID, minVersion uint32, 
 	if err != nil {
 		return fmt.Errorf("graph: encode change-log: %w", err)
 	}
-	return bs.trimHistoryFromPrefixRouted(prefix, minVersion, storecontract.ChangeNodeHistoryTruncate, payload, token)
+	return bs.trimHistoryFromPrefix(prefix, minVersion, storecontract.ChangeNodeHistoryTruncate, payload)
 }
 
 func (bs *Store) ForEachNodeHistoryID(fn func(types.NodeID) bool) error {

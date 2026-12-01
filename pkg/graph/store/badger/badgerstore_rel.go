@@ -15,17 +15,7 @@ import (
 )
 
 func (bs *Store) PutRelationship(r *types.Relationship) error {
-	return bs.putRelationship(r, true, false, 0)
-}
-
-// PutRelationshipScoped is PutRelationship with the change-log record routed to
-// the store.ScopedTxChangeLog buffer named by token (0 = PutRelationship). See
-// badgerstore_changelog_scoped.go.
-func (bs *Store) PutRelationshipScoped(r *types.Relationship, token uint64) error {
-	if token == 0 {
-		return bs.PutRelationship(r)
-	}
-	return bs.putRelationship(r, true, false, token)
+	return bs.putRelationship(r, true, false)
 }
 
 // PutRelationshipCoLocated writes a relationship whose entity and both adjacency
@@ -33,7 +23,7 @@ func (bs *Store) PutRelationshipScoped(r *types.Relationship, token uint64) erro
 // owner validates them on their own shards, ADR-0007). Emits the same ChangeRelPut
 // record as PutRelationship; the partial split-write doors are record-free.
 func (bs *Store) PutRelationshipCoLocated(r *types.Relationship) error {
-	return bs.putRelationship(r, false, false, 0)
+	return bs.putRelationship(r, false, false)
 }
 
 // PutRelationshipForeignIncoming writes a cross-machine incoming half-edge stub
@@ -43,10 +33,10 @@ func (bs *Store) PutRelationshipCoLocated(r *types.Relationship) error {
 // rel-ID is in a foreign slot: reachable only via this shard's adjacency fold, never
 // a slot-routed GetRelationship.
 func (bs *Store) PutRelationshipForeignIncoming(r *types.Relationship) error {
-	return bs.putRelationship(r, false, true, 0)
+	return bs.putRelationship(r, false, true)
 }
 
-func (bs *Store) putRelationship(r *types.Relationship, validateEndpoints, foreignIncoming bool, token uint64) error {
+func (bs *Store) putRelationship(r *types.Relationship, validateEndpoints, foreignIncoming bool) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -148,11 +138,8 @@ func (bs *Store) putRelationship(r *types.Relationship, validateEndpoints, forei
 	bs.appendOps(ops...)
 	bs.relCount.Add(1)
 	bs.getOrCreateTypeCounter(relType).Add(1)
-	logErr := bs.logChangeRoutedRaw(changeTag, changePayload, token)
+	bs.logChangeRaw(changeTag, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
@@ -291,16 +278,7 @@ func (bs *Store) getRelInTxn(snap *scanSnapshot, rid types.RelID) (*types.Relati
 // ReplaceRelationship overwrites a relationship's data in place; no index changes
 // (type and endpoints are immutable). Returns ErrRelNotFound if absent.
 func (bs *Store) ReplaceRelationship(r *types.Relationship) error {
-	return bs.replaceRelationshipRouted(r, 0)
-}
-
-// ReplaceRelationshipScoped is ReplaceRelationship with the change-log record
-// routed to the ScopedTxChangeLog buffer named by token (0 = ReplaceRelationship).
-func (bs *Store) ReplaceRelationshipScoped(r *types.Relationship, token uint64) error {
-	if token == 0 {
-		return bs.ReplaceRelationship(r)
-	}
-	return bs.replaceRelationshipRouted(r, token)
+	return bs.replaceRelationship(r)
 }
 
 // ReplaceRelationshipForeignIncoming overwrites a Model-A incoming stub
@@ -309,14 +287,14 @@ func (bs *Store) ReplaceRelationshipScoped(r *types.Relationship, token uint64) 
 // valid-start conversion stamps a stub of an untimed first version). Returns
 // ErrRelNotFound if the stub is absent.
 func (bs *Store) ReplaceRelationshipForeignIncoming(r *types.Relationship) error {
-	return bs.replaceRelationshipTagged(r, 0, storecontract.ChangeForeignIncoming)
+	return bs.replaceRelationshipTagged(r, storecontract.ChangeForeignIncoming)
 }
 
-func (bs *Store) replaceRelationshipRouted(r *types.Relationship, token uint64) error {
-	return bs.replaceRelationshipTagged(r, token, storecontract.ChangeRelPut)
+func (bs *Store) replaceRelationship(r *types.Relationship) error {
+	return bs.replaceRelationshipTagged(r, storecontract.ChangeRelPut)
 }
 
-func (bs *Store) replaceRelationshipTagged(r *types.Relationship, token uint64, tag storecontract.ChangeTag) error {
+func (bs *Store) replaceRelationshipTagged(r *types.Relationship, tag storecontract.ChangeTag) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -387,11 +365,8 @@ func (bs *Store) replaceRelationshipTagged(r *types.Relationship, token uint64, 
 	// A version update rewrites the row in place; valid_to may move, so the inline
 	// stamp must be refreshed or a temporal traversal reads a stale interval.
 	bs.setRelValidStampLocked(rid, r)
-	logErr := bs.logChangeRoutedRaw(tag, changePayload, token)
+	bs.logChangeRaw(tag, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
@@ -399,37 +374,22 @@ func (bs *Store) replaceRelationshipTagged(r *types.Relationship, token uint64, 
 // DeleteRelationship removes a relationship and cleans up type + adjacency indexes.
 // Returns ErrRelNotFound if the relationship does not exist.
 func (bs *Store) DeleteRelationship(rid types.RelID) error {
-	return bs.deleteRelationshipRouted(rid, 0, true)
+	return bs.deleteRelationship(rid, true)
 }
 
 var (
-	_ storecontract.RelCreateUndoCapability       = (*Store)(nil)
-	_ storecontract.ScopedRelCreateUndoCapability = (*Store)(nil)
+	_ storecontract.RelCreateUndoCapability = (*Store)(nil)
 )
 
 // UndoRelationshipCreate implements store.RelCreateUndoCapability:
 // DeleteRelationship without the ex-adjacency legs.
 func (bs *Store) UndoRelationshipCreate(rid types.RelID) error {
-	return bs.deleteRelationshipRouted(rid, 0, false)
+	return bs.deleteRelationship(rid, false)
 }
 
-// UndoRelationshipCreateScoped implements store.ScopedRelCreateUndoCapability.
-func (bs *Store) UndoRelationshipCreateScoped(rid types.RelID, token uint64) error {
-	return bs.deleteRelationshipRouted(rid, token, false)
-}
-
-// DeleteRelationshipScoped is DeleteRelationship with the change-log record
-// routed to the ScopedTxChangeLog buffer named by token (0 = DeleteRelationship).
-func (bs *Store) DeleteRelationshipScoped(rid types.RelID, token uint64) error {
-	if token == 0 {
-		return bs.DeleteRelationship(rid)
-	}
-	return bs.deleteRelationshipRouted(rid, token, true)
-}
-
-// deleteRelationshipRouted removes rid; exLeg records its legs in the
+// deleteRelationship removes rid; exLeg records its legs in the
 // ex-adjacency (a delete; not an undone create).
-func (bs *Store) deleteRelationshipRouted(rid types.RelID, token uint64, exLeg bool) error {
+func (bs *Store) deleteRelationship(rid types.RelID, exLeg bool) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -458,18 +418,14 @@ func (bs *Store) deleteRelationshipRouted(rid types.RelID, token uint64, exLeg b
 		return ErrRelNotFound
 	}
 	r, err := bs.getRelLocked(rid)
-	var logErr error
 	if err == nil {
 		bs.removeRelByInfo(relDeleteInfoFromRelationship(r), r, exLeg)
-		logErr = bs.logChangeRoutedRaw(storecontract.ChangeRelDelete, relDelPayload, token)
+		bs.logChangeRaw(storecontract.ChangeRelDelete, relDelPayload)
 	}
 	bs.idxMu.Unlock()
 
 	if err != nil {
 		return err
-	}
-	if logErr != nil {
-		return logErr
 	}
 	return bs.flushIfNeeded()
 }

@@ -47,8 +47,7 @@ func (ms *Store) ExactErase(req storecontract.ExactErasureRequest) (storecontrac
 	if err := ms.checkOpenLocked(); err != nil {
 		return zero, err
 	}
-	if ms.logEnabled || ms.logSeq != 0 || len(ms.changeLog) != 0 ||
-		ms.scopeActive || len(ms.scopeLog) != 0 || len(ms.scopedLogs) != 0 {
+	if ms.logEnabled || ms.logSeq != 0 || len(ms.changeLog) != 0 {
 		return zero, storecontract.ErrExactErasureChangeLogRetained
 	}
 	// ADR-0011 overlay: bring every sealed row the request can touch back

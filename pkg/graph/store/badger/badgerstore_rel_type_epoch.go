@@ -68,7 +68,7 @@ func (bs *Store) bumpRelEpochForType(token uint16) {
 //
 // POISON REMAINS THE DEFAULT, exactly as with the epochs above. bumpRelEpoch
 // poisons every type and bumpRelEpochForType poisons its own; only the two INSERT
-// sites call the append variants. An update (replaceRelationshipRouted) keeps the
+// sites call the append variants. An update (replaceRelationship) keeps the
 // poisoning door, because extending across an update would carry the relationship's
 // old value forward.
 

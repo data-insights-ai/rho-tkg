@@ -82,12 +82,6 @@ type handleSweep struct {
 	visited atomic.Int64                            // shards the passes looked at (a test counts what a pass costs)
 	settles atomic.Int64                            // settle steps the passes ran (a test counts them against the passes)
 
-	// afterScopeFlag is a test hook: BeginLogScope runs it between setting the
-	// scope's flag and folding the begin over the open shards, where a swap
-	// can install a handle and hand it to the scope (set before the store is
-	// used by other goroutines).
-	afterScopeFlag func()
-
 	// passMu keeps one pass at a time, the goroutine's and a test's: a pass
 	// returns once the shards before it are settled.
 	passMu sync.Mutex
@@ -762,12 +756,10 @@ func (ts *Store) settleMarkedAtOpen(shards []*EventShard) {
 	}
 }
 
-// sweepActionLocked is what the sweep owes es now; deferred reports a swap or
-// close owed but not allowed yet (a scope is open), so the shard stays
-// pending. Caller holds es.shardMu.
-func (ts *Store) sweepActionLocked(es *EventShard) (act sweepAction, deferred bool) {
+// sweepActionLocked is what the sweep owes es now. Caller holds es.shardMu.
+func (ts *Store) sweepActionLocked(es *EventShard) (act sweepAction) {
 	if ts.inMemory || ts.closing.Load() || es.store == nil || es.storeRO {
-		return sweepNone, false
+		return sweepNone
 	}
 	switch es.currentTier() {
 	case TierWarm:
@@ -788,24 +780,13 @@ func (ts *Store) sweepActionLocked(es *EventShard) (act sweepAction, deferred bo
 			act = sweepClose
 		}
 	}
-	if act == sweepNone {
-		return sweepNone, false
-	}
-	// A scoped shard must not change its handle mid-scope (as
-	// closeEmptyDemotedShardsLocked): its buffered records live on the handle.
-	ts.scopeMu.Lock()
-	scopeOpen := ts.scopeOpen
-	ts.scopeMu.Unlock()
-	if scopeOpen {
-		return sweepNone, true
-	}
-	return act, false
+	return act
 }
 
 // sweepResult is what a visit of one shard left behind.
 type sweepResult struct {
 	sealed bool // the close sealed the shard's counts (the pass saves the catalog once)
-	retry  bool // the shard still owes work: a scope, a long pin or a held swap deferred it
+	retry  bool // the shard still owes work: a long pin or a held swap deferred it
 	pinned bool // pins are held and the visit was not patient: the pass comes back at its end
 }
 
@@ -816,10 +797,9 @@ type sweepResult struct {
 func (ts *Store) sweepShard(es *EventShard, patient bool) (res sweepResult) {
 	es.shardMu.Lock()
 	es.waitMoveLocked()
-	act, deferred := ts.sweepActionLocked(es)
+	act := ts.sweepActionLocked(es)
 	if act == sweepNone {
 		es.shardMu.Unlock()
-		res.retry = deferred
 		return res
 	}
 	if !patient && es.activeReqs.Load() != 0 {
@@ -863,9 +843,6 @@ func (ts *Store) sweepShard(es *EventShard, patient bool) (res sweepResult) {
 	switch st {
 	case closePinned:
 		res.pinned, res.retry = !patient, patient
-		return res
-	case closeDeferred:
-		res.retry = true
 		return res
 	case closeSettled:
 		return res
@@ -934,18 +911,17 @@ func (ts *Store) sweepNotReopened(es *EventShard, cause error) {
 type closeStatus int
 
 const (
-	closeDone     closeStatus = iota // the handle is closed
-	closeSettled                     // nothing is owed any more (a promotion, Close, a shard without a handle)
-	closeDeferred                    // owed, but a scope opened meanwhile
-	closePinned                      // the pins did not drain
+	closeDone    closeStatus = iota // the handle is closed
+	closeSettled                    // nothing is owed any more (a promotion, Close, a shard without a handle)
+	closePinned                     // the pins did not drain
 )
 
 // sweepClose closes es's handle once its pins drain (new checkouts wait on the
 // gate). A patient close waits for them up to the deadline (sweepDrainTimeout)
 // and then gives up (closePinned, the "abandoned" step, the gate dropped by
 // the caller's defer); an impatient one looks once. It decides again under
-// shardMu what the shard owes: a scope opened (closeDeferred) or a promotion
-// meanwhile leaves the handle as it is. A cold shard's counts are sealed
+// shardMu what the shard owes: a promotion meanwhile leaves the handle as it
+// is. A cold shard's counts are sealed
 // first, as on its idle close.
 func (ts *Store) sweepClose(es *EventShard, patient bool) (act sweepAction, sealed bool, st closeStatus) {
 	var deadline time.Time
@@ -974,11 +950,8 @@ func (ts *Store) sweepClose(es *EventShard, patient bool) (act sweepAction, seal
 		time.Sleep(time.Millisecond)
 	}
 	defer es.shardMu.Unlock()
-	act, deferred := ts.sweepActionLocked(es)
+	act = ts.sweepActionLocked(es)
 	if act == sweepNone {
-		if deferred {
-			return sweepNone, false, closeDeferred
-		}
 		return sweepNone, false, closeSettled
 	}
 	sealed = es.currentTier() == TierCold && es.snapshotCountsLocked(ts)
@@ -1014,10 +987,6 @@ func (ts *Store) installSweptLocked(es *EventShard, store *BadgerStore) {
 		return
 	}
 	es.setStoreLocked(ts, store)
-	// A scope opened between the close and now skipped the closed shard
-	// (forEachScopeShard): the reopened handle joins it, or its writes
-	// self-commit records the scope's discard cannot reach.
-	ts.handNewShardToLogScope(store, es.name)
 	ts.sweep.swaps.Add(1)
 }
 
@@ -1068,9 +1037,6 @@ func (ts *Store) openPromotedHandleLocked(es *EventShard) {
 	}
 	es.setStoreLocked(ts, hot)
 	es.hotArena = hotSize
-	// A scope opened between the swap's close and now skipped the closed
-	// shard, as in installSweptLocked: the new handle joins it.
-	ts.handNewShardToLogScope(hot, es.name)
 }
 
 // endHandleGateLocked releases a shard's move gate, first bringing its handle

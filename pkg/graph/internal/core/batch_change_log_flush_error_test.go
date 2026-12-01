@@ -58,13 +58,13 @@ func TestBatchExecute_ChangeLogFlushErrorSurfacedAlongsidePerOpFailure(t *testin
 	}
 
 	foundPerOp := false
-	foundLogScope := false
+	foundFlush := false
 	for _, be := range result.Errors {
 		if be.Op == "UpdateNode" {
 			foundPerOp = true
 		}
 		if be.Op == "commit-change-log" {
-			foundLogScope = true
+			foundFlush = true
 			if !errors.Is(be.Err, errChangeLogFlushInjected) {
 				t.Errorf("commit-change-log error = %v, want wrapping the injected error", be.Err)
 			}
@@ -73,7 +73,7 @@ func TestBatchExecute_ChangeLogFlushErrorSurfacedAlongsidePerOpFailure(t *testin
 	if !foundPerOp {
 		t.Fatalf("result.Errors = %+v, missing the pre-existing per-op UpdateNode failure", result.Errors)
 	}
-	if !foundLogScope {
+	if !foundFlush {
 		t.Fatalf("result.Errors = %+v, missing the commit-change-log failure — regression (silently dropped because a per-op failure already existed)", result.Errors)
 	}
 	if result.Failed < 2 {

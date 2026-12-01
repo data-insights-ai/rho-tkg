@@ -87,9 +87,6 @@ func (es *EventShard) openColdWritableStoreLocked(ts *Store) error {
 	es.setStoreLocked(ts, store)
 	es.coldOpened = true
 	ts.syncColdShardIndexes(store, es.name)
-	// A change-log scope opened while the shard was closed skipped it: the
-	// writable handle joins it, as a reopened swap or move does.
-	ts.handNewShardToLogScope(store, es.name)
 	return nil
 }
 
@@ -334,7 +331,6 @@ func (es *EventShard) rewarmLocked(ts *Store) error {
 	// handle without shardMu. Uncounted because the shard is becoming warm.
 	es.installStoreLocked(ts, store, false)
 	es.setTier(TierWarm)
-	ts.handNewShardToLogScope(store, es.name)
 	return nil
 }
 
@@ -824,7 +820,7 @@ func (ts *Store) idleCloseLoop(every time.Duration) {
 			// scan across a years-old store from holding every shard open.
 			ts.enforceColdShardCap()
 			ts.sweepMoveOne()
-			ts.kickHandleSweep() // retry the swaps a scope or Close deferred
+			ts.kickHandleSweep() // retry the swaps Close deferred
 		}
 	}
 }
@@ -849,9 +845,6 @@ func (ts *Store) coldShardsClosable() bool { return !ts.inMemory }
 // the write that triggered the rotation: it is refused with the fault and
 // commits nothing, and the committed rotation is not rolled back (R1).
 func (ts *Store) closeEmptyDemotedShardsLocked(oldHot *EventShard, demoted []*EventShard) {
-	ts.scopeMu.Lock()
-	scopeOpen := ts.scopeOpen
-	ts.scopeMu.Unlock()
 	sealedAny := false
 	closeEmpty := func(es *EventShard) {
 		es.shardMu.Lock()
@@ -860,8 +853,7 @@ func (ts *Store) closeEmptyDemotedShardsLocked(oldHot *EventShard, demoted []*Ev
 			return
 		}
 		es.countColdStoreLocked(ts)
-		// A legacy scope may hold log records outside HoldsNoRows' keyspace.
-		if !ts.coldShardsClosable() || scopeOpen || es.moving.Load() || es.store == nil || es.activeReqs.Load() != 0 {
+		if !ts.coldShardsClosable() || es.moving.Load() || es.store == nil || es.activeReqs.Load() != 0 {
 			return
 		}
 		// The cold tier is already published: stale warm checkouts recheck it

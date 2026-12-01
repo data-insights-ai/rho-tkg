@@ -16,20 +16,10 @@ import (
 // PutNode stores a node and indexes all its label tokens.
 // Returns ErrNodeExists if a node with the same ID already exists.
 func (ms *Store) PutNode(n *types.Node) error {
-	return ms.putNodeRouted(n, 0)
+	return ms.putNode(n)
 }
 
-// PutNodeScoped is PutNode with the change-log record routed into the
-// store.ScopedTxChangeLog buffer named by token; token == 0 is PutNode
-// (memorystore_changelog_scoped.go).
-func (ms *Store) PutNodeScoped(n *types.Node, token uint64) error {
-	if token == 0 {
-		return ms.PutNode(n)
-	}
-	return ms.putNodeRouted(n, token)
-}
-
-func (ms *Store) putNodeRouted(n *types.Node, token uint64) error {
+func (ms *Store) putNode(n *types.Node) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -77,7 +67,7 @@ func (ms *Store) putNodeRouted(n *types.Node, token uint64) error {
 	ms.addNodeToCompositeIndexesLocked(n, rawID)
 	ms.addNodeToTemporalIndexesLocked(n, rawID)
 	indexpkg.AddNodeToHighFrequencyIndexes(ms.validAxis.Get(), ms.hfIndexes, n, rawID)
-	if err := ms.logNodePutRoutedLocked(n, false, token); err != nil {
+	if err := ms.logNodePutLocked(n, false); err != nil {
 		return err
 	}
 	// Reached only on a fully successful INSERT, so the deferred bump records an
@@ -223,20 +213,10 @@ func (ms *Store) DeleteNode(nid types.NodeID) error {
 // updatedNode must already have the label removed (via RemoveLabelTokenRaw).
 // Returns ErrNodeNotFound if the node does not exist.
 func (ms *Store) RemoveNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
-	return ms.removeNodeLabelTokenRouted(nid, tok, updatedNode, 0)
+	return ms.removeNodeLabelToken(nid, tok, updatedNode)
 }
 
-// RemoveNodeLabelTokenScoped is RemoveNodeLabelToken with the record routed
-// into the ScopedTxChangeLog buffer named by token; token == 0 is the
-// unscoped form (memorystore_changelog_scoped.go).
-func (ms *Store) RemoveNodeLabelTokenScoped(nid types.NodeID, tok uint16, updatedNode *types.Node, token uint64) error {
-	if token == 0 {
-		return ms.RemoveNodeLabelToken(nid, tok, updatedNode)
-	}
-	return ms.removeNodeLabelTokenRouted(nid, tok, updatedNode, token)
-}
-
-func (ms *Store) removeNodeLabelTokenRouted(nid types.NodeID, tok uint16, updatedNode *types.Node, token uint64) error {
+func (ms *Store) removeNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -286,27 +266,17 @@ func (ms *Store) removeNodeLabelTokenRouted(nid types.NodeID, tok uint16, update
 	if err := indexpkg.AddPreparedNodeToVectorIndexes(vectorUpdates, rawID); err != nil {
 		return err
 	}
-	return ms.logNodePutRoutedLocked(updatedNode, false, token)
+	return ms.logNodePutLocked(updatedNode, false)
 }
 
 // AddNodeLabelToken adds tok to the label index for id and persists updatedNode.
 // No version bump; no history entry. Used by transaction rollback.
 // Returns ErrNodeNotFound if the node does not exist.
 func (ms *Store) AddNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
-	return ms.addNodeLabelTokenRouted(nid, tok, updatedNode, 0)
+	return ms.addNodeLabelToken(nid, tok, updatedNode)
 }
 
-// AddNodeLabelTokenScoped is AddNodeLabelToken with the record routed into
-// the ScopedTxChangeLog buffer named by token; token == 0 is the unscoped
-// form (memorystore_changelog_scoped.go).
-func (ms *Store) AddNodeLabelTokenScoped(nid types.NodeID, tok uint16, updatedNode *types.Node, token uint64) error {
-	if token == 0 {
-		return ms.AddNodeLabelToken(nid, tok, updatedNode)
-	}
-	return ms.addNodeLabelTokenRouted(nid, tok, updatedNode, token)
-}
-
-func (ms *Store) addNodeLabelTokenRouted(nid types.NodeID, tok uint16, updatedNode *types.Node, token uint64) error {
+func (ms *Store) addNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -355,7 +325,7 @@ func (ms *Store) addNodeLabelTokenRouted(nid types.NodeID, tok uint16, updatedNo
 	if err := indexpkg.AddPreparedNodeToVectorIndexes(vectorUpdates, rawID); err != nil {
 		return err
 	}
-	return ms.logNodePutRoutedLocked(updatedNode, false, token)
+	return ms.logNodePutLocked(updatedNode, false)
 }
 
 // ReplaceNode overwrites an existing node's data in-place.
@@ -363,20 +333,10 @@ func (ms *Store) addNodeLabelTokenRouted(nid types.NodeID, tok uint16, updatedNo
 // No label index changes — labels are immutable after creation.
 // Property indexes are updated to reflect property changes.
 func (ms *Store) ReplaceNode(n *types.Node) error {
-	return ms.replaceNodeRouted(n, 0)
+	return ms.replaceNode(n)
 }
 
-// ReplaceNodeScoped is ReplaceNode with the record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is ReplaceNode
-// (memorystore_changelog_scoped.go).
-func (ms *Store) ReplaceNodeScoped(n *types.Node, token uint64) error {
-	if token == 0 {
-		return ms.ReplaceNode(n)
-	}
-	return ms.replaceNodeRouted(n, token)
-}
-
-func (ms *Store) replaceNodeRouted(n *types.Node, token uint64) error {
+func (ms *Store) replaceNode(n *types.Node) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -421,27 +381,17 @@ func (ms *Store) replaceNodeRouted(n *types.Node, token uint64) error {
 	if err := indexpkg.AddPreparedNodeToVectorIndexes(vectorUpdates, rawID); err != nil {
 		return err
 	}
-	return ms.logNodePutRoutedLocked(n, false, token)
+	return ms.logNodePutLocked(n, false)
 }
 
 // DeleteNodeCascade atomically removes a node and all connected relationships.
 // Holds the write lock for the entire operation — no TOCTOU window.
 // Returns ErrNodeNotFound if the node does not exist.
 func (ms *Store) DeleteNodeCascade(nid types.NodeID) error {
-	return ms.deleteNodeCascadeRouted(nid, 0)
+	return ms.deleteNodeCascade(nid)
 }
 
-// DeleteNodeCascadeScoped is DeleteNodeCascade with the record routed into
-// the ScopedTxChangeLog buffer named by token; token == 0 is the unscoped
-// form (memorystore_changelog_scoped.go).
-func (ms *Store) DeleteNodeCascadeScoped(nid types.NodeID, token uint64) error {
-	if token == 0 {
-		return ms.DeleteNodeCascade(nid)
-	}
-	return ms.deleteNodeCascadeRouted(nid, token)
-}
-
-func (ms *Store) deleteNodeCascadeRouted(nid types.NodeID, token uint64) error {
+func (ms *Store) deleteNodeCascade(nid types.NodeID) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -507,7 +457,7 @@ func (ms *Store) deleteNodeCascadeRouted(nid types.NodeID, token uint64) error {
 	delete(ms.nodes, nid)
 	ms.nodeValidEnds.NoteCurrentDelete(int64(nid))
 
-	return ms.logNodeHardDeleteRoutedLocked(nid.SnowflakeID(), cascaded, token)
+	return ms.logNodeHardDeleteLocked(nid.SnowflakeID(), cascaded)
 }
 
 // --- Batch operations ---

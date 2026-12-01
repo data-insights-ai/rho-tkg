@@ -231,7 +231,7 @@ func TestDurableCommit_RollbackDoesNotFlush(t *testing.T) {
 
 // newDurableFailGraph opens a disk badger store (background flush an hour
 // away) under DurableCommit and pre-interns the "Signal" label, so a commit's
-// registry checkpoint does not flush. changeLog on makes CommitLogScope flush
+// registry checkpoint does not flush. changeLog on makes the commit flush
 // the group itself (WriteBatch, no fsync) before the durable flush runs.
 func newDurableFailGraph(t *testing.T, changeLog bool) (*graphpkg.Graph, *badger.Store) {
 	t.Helper()
@@ -345,7 +345,7 @@ func TestDurableCommit_FlushErrorSurfacesAndGroupStaysPending(t *testing.T) {
 // Catches: a not-durable return that loses the committed LSN (RunWithLSN
 // returning 0) or the batch result (nil), so a caller that retries blind would
 // apply the group twice; and a failed fsync that is not retried by the next
-// durable flush. With the change-log on, CommitLogScope already wrote the group,
+// durable flush. With the change-log on, the commit's flush already wrote the group,
 // so the failure is injected into the WAL fsync.
 func TestDurableCommit_NotDurableKeepsLSNAndResult(t *testing.T) {
 	testtier.Slow(t)

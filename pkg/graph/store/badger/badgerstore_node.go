@@ -16,20 +16,10 @@ import (
 )
 
 func (bs *Store) PutNode(n *types.Node) error {
-	return bs.putNodeRouted(n, 0)
+	return bs.putNode(n)
 }
 
-// PutNodeScoped is PutNode with the change-log record routed to the
-// store.ScopedTxChangeLog buffer named by token (0 = PutNode). See
-// badgerstore_changelog_scoped.go.
-func (bs *Store) PutNodeScoped(n *types.Node, token uint64) error {
-	if token == 0 {
-		return bs.PutNode(n)
-	}
-	return bs.putNodeRouted(n, token)
-}
-
-func (bs *Store) putNodeRouted(n *types.Node, token uint64) error {
+func (bs *Store) putNode(n *types.Node) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -106,11 +96,8 @@ func (bs *Store) putNodeRouted(n *types.Node, token uint64) error {
 	indexpkg.AddNodeToHighFrequencyIndexes(bs.validAxis.Get(), bs.hfIndexes, n, id)
 	bs.appendOps(ops...)
 	bs.nodeCount.Add(1)
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeNodePut, changePayload, token)
+	bs.logChangeRaw(storecontract.ChangeNodePut, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
@@ -540,19 +527,10 @@ func (bs *Store) DeleteNode(nid types.NodeID) error {
 // ReplaceNode overwrites a node's data in place. No label index changes (labels
 // are immutable); property indexes follow property changes. ErrNodeNotFound if absent.
 func (bs *Store) ReplaceNode(n *types.Node) error {
-	return bs.replaceNodeRouted(n, 0)
+	return bs.replaceNode(n)
 }
 
-// ReplaceNodeScoped is ReplaceNode with the change-log record routed to the
-// ScopedTxChangeLog buffer named by token (0 = ReplaceNode).
-func (bs *Store) ReplaceNodeScoped(n *types.Node, token uint64) error {
-	if token == 0 {
-		return bs.ReplaceNode(n)
-	}
-	return bs.replaceNodeRouted(n, token)
-}
-
-func (bs *Store) replaceNodeRouted(n *types.Node, token uint64) error {
+func (bs *Store) replaceNode(n *types.Node) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -632,11 +610,8 @@ func (bs *Store) replaceNodeRouted(n *types.Node, token uint64) error {
 	indexpkg.AddNodeToHighFrequencyIndexes(bs.validAxis.Get(), bs.hfIndexes, n, id)
 	ops = append(ops, writeOp{opType: writeOpSet, key: storepkg.NodeKey(id), value: data})
 	bs.appendOps(ops...)
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeNodePut, changePayload, token)
+	bs.logChangeRaw(storecontract.ChangeNodePut, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
@@ -645,19 +620,10 @@ func (bs *Store) replaceNodeRouted(n *types.Node, token uint64) error {
 // updatedNode, which must already lack the label and have its version bumped. The
 // caller writes version history first. ErrNodeNotFound if absent.
 func (bs *Store) RemoveNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
-	return bs.removeNodeLabelTokenRouted(nid, tok, updatedNode, 0)
+	return bs.removeNodeLabelToken(nid, tok, updatedNode)
 }
 
-// RemoveNodeLabelTokenScoped is RemoveNodeLabelToken with the change-log record
-// routed to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) RemoveNodeLabelTokenScoped(nid types.NodeID, tok uint16, updatedNode *types.Node, token uint64) error {
-	if token == 0 {
-		return bs.RemoveNodeLabelToken(nid, tok, updatedNode)
-	}
-	return bs.removeNodeLabelTokenRouted(nid, tok, updatedNode, token)
-}
-
-func (bs *Store) removeNodeLabelTokenRouted(nid types.NodeID, tok uint16, updatedNode *types.Node, token uint64) error {
+func (bs *Store) removeNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -753,11 +719,8 @@ func (bs *Store) removeNodeLabelTokenRouted(nid types.NodeID, tok uint16, update
 		writeOp{opType: writeOpDelete, key: storepkg.LabelIndexKey(tok, id)},
 	)
 	bs.appendOps(ops...)
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeNodePut, changePayload, token)
+	bs.logChangeRaw(storecontract.ChangeNodePut, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }
@@ -765,19 +728,10 @@ func (bs *Store) removeNodeLabelTokenRouted(nid types.NodeID, tok uint16, update
 // AddNodeLabelToken adds tok to the label index for id and persists updatedNode.
 // No version bump or history entry (transaction rollback). ErrNodeNotFound if absent.
 func (bs *Store) AddNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
-	return bs.addNodeLabelTokenRouted(nid, tok, updatedNode, 0)
+	return bs.addNodeLabelToken(nid, tok, updatedNode)
 }
 
-// AddNodeLabelTokenScoped is AddNodeLabelToken with the change-log record routed
-// to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) AddNodeLabelTokenScoped(nid types.NodeID, tok uint16, updatedNode *types.Node, token uint64) error {
-	if token == 0 {
-		return bs.AddNodeLabelToken(nid, tok, updatedNode)
-	}
-	return bs.addNodeLabelTokenRouted(nid, tok, updatedNode, token)
-}
-
-func (bs *Store) addNodeLabelTokenRouted(nid types.NodeID, tok uint16, updatedNode *types.Node, token uint64) error {
+func (bs *Store) addNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -870,11 +824,8 @@ func (bs *Store) addNodeLabelTokenRouted(nid types.NodeID, tok uint16, updatedNo
 		writeOp{opType: writeOpSet, key: storepkg.LabelIndexKey(tok, id)},
 	)
 	bs.appendOps(ops...)
-	logErr := bs.logChangeRoutedRaw(storecontract.ChangeNodePut, changePayload, token)
+	bs.logChangeRaw(storecontract.ChangeNodePut, changePayload)
 	bs.idxMu.Unlock()
-	if logErr != nil {
-		return logErr
-	}
 
 	return bs.flushIfNeeded()
 }

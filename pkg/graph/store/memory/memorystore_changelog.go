@@ -42,78 +42,8 @@ func (ms *Store) logChangeLocked(tag storecontract.ChangeTag, payload []byte) {
 		return
 	}
 	cp := append([]byte(nil), payload...)
-	if ms.scopeActive {
-		// Per-tx scope open: buffer WITHOUT advancing logSeq (LSN minted at commit).
-		// A rolled-back scope (DiscardLogScope) emits nothing.
-		ms.scopeLog = append(ms.scopeLog, storecontract.ChangeRecord{Tag: tag, Payload: cp})
-		return
-	}
 	ms.logSeq++
 	ms.changeLog = append(ms.changeLog, storecontract.ChangeRecord{LSN: ms.logSeq, Tag: tag, Payload: cp})
-}
-
-// --- store.TxChangeLogScope (parallel to the badger backend) ---
-
-// BeginLogScope opens the per-tx record buffer. No-op when the log is off.
-func (ms *Store) BeginLogScope() error {
-	if !ms.logEnabled {
-		return nil
-	}
-	ms.mu.Lock()
-	defer ms.mu.Unlock()
-	if ms.scopeLog != nil || ms.scopeActive {
-		return fmt.Errorf("graph: %w: change-log scope already open", storecontract.ErrInvalidStoreMutation)
-	}
-	ms.scopeLog = make([]storecontract.ChangeRecord, 0, 8)
-	return nil
-}
-
-// SetLogDivert toggles record diversion for one tx mutation. The core calls it
-// only under its exclusive write lock, so a concurrent standalone (read lock)
-// mutation can never see diversion active. See the badger sibling.
-func (ms *Store) SetLogDivert(on bool) {
-	if !ms.logEnabled {
-		return
-	}
-	ms.mu.Lock()
-	ms.scopeActive = on
-	ms.mu.Unlock()
-}
-
-// CommitLogScope mints contiguous LSNs for the buffered records (at commit time)
-// and splices them into the durable-order log under ms.mu — atomic (memory has no
-// flush; the splice IS the commit).
-func (ms *Store) CommitLogScope() (uint64, error) {
-	if !ms.logEnabled {
-		return 0, nil
-	}
-	ms.mu.Lock()
-	defer ms.mu.Unlock()
-	buffered := ms.scopeLog
-	ms.scopeLog = nil
-	ms.scopeActive = false
-	if len(buffered) == 0 {
-		return 0, nil
-	}
-	for i := range buffered {
-		ms.logSeq++
-		rec := buffered[i]
-		rec.LSN = ms.logSeq
-		ms.changeLog = append(ms.changeLog, rec)
-	}
-	return ms.logSeq, nil // the last minted LSN is the max
-}
-
-// DiscardLogScope drops the buffered records; logSeq is never advanced.
-func (ms *Store) DiscardLogScope() error {
-	if !ms.logEnabled {
-		return nil
-	}
-	ms.mu.Lock()
-	ms.scopeLog = nil
-	ms.scopeActive = false
-	ms.mu.Unlock()
-	return nil
 }
 
 // The log*Locked helpers build a record body via the shared storeutil builders
@@ -190,8 +120,8 @@ func (ms *Store) ChangeLogEnabled() bool {
 // returned records never alias the stored log. An afterLSN below the dropped
 // floor fails with ErrChangesDropped: the records it asks for are gone.
 //
-// changeLog is append-only with strictly ascending LSN (logChangeLocked and
-// CommitLogScope both mint LSN via ms.logSeq++ immediately before appending),
+// changeLog is append-only with strictly ascending LSN (logChangeLocked
+// mints the LSN via ms.logSeq++ immediately before appending),
 // so the starting position is found by binary search instead of a linear
 // scan from the beginning. The prior linear scan was O(total
 // log size) per call regardless of afterLSN, making small-limit polling (the
@@ -306,4 +236,82 @@ func (ms *Store) ChangeLogFloor() (uint64, error) {
 		return 0, fmt.Errorf("graph: change-log floor: %w (no change-log)", storecontract.ErrCapabilityNotSupported)
 	}
 	return ms.logFloor, nil
+}
+
+// logNodePutLocked records a node put.
+func (ms *Store) logNodePutLocked(n *types.Node, withHistory bool) error {
+	if !ms.logEnabled {
+		return nil
+	}
+	p, err := storeutil.NodePutPayload(n, withHistory)
+	if err != nil {
+		return changeLogEncodeErr(err)
+	}
+	ms.logChangeLocked(storecontract.ChangeNodePut, p)
+	return nil
+}
+
+// logNodeDeleteWithHistoryLocked records a node delete that keeps history.
+func (ms *Store) logNodeDeleteWithHistoryLocked(id snowflake.ID, nodeTombstone *types.Node, relTombstones []RelTombstone) error {
+	if !ms.logEnabled {
+		return nil
+	}
+	p, err := storeutil.NodeDeleteWithHistoryPayload(id, nodeTombstone, relTombstones)
+	if err != nil {
+		return changeLogEncodeErr(err)
+	}
+	ms.logChangeLocked(storecontract.ChangeNodeDelete, p)
+	return nil
+}
+
+// logRelDeleteWithHistoryLocked records a relationship delete that keeps history.
+func (ms *Store) logRelDeleteWithHistoryLocked(id snowflake.ID, tombstone *types.Relationship) error {
+	if !ms.logEnabled {
+		return nil
+	}
+	p, err := storeutil.RelDeleteWithHistoryPayload(id, tombstone)
+	if err != nil {
+		return changeLogEncodeErr(err)
+	}
+	ms.logChangeLocked(storecontract.ChangeRelDelete, p)
+	return nil
+}
+
+// logNodeHistoryVersionLocked records a node history row at an explicit version.
+func (ms *Store) logNodeHistoryVersionLocked(version uint32, n *types.Node) error {
+	if !ms.logEnabled {
+		return nil
+	}
+	p, err := storeutil.NodeHistoryVersionPayload(version, n)
+	if err != nil {
+		return changeLogEncodeErr(err)
+	}
+	ms.logChangeLocked(storecontract.ChangeNodeHistoryVersion, p)
+	return nil
+}
+
+// logRelHistoryVersionLocked records a relationship history row at an explicit version.
+func (ms *Store) logRelHistoryVersionLocked(version uint32, r *types.Relationship) error {
+	if !ms.logEnabled {
+		return nil
+	}
+	p, err := storeutil.RelHistoryVersionPayload(version, r)
+	if err != nil {
+		return changeLogEncodeErr(err)
+	}
+	ms.logChangeLocked(storecontract.ChangeRelHistoryVersion, p)
+	return nil
+}
+
+// logHistoryTruncateLocked records a history truncation or trim.
+func (ms *Store) logHistoryTruncateLocked(tag storecontract.ChangeTag, id snowflake.ID, isTrim bool, bound int64) error {
+	if !ms.logEnabled {
+		return nil
+	}
+	p, err := storeutil.MarshalChangeBody(storeutil.HistoryTruncateBody{ID: int64(id), IsTrim: isTrim, Bound: bound})
+	if err != nil {
+		return changeLogEncodeErr(err)
+	}
+	ms.logChangeLocked(tag, p)
+	return nil
 }

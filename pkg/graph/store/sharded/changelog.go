@@ -47,12 +47,11 @@ func (a *changeLogAllocator) Observe(watermark uint64) {
 }
 
 // Compile-time assertions: the allocator satisfies the badger seam, and the store
-// satisfies the three change-log capabilities core type-asserts for.
+// satisfies the two change-log capabilities core type-asserts for.
 var (
 	_ badger.ChangeLogSeqSource               = (*changeLogAllocator)(nil)
 	_ storecontract.ChangeFeedCapability      = (*Store)(nil)
 	_ storecontract.ChangeLogStatusCapability = (*Store)(nil)
-	_ storecontract.TxChangeLogScope          = (*Store)(nil)
 )
 
 // --- store.ChangeLogStatusCapability ---
@@ -249,66 +248,4 @@ func (h *feedHeap) Pop() any {
 	it := old[n-1]
 	*h = old[:n-1]
 	return it
-}
-
-// --- store.TxChangeLogScope: per-transaction change-log buffer ---
-//
-// The core brackets a tx/batch's mutations with BeginLogScope … (SetLogDivert
-// true/mutation/false)* … CommitLogScope|DiscardLogScope, all under c.mu.Lock. A
-// sharded tx may touch multiple shards; the scope is reused PER SHARD (each shard
-// buffers records without an LSN while diverted and mints store-global LSNs at
-// commit — the allocator is shared, so a rolled-back tx burns no LSN on ANY shard).
-
-func (s *Store) BeginLogScope() error {
-	if !s.ChangeLogEnabled() {
-		return nil
-	}
-	for _, shard := range s.shards {
-		if err := shard.BeginLogScope(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Store) SetLogDivert(on bool) {
-	if !s.ChangeLogEnabled() {
-		return
-	}
-	for _, shard := range s.shards {
-		shard.SetLogDivert(on)
-	}
-}
-
-func (s *Store) CommitLogScope() (uint64, error) {
-	if !s.ChangeLogEnabled() {
-		return 0, nil
-	}
-	// Commit in ascending shard order so cross-shard records within one tx take
-	// contiguous LSNs in a deterministic order (self-describing records apply
-	// correctly on the replica in LSN order regardless). All shards draw from ONE
-	// store-global allocator, so the max across shards is this commit's max LSN.
-	var maxLSN uint64
-	for _, shard := range s.shards {
-		lsn, err := shard.CommitLogScope()
-		if err != nil {
-			return 0, err
-		}
-		if lsn > maxLSN {
-			maxLSN = lsn
-		}
-	}
-	return maxLSN, nil
-}
-
-func (s *Store) DiscardLogScope() error {
-	if !s.ChangeLogEnabled() {
-		return nil
-	}
-	for _, shard := range s.shards {
-		if err := shard.DiscardLogScope(); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -36,7 +36,6 @@ var (
 	_ storecontract.NodePropertyStatsCapability          = (*Store)(nil)
 	_ storecontract.ChangeFeedCapability                 = (*Store)(nil)
 	_ storecontract.ChangeLogStatusCapability            = (*Store)(nil)
-	_ storecontract.TxChangeLogScope                     = (*Store)(nil)
 )
 
 var _ storecontract.ReadOnlyCapability = (*Store)(nil)

@@ -220,20 +220,6 @@ type Store struct {
 	// fail closed with ErrCapabilityNotSupported. Opt-in via WithoutPlannerStats.
 	disablePlannerStats bool
 
-	// Per-transaction change-log scope (store.TxChangeLogScope). While
-	// scopeActive (set by SetLogDivert under the core's exclusive lock),
-	// logChangeLocked buffers into scopeLog without advancing logSeq;
-	// CommitLogScope splices with LSNs minted at commit, DiscardLogScope drops
-	// them. All under ms.mu.
-	scopeActive bool
-	scopeLog    []storecontract.ChangeRecord
-
-	// Scoped change-log buffers (store.ScopedTxChangeLog, Batch A,
-	// foundation only). Each scope is addressed by token, so several can be open
-	// concurrently with no shared active flag. Guarded by ms.mu.
-	scopedTokenSeq uint64
-	scopedLogs     map[uint64][]storecontract.ChangeRecord
-
 	// Transaction-time membership sidecars (Label/RelTypeTxMembershipCapability):
 	// node IDs that EVER carried a label (current or historical), tagged with a
 	// lower bound of the earliest acquisition tx time; relTypeTxMembers mirrors

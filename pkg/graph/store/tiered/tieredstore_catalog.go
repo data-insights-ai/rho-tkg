@@ -238,9 +238,6 @@ func (ts *Store) rotateHotShardLocked() error {
 		es.shardMu.Unlock()
 	}
 
-	if newStore != nil {
-		ts.handNewShardToLogScope(newStore, newName)
-	}
 	ts.closeEmptyDemotedShardsLocked(oldHot, coldDemotions)
 	// The old hot shard's handle and the demoted ones are the sweep's work
 	// (handle_sweep.go): they enter its pending set, which a pass visits.
@@ -296,26 +293,6 @@ func (ts *Store) discardNewEventShard(store *BadgerStore, name, dir string) {
 	if !ts.inMemory {
 		if rerr := os.RemoveAll(ts.shardDir(dir)); rerr != nil {
 			slog.Error("graph: rollback remove new event shard files", "dir", dir, "error", rerr)
-		}
-	}
-}
-
-// handNewShardToLogScope: a shard made mid-scope (a rotation or
-// an on-demand window shard triggered in a tx/batch) joins the open change-log
-// scope IMMEDIATELY, so even the triggering write is buffered instead of
-// self-committing outside the scope (unreachable by DiscardLogScope).
-// ts.scopeMu is a leaf lock, safe under ts.mu.Lock.
-func (ts *Store) handNewShardToLogScope(store *BadgerStore, name string) {
-	ts.scopeMu.Lock()
-	scopeOpen, scopeDivertOn := ts.scopeOpen, ts.scopeDivertOn
-	ts.scopeMu.Unlock()
-	if scopeOpen {
-		// Idempotent: a handle a swap or a move installs while BeginLogScope
-		// is folding its begin over the open shards may be reached by both.
-		opened := store.EnsureLogScope()
-		slog.Debug("graph: change-log scope handed to an installed handle", "shard", name, "opened", opened)
-		if scopeDivertOn {
-			store.SetLogDivert(true)
 		}
 	}
 }

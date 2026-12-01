@@ -12,8 +12,7 @@ import (
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
-// The eager in-door change-log path is the multi-writer story (the per-tx scope
-// is exclusive-lock-only — see store.TxChangeLogScope): N goroutines mutating
+// N goroutines mutating
 // concurrently through the standalone doors must produce a feed that is (a)
 // LSN-gapless — records are minted only on doors that stage data, so nothing is
 // burned or skipped under contention — and (b) sufficient for a tailing replica

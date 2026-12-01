@@ -600,7 +600,7 @@ type Store struct {
 
 	// History counts (store.HistoryCountCapability, badgerstore_history_count.go):
 	// histNodeEpoch / histRelEpoch advance whenever a node (relationship) history
-	// key enters the write buffer (appendOps, appendOpsLoggedRouted) and on Clear;
+	// key enters the write buffer (appendOps, appendOpsLogged) and on Clear;
 	// the exact counts are cached against them and recounted after a change.
 	histNodeEpoch atomic.Uint64
 	histRelEpoch  atomic.Uint64
@@ -1164,19 +1164,6 @@ type Store struct {
 	// under RLock; Close closes the database under Lock, so no read outlives it.
 	statsMu        sync.RWMutex
 	inDurableFlush bool
-
-	// Per-transaction change-log scope (store.TxChangeLogScope), guarded by wbMu. While
-	// scopeActive, records go to scopeLog without an LSN; CommitLogScope mints contiguous
-	// LSNs (a rolled-back tx burns none) and co-commits them via flush(); DiscardLogScope
-	// drops them. The core toggles scopeActive only under c.mu.Lock.
-	scopeActive bool
-	scopeLog    [][]byte // framed record values (tag‖payload), LSN assigned at commit
-
-	// Scoped change-log buffers (store.ScopedTxChangeLog, changefeed_scoped.go):
-	// each scope is addressed by its token, so several can be open concurrently. Guarded
-	// by wbMu.
-	scopedTokenSeq uint64
-	scopedLogs     map[uint64][][]byte
 
 	// relPurgeCursor (badgerstore_rel_retention_purge.go): per rel type,
 	// where a chunked relationship purge resumes; cleared when it finishes.

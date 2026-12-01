@@ -1237,13 +1237,6 @@ type RelCreateUndoCapability interface {
 	UndoRelationshipCreate(id types.RelID) error
 }
 
-// ScopedRelCreateUndoCapability is UndoRelationshipCreate with the change-log
-// record routed into a ScopedTxChangeLog buffer, as DeleteRelationshipScoped
-// (token 0: UndoRelationshipCreate).
-type ScopedRelCreateUndoCapability interface {
-	UndoRelationshipCreateScoped(id types.RelID, token uint64) error
-}
-
 // DepthDeletedIterationCapability is the depth-aware DeletedIterationCapability
 // (tiered). Nil callbacks return ErrInvalidStoreMutation.
 type DepthDeletedIterationCapability interface {

@@ -79,11 +79,10 @@ const (
 //
 // Physical-redo-log caveat: the change-log is a MUTATION-LEVEL physical redo
 // log, not a logical/transactional one — see the doc comment on
-// store.ChangeFeedCapability and docs/architecture.md "Change-log / op-log". Since
-// v4.10.1 a rolled-back transaction or batch is diverted before commit and
-// therefore emits nothing to the feed, but two separately-committed
-// mutations (e.g. a delete followed by a later, distinct re-create) each
-// still produce their own record — Watch delivers exactly what was
+// store.ChangeFeedCapability and docs/architecture.md "Change-log / op-log". A
+// rolled-back transaction's records stay in the feed, followed by the records
+// of its undo, and two separately-committed mutations (e.g. a delete followed
+// by a later, distinct re-create) each still produce their own record — Watch delivers exactly what was
 // committed, in commit order, nothing more and nothing less.
 func (a *API) Watch(ctx context.Context, fromLSN uint64) iter.Seq2[store.ChangeRecord, error] {
 	return func(yield func(store.ChangeRecord, error) bool) {

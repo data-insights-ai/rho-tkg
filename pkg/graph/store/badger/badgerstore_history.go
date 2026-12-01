@@ -19,11 +19,8 @@ import (
 // Per-entity history methods live in badgerstore_history_node.go and
 // badgerstore_history_rel.go.
 
-// truncateHistoryByPrefixRouted is truncateHistoryByPrefix's token-aware
-// sibling — routes the truncation record through
-// appendOpsLoggedRouted instead of appendOpsLogged. token == 0 is exactly
-// truncateHistoryByPrefix.
-func (bs *Store) truncateHistoryByPrefixRouted(prefix []byte, keepVersions int, logTag storecontract.ChangeTag, logPayload []byte, token uint64) error {
+// truncateHistoryByPrefix truncates the history under prefix and logs its record through appendOpsLogged.
+func (bs *Store) truncateHistoryByPrefix(prefix []byte, keepVersions int, logTag storecontract.ChangeTag, logPayload []byte) error {
 	if err := bs.checkOpen(); err != nil {
 		return err
 	}
@@ -107,9 +104,7 @@ func (bs *Store) truncateHistoryByPrefixRouted(prefix []byte, keepVersions int, 
 	// Emit the truncation record atomically with the delete ops (this helper
 	// holds no idxMu). The record is produced only when something is actually
 	// deleted — the no-op early returns above emit nothing.
-	if err := bs.appendOpsLoggedRouted(logTag, logPayload, token, ops...); err != nil {
-		return err
-	}
+	bs.appendOpsLogged(logTag, logPayload, ops...)
 	return bs.flushIfNeeded()
 }
 
@@ -255,10 +250,8 @@ func (bs *Store) compactHistoryByPrefix(prefix []byte, keepVersions int, metaWri
 	return bs.flush()
 }
 
-// trimHistoryFromPrefixRouted is trimHistoryFromPrefix's token-aware sibling —
-// routes the trim record through appendOpsLoggedRouted
-// instead of appendOpsLogged. token == 0 is exactly trimHistoryFromPrefix.
-func (bs *Store) trimHistoryFromPrefixRouted(prefix []byte, minVersion uint32, logTag storecontract.ChangeTag, logPayload []byte, token uint64) error {
+// trimHistoryFromPrefix trims the history under prefix and logs its record through appendOpsLogged.
+func (bs *Store) trimHistoryFromPrefix(prefix []byte, minVersion uint32, logTag storecontract.ChangeTag, logPayload []byte) error {
 	if err := bs.checkOpen(); err != nil {
 		return err
 	}
@@ -304,9 +297,7 @@ func (bs *Store) trimHistoryFromPrefixRouted(prefix []byte, minVersion uint32, l
 		}
 		ops = append(ops, indexOps...)
 	}
-	if err := bs.appendOpsLoggedRouted(logTag, logPayload, token, ops...); err != nil {
-		return err
-	}
+	bs.appendOpsLogged(logTag, logPayload, ops...)
 	return bs.flushIfNeeded()
 }
 

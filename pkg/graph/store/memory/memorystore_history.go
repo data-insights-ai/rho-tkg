@@ -18,22 +18,10 @@ import (
 // writes a version history entry, and persists updatedNode under a single lock.
 func (ms *Store) RemoveNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node,
 	prevVersion uint32, prevState *types.Node) error {
-	return ms.removeNodeLabelTokenWithHistoryRouted(nid, tok, updatedNode, prevVersion, prevState, 0)
+	return ms.removeNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
 }
 
-// RemoveNodeLabelTokenWithHistoryScoped is RemoveNodeLabelTokenWithHistory with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) RemoveNodeLabelTokenWithHistoryScoped(nid types.NodeID, tok uint16, updatedNode *types.Node,
-	prevVersion uint32, prevState *types.Node, token uint64) error {
-	if token == 0 {
-		return ms.RemoveNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
-	}
-	return ms.removeNodeLabelTokenWithHistoryRouted(nid, tok, updatedNode, prevVersion, prevState, token)
-}
-
-func (ms *Store) removeNodeLabelTokenWithHistoryRouted(nid types.NodeID, tok uint16, updatedNode *types.Node,
-	prevVersion uint32, prevState *types.Node, token uint64) error {
+func (ms *Store) removeNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node, prevVersion uint32, prevState *types.Node) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -95,29 +83,17 @@ func (ms *Store) removeNodeLabelTokenWithHistoryRouted(nid types.NodeID, tok uin
 	if err := indexpkg.AddPreparedNodeToVectorIndexes(vectorUpdates, rawID); err != nil {
 		return err
 	}
-	return ms.logNodePutRoutedLocked(updatedNode, true, token)
+	return ms.logNodePutLocked(updatedNode, true)
 }
 
 // AddNodeLabelTokenWithHistory atomically adds tok to the label index,
 // writes a version history entry, and persists updatedNode under a single lock.
 func (ms *Store) AddNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node,
 	prevVersion uint32, prevState *types.Node) error {
-	return ms.addNodeLabelTokenWithHistoryRouted(nid, tok, updatedNode, prevVersion, prevState, 0)
+	return ms.addNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
 }
 
-// AddNodeLabelTokenWithHistoryScoped is AddNodeLabelTokenWithHistory with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) AddNodeLabelTokenWithHistoryScoped(nid types.NodeID, tok uint16, updatedNode *types.Node,
-	prevVersion uint32, prevState *types.Node, token uint64) error {
-	if token == 0 {
-		return ms.AddNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
-	}
-	return ms.addNodeLabelTokenWithHistoryRouted(nid, tok, updatedNode, prevVersion, prevState, token)
-}
-
-func (ms *Store) addNodeLabelTokenWithHistoryRouted(nid types.NodeID, tok uint16, updatedNode *types.Node,
-	prevVersion uint32, prevState *types.Node, token uint64) error {
+func (ms *Store) addNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node, prevVersion uint32, prevState *types.Node) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -180,27 +156,17 @@ func (ms *Store) addNodeLabelTokenWithHistoryRouted(nid types.NodeID, tok uint16
 	if err := indexpkg.AddPreparedNodeToVectorIndexes(vectorUpdates, rawID); err != nil {
 		return err
 	}
-	return ms.logNodePutRoutedLocked(updatedNode, true, token)
+	return ms.logNodePutLocked(updatedNode, true)
 }
 
 // DeleteRelWithHistory atomically writes a relationship tombstone history entry
 // and deletes the live relationship in a single locked operation.
 // All under one lock: atomic with respect to concurrent readers.
 func (ms *Store) DeleteRelWithHistory(rid types.RelID, prevVersion uint32, tombstone *types.Relationship) error {
-	return ms.deleteRelWithHistoryRouted(rid, prevVersion, tombstone, 0)
+	return ms.deleteRelWithHistory(rid, prevVersion, tombstone)
 }
 
-// DeleteRelWithHistoryScoped is DeleteRelWithHistory with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) DeleteRelWithHistoryScoped(rid types.RelID, prevVersion uint32, tombstone *types.Relationship, token uint64) error {
-	if token == 0 {
-		return ms.DeleteRelWithHistory(rid, prevVersion, tombstone)
-	}
-	return ms.deleteRelWithHistoryRouted(rid, prevVersion, tombstone, token)
-}
-
-func (ms *Store) deleteRelWithHistoryRouted(rid types.RelID, prevVersion uint32, tombstone *types.Relationship, token uint64) error {
+func (ms *Store) deleteRelWithHistory(rid types.RelID, prevVersion uint32, tombstone *types.Relationship) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -235,27 +201,17 @@ func (ms *Store) deleteRelWithHistoryRouted(rid types.RelID, prevVersion uint32,
 	if err := ms.deleteRelLocked(rid); err != nil {
 		return err
 	}
-	return ms.logRelDeleteWithHistoryRoutedLocked(rid.SnowflakeID(), tombstone, token)
+	return ms.logRelDeleteWithHistoryLocked(rid.SnowflakeID(), tombstone)
 }
 
 // DeleteNodeWithHistory atomically writes tombstone history entries for the node
 // and all connected relationships, then performs the cascade delete.
 // All under one lock: atomic with respect to concurrent readers.
 func (ms *Store) DeleteNodeWithHistory(nid types.NodeID, prevNodeVersion uint32, nodeTombstone *types.Node, relTombstones []RelTombstone) error {
-	return ms.deleteNodeWithHistoryRouted(nid, prevNodeVersion, nodeTombstone, relTombstones, 0)
+	return ms.deleteNodeWithHistory(nid, prevNodeVersion, nodeTombstone, relTombstones)
 }
 
-// DeleteNodeWithHistoryScoped is DeleteNodeWithHistory with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) DeleteNodeWithHistoryScoped(nid types.NodeID, prevNodeVersion uint32, nodeTombstone *types.Node, relTombstones []RelTombstone, token uint64) error {
-	if token == 0 {
-		return ms.DeleteNodeWithHistory(nid, prevNodeVersion, nodeTombstone, relTombstones)
-	}
-	return ms.deleteNodeWithHistoryRouted(nid, prevNodeVersion, nodeTombstone, relTombstones, token)
-}
-
-func (ms *Store) deleteNodeWithHistoryRouted(nid types.NodeID, prevNodeVersion uint32, nodeTombstone *types.Node, relTombstones []RelTombstone, token uint64) error {
+func (ms *Store) deleteNodeWithHistory(nid types.NodeID, prevNodeVersion uint32, nodeTombstone *types.Node, relTombstones []RelTombstone) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -360,7 +316,7 @@ func (ms *Store) deleteNodeWithHistoryRouted(nid types.NodeID, prevNodeVersion u
 	indexpkg.RemoveNodeFromVectorIndexes(ms.vectorIndexes, n, rawID)
 	delete(ms.nodes, nid)
 	ms.nodeValidEnds.NoteCurrentDelete(int64(nid))
-	return ms.logNodeDeleteWithHistoryRoutedLocked(nid.SnowflakeID(), nodeTombstone, relTombstones, token)
+	return ms.logNodeDeleteWithHistoryLocked(nid.SnowflakeID(), nodeTombstone, relTombstones)
 }
 
 // --- Version history ---
@@ -368,20 +324,10 @@ func (ms *Store) deleteNodeWithHistoryRouted(nid types.NodeID, prevNodeVersion u
 // PutNodeVersion stores a node snapshot at the given version.
 // Deep-copies the node at the store boundary.
 func (ms *Store) PutNodeVersion(nid types.NodeID, version uint32, n *types.Node) error {
-	return ms.putNodeVersionRouted(nid, version, n, 0)
+	return ms.putNodeVersion(nid, version, n)
 }
 
-// PutNodeVersionScoped is PutNodeVersion with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) PutNodeVersionScoped(nid types.NodeID, version uint32, n *types.Node, token uint64) error {
-	if token == 0 {
-		return ms.PutNodeVersion(nid, version, n)
-	}
-	return ms.putNodeVersionRouted(nid, version, n, token)
-}
-
-func (ms *Store) putNodeVersionRouted(nid types.NodeID, version uint32, n *types.Node, token uint64) error {
+func (ms *Store) putNodeVersion(nid types.NodeID, version uint32, n *types.Node) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -400,7 +346,7 @@ func (ms *Store) putNodeVersionRouted(nid types.NodeID, version uint32, n *types
 	ms.extendNodeVersionTemporalLocked(n, nid.SnowflakeID()) // a covered node's envelope holds every row
 	ms.recordNodeLabelMembersLocked(n)                       // a historical version may carry labels the current row dropped
 	ms.bumpNodeBeliefWatermarkLocked(nid, nodeTxFrom(n))     // the cascade's bounded-correction append door
-	return ms.logNodeHistoryVersionRoutedLocked(version, n, token)
+	return ms.logNodeHistoryVersionLocked(version, n)
 }
 
 // GetNodeVersion retrieves a node snapshot at the given version.
@@ -508,20 +454,10 @@ func (ms *Store) NodeHistoryVersionsFrom(nid types.NodeID, startVersion uint32, 
 // TruncateNodeHistory removes all but the N most recent node versions.
 // If keepVersions == 0, all history is cleared.
 func (ms *Store) TruncateNodeHistory(nid types.NodeID, keepVersions int) error {
-	return ms.truncateNodeHistoryRouted(nid, keepVersions, 0)
+	return ms.truncateNodeHistory(nid, keepVersions)
 }
 
-// TruncateNodeHistoryScoped is TruncateNodeHistory with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) TruncateNodeHistoryScoped(nid types.NodeID, keepVersions int, token uint64) error {
-	if token == 0 {
-		return ms.TruncateNodeHistory(nid, keepVersions)
-	}
-	return ms.truncateNodeHistoryRouted(nid, keepVersions, token)
-}
-
-func (ms *Store) truncateNodeHistoryRouted(nid types.NodeID, keepVersions int, token uint64) error {
+func (ms *Store) truncateNodeHistory(nid types.NodeID, keepVersions int) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -547,7 +483,7 @@ func (ms *Store) truncateNodeHistoryRouted(nid types.NodeID, keepVersions int, t
 	if keepVersions == 0 {
 		delete(ms.nodeHistory, nid)
 		ms.histGen.Add(1) // a history row removed (LabelTimeStats cache)
-		return ms.logHistoryTruncateRoutedLocked(storecontract.ChangeNodeHistoryTruncate, nid.SnowflakeID(), false, 0, token)
+		return ms.logHistoryTruncateLocked(storecontract.ChangeNodeHistoryTruncate, nid.SnowflakeID(), false, 0)
 	}
 
 	if len(inner) <= keepVersions {
@@ -565,26 +501,16 @@ func (ms *Store) truncateNodeHistoryRouted(nid types.NodeID, keepVersions int, t
 		delete(inner, v)
 		ms.histGen.Add(1) // a history row removed (LabelTimeStats cache)
 	}
-	return ms.logHistoryTruncateRoutedLocked(storecontract.ChangeNodeHistoryTruncate, nid.SnowflakeID(), false, int64(keepVersions), token)
+	return ms.logHistoryTruncateLocked(storecontract.ChangeNodeHistoryTruncate, nid.SnowflakeID(), false, int64(keepVersions))
 }
 
 // PutRelVersion stores a relationship snapshot at the given version.
 // Deep-copies the relationship at the store boundary.
 func (ms *Store) PutRelVersion(rid types.RelID, version uint32, r *types.Relationship) error {
-	return ms.putRelVersionRouted(rid, version, r, 0)
+	return ms.putRelVersion(rid, version, r)
 }
 
-// PutRelVersionScoped is PutRelVersion with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) PutRelVersionScoped(rid types.RelID, version uint32, r *types.Relationship, token uint64) error {
-	if token == 0 {
-		return ms.PutRelVersion(rid, version, r)
-	}
-	return ms.putRelVersionRouted(rid, version, r, token)
-}
-
-func (ms *Store) putRelVersionRouted(rid types.RelID, version uint32, r *types.Relationship, token uint64) error {
+func (ms *Store) putRelVersion(rid types.RelID, version uint32, r *types.Relationship) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -610,7 +536,7 @@ func (ms *Store) putRelVersionRouted(rid types.RelID, version uint32, r *types.R
 		indexpkg.AddRelToTemporalIndexes(ms.validAxis.Get(), ms.relTypeTemporalIndexes, r, rid.SnowflakeID())
 	}
 	ms.bumpRelBeliefWatermarkLocked(rid, relTxFrom(r)) // the cascade's bounded-correction append door
-	return ms.logRelHistoryVersionRoutedLocked(version, r, token)
+	return ms.logRelHistoryVersionLocked(version, r)
 }
 
 // GetRelVersion retrieves a relationship snapshot at the given version.
@@ -717,20 +643,10 @@ func (ms *Store) RelHistoryVersionsFrom(rid types.RelID, startVersion uint32, li
 // TruncateRelHistory removes all but the N most recent relationship versions.
 // If keepVersions == 0, all history is cleared.
 func (ms *Store) TruncateRelHistory(rid types.RelID, keepVersions int) error {
-	return ms.truncateRelHistoryRouted(rid, keepVersions, 0)
+	return ms.truncateRelHistory(rid, keepVersions)
 }
 
-// TruncateRelHistoryScoped is TruncateRelHistory with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) TruncateRelHistoryScoped(rid types.RelID, keepVersions int, token uint64) error {
-	if token == 0 {
-		return ms.TruncateRelHistory(rid, keepVersions)
-	}
-	return ms.truncateRelHistoryRouted(rid, keepVersions, token)
-}
-
-func (ms *Store) truncateRelHistoryRouted(rid types.RelID, keepVersions int, token uint64) error {
+func (ms *Store) truncateRelHistory(rid types.RelID, keepVersions int) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -756,7 +672,7 @@ func (ms *Store) truncateRelHistoryRouted(rid types.RelID, keepVersions int, tok
 	if keepVersions == 0 {
 		delete(ms.relHistory, rid)
 		ms.histGen.Add(1) // a history row removed (LabelTimeStats cache)
-		return ms.logHistoryTruncateRoutedLocked(storecontract.ChangeRelHistoryTruncate, rid.SnowflakeID(), false, 0, token)
+		return ms.logHistoryTruncateLocked(storecontract.ChangeRelHistoryTruncate, rid.SnowflakeID(), false, 0)
 	}
 
 	if len(inner) <= keepVersions {
@@ -773,26 +689,16 @@ func (ms *Store) truncateRelHistoryRouted(rid types.RelID, keepVersions int, tok
 		delete(inner, v)
 		ms.histGen.Add(1) // a history row removed (LabelTimeStats cache)
 	}
-	return ms.logHistoryTruncateRoutedLocked(storecontract.ChangeRelHistoryTruncate, rid.SnowflakeID(), false, int64(keepVersions), token)
+	return ms.logHistoryTruncateLocked(storecontract.ChangeRelHistoryTruncate, rid.SnowflakeID(), false, int64(keepVersions))
 }
 
 // ReplaceNodeWithHistory atomically replaces a node and writes a version history entry.
 // Both writes happen under a single lock acquisition — no interleaving possible.
 func (ms *Store) ReplaceNodeWithHistory(current *types.Node, prevVersion uint32, prevState *types.Node) error {
-	return ms.replaceNodeWithHistoryRouted(current, prevVersion, prevState, 0)
+	return ms.replaceNodeWithHistory(current, prevVersion, prevState)
 }
 
-// ReplaceNodeWithHistoryScoped is ReplaceNodeWithHistory with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) ReplaceNodeWithHistoryScoped(current *types.Node, prevVersion uint32, prevState *types.Node, token uint64) error {
-	if token == 0 {
-		return ms.ReplaceNodeWithHistory(current, prevVersion, prevState)
-	}
-	return ms.replaceNodeWithHistoryRouted(current, prevVersion, prevState, token)
-}
-
-func (ms *Store) replaceNodeWithHistoryRouted(current *types.Node, prevVersion uint32, prevState *types.Node, token uint64) error {
+func (ms *Store) replaceNodeWithHistory(current *types.Node, prevVersion uint32, prevState *types.Node) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -851,26 +757,16 @@ func (ms *Store) replaceNodeWithHistoryRouted(current *types.Node, prevVersion u
 	if err := indexpkg.AddPreparedNodeToVectorIndexes(vectorUpdates, rawID); err != nil {
 		return err
 	}
-	return ms.logNodePutRoutedLocked(current, true, token)
+	return ms.logNodePutLocked(current, true)
 }
 
 // ReplaceRelWithHistory atomically replaces a relationship and writes a version history entry.
 // Both writes happen under a single lock acquisition — no interleaving possible.
 func (ms *Store) ReplaceRelWithHistory(current *types.Relationship, prevVersion uint32, prevState *types.Relationship) error {
-	return ms.replaceRelWithHistoryRouted(current, prevVersion, prevState, 0)
+	return ms.replaceRelWithHistory(current, prevVersion, prevState)
 }
 
-// ReplaceRelWithHistoryScoped is ReplaceRelWithHistory with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) ReplaceRelWithHistoryScoped(current *types.Relationship, prevVersion uint32, prevState *types.Relationship, token uint64) error {
-	if token == 0 {
-		return ms.ReplaceRelWithHistory(current, prevVersion, prevState)
-	}
-	return ms.replaceRelWithHistoryRouted(current, prevVersion, prevState, token)
-}
-
-func (ms *Store) replaceRelWithHistoryRouted(current *types.Relationship, prevVersion uint32, prevState *types.Relationship, token uint64) error {
+func (ms *Store) replaceRelWithHistory(current *types.Relationship, prevVersion uint32, prevState *types.Relationship) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -930,7 +826,7 @@ func (ms *Store) replaceRelWithHistoryRouted(current *types.Relationship, prevVe
 	ms.adjustRelPropertyTypeClassCounts(current, 1)
 	ms.adjustRelPropertyKeyCounts(current, 1)
 	ms.addRelToTemporalIndexesLocked(current, id.SnowflakeID())
-	return ms.logRelPutRoutedLocked(current, true, token)
+	return ms.logRelPutLocked(current, true)
 }
 
 // NodeAsOf returns the node version visible at txTime without materializing
@@ -1197,20 +1093,10 @@ func relCopyVisibleAtTxTime(a types.ValidAxis, r *types.Relationship, txTime typ
 // Transaction rollback uses this after restoring the pre-transaction current
 // row, because graph mutation paths append history at the previous Version().
 func (ms *Store) TrimNodeHistoryFrom(nid types.NodeID, minVersion uint32) error {
-	return ms.trimNodeHistoryFromRouted(nid, minVersion, 0)
+	return ms.trimNodeHistoryFrom(nid, minVersion)
 }
 
-// TrimNodeHistoryFromScoped is TrimNodeHistoryFrom with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) TrimNodeHistoryFromScoped(nid types.NodeID, minVersion uint32, token uint64) error {
-	if token == 0 {
-		return ms.TrimNodeHistoryFrom(nid, minVersion)
-	}
-	return ms.trimNodeHistoryFromRouted(nid, minVersion, token)
-}
-
-func (ms *Store) trimNodeHistoryFromRouted(nid types.NodeID, minVersion uint32, token uint64) error {
+func (ms *Store) trimNodeHistoryFrom(nid types.NodeID, minVersion uint32) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -1240,26 +1126,16 @@ func (ms *Store) trimNodeHistoryFromRouted(nid types.NodeID, minVersion uint32, 
 	if !deleted {
 		return nil
 	}
-	return ms.logHistoryTruncateRoutedLocked(storecontract.ChangeNodeHistoryTruncate, nid.SnowflakeID(), true, int64(minVersion), token)
+	return ms.logHistoryTruncateLocked(storecontract.ChangeNodeHistoryTruncate, nid.SnowflakeID(), true, int64(minVersion))
 }
 
 // TrimRelHistoryFrom removes all relationship history entries at or after
 // minVersion. See TrimNodeHistoryFrom for the rollback invariant.
 func (ms *Store) TrimRelHistoryFrom(rid types.RelID, minVersion uint32) error {
-	return ms.trimRelHistoryFromRouted(rid, minVersion, 0)
+	return ms.trimRelHistoryFrom(rid, minVersion)
 }
 
-// TrimRelHistoryFromScoped is TrimRelHistoryFrom with the change-log record routed into the
-// ScopedTxChangeLog buffer named by token; token == 0 is the unscoped form
-// (memorystore_changelog_scoped.go).
-func (ms *Store) TrimRelHistoryFromScoped(rid types.RelID, minVersion uint32, token uint64) error {
-	if token == 0 {
-		return ms.TrimRelHistoryFrom(rid, minVersion)
-	}
-	return ms.trimRelHistoryFromRouted(rid, minVersion, token)
-}
-
-func (ms *Store) trimRelHistoryFromRouted(rid types.RelID, minVersion uint32, token uint64) error {
+func (ms *Store) trimRelHistoryFrom(rid types.RelID, minVersion uint32) error {
 	if ms == nil {
 		return ErrNilStore
 	}
@@ -1289,7 +1165,7 @@ func (ms *Store) trimRelHistoryFromRouted(rid types.RelID, minVersion uint32, to
 	if !deleted {
 		return nil
 	}
-	return ms.logHistoryTruncateRoutedLocked(storecontract.ChangeRelHistoryTruncate, rid.SnowflakeID(), true, int64(minVersion), token)
+	return ms.logHistoryTruncateLocked(storecontract.ChangeRelHistoryTruncate, rid.SnowflakeID(), true, int64(minVersion))
 }
 
 var _ storecontract.TransactionTimeQueryMeteredCapability = (*Store)(nil)

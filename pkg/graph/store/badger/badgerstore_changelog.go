@@ -76,14 +76,6 @@ func (bs *Store) logChangeRaw(tag storecontract.ChangeTag, payload []byte) {
 	}
 	value := storepkg.EncodeChangeValue(tag, payload)
 	bs.wbMu.Lock()
-	if bs.scopeActive {
-		// Per-tx scope open: buffer WITHOUT an LSN (logSeq untouched). LSNs are
-		// minted at CommitLogScope; a rolled-back scope (DiscardLogScope) emits
-		// nothing and burns no LSN. See the scopeLog field doc.
-		bs.scopeLog = append(bs.scopeLog, value)
-		bs.wbMu.Unlock()
-		return
-	}
 	lsn := bs.nextLSN()
 	bs.appendLogLocked(lsn, value)
 	bs.wbMu.Unlock()
@@ -173,9 +165,9 @@ func (bs *Store) nodeDeleteWithHistoryPayload(id snowflake.ID, nodeTombstone *ty
 	return bs.checkedPayload(storepkg.NodeDeleteWithHistoryPayload(id, nodeTombstone, relTombstones))
 }
 
-// logCascadeNodeDeleteRouted is logCascadeNodeDelete's token-aware sibling —
+// logCascadeNodeDelete is logCascadeNodeDelete's token-aware sibling —
 // see logChangeRoutedRaw's routing rule.
-func (bs *Store) logCascadeNodeDeleteRouted(id snowflake.ID, deleted []RelDeleteInfo, token uint64) error {
+func (bs *Store) logCascadeNodeDelete(id snowflake.ID, deleted []RelDeleteInfo) error {
 	if !bs.logEnabled.Load() {
 		return nil
 	}
@@ -194,7 +186,8 @@ func (bs *Store) logCascadeNodeDeleteRouted(id snowflake.ID, deleted []RelDelete
 	if err != nil {
 		return err
 	}
-	return bs.logChangeRoutedRaw(storecontract.ChangeNodeDelete, payload, token)
+	bs.logChangeRaw(storecontract.ChangeNodeDelete, payload)
+	return nil
 }
 
 // relDeleteWithHistoryPayload builds a with-history ChangeRelDelete body.
@@ -430,128 +423,6 @@ func maxChangeLogLSN(txn *badgerv4.Txn) uint64 {
 	return 0
 }
 
-// --- store.TxChangeLogScope: per-transaction change-log buffer ---
-//
-// A tx/batch opens a scope (BeginLogScope), brackets each of its mutations with
-// SetLogDivert(true/false) (the core calls these UNDER its exclusive c.mu.Lock,
-// so a concurrent standalone mutation on c.mu.RLock can never see divert active
-// and misroute its record), then CommitLogScope (emit) or DiscardLogScope (drop).
-// Records buffered while diverted carry NO LSN — they get contiguous LSNs minted
-// at commit, so a rolled-back tx burns no LSN and emits nothing.
-
-// BeginLogScope opens the per-tx record buffer. No-op when the change-log is off.
-func (bs *Store) BeginLogScope() error {
-	if !bs.logEnabled.Load() {
-		return nil
-	}
-	bs.wbMu.Lock()
-	defer bs.wbMu.Unlock()
-	if bs.scopeLog != nil || bs.scopeActive {
-		return fmt.Errorf("graph: %w: change-log scope already open", storecontract.ErrInvalidStoreMutation)
-	}
-	bs.scopeLog = make([][]byte, 0, 8)
-	return nil
-}
-
-// EnsureLogScope opens the per-tx record buffer unless one is open already,
-// and leaves an open one, buffered records included, as it is. It is for a
-// caller whose scope hand-off can race its own begin: the tiered store hands a
-// handle it installs while a scope is open (a swapped or moved shard) to that
-// scope, and its BeginLogScope can reach the same handle a moment later, so
-// whichever comes second must not fail with "already open". A caller that
-// wants a second begin refused uses BeginLogScope. No-op when the change-log
-// is off. It reports whether it opened the scope (false: one was open).
-func (bs *Store) EnsureLogScope() (opened bool) {
-	if !bs.logEnabled.Load() {
-		return false
-	}
-	bs.wbMu.Lock()
-	defer bs.wbMu.Unlock()
-	if bs.scopeLog != nil || bs.scopeActive {
-		return false
-	}
-	bs.scopeLog = make([][]byte, 0, 8)
-	return true
-}
-
-// SetLogDivert toggles record diversion into the open scope buffer for the
-// duration of a single tx mutation. The core calls SetLogDivert(true) after it
-// takes the exclusive c.mu.Lock that guards the mutation and SetLogDivert(false)
-// before releasing it — so the window in which scopeActive is true is exactly the
-// window in which no concurrent standalone (c.mu.RLock) mutation can run.
-//
-// Defensive lazy-begin: turning divert ON for a store that never
-// had BeginLogScope called on it (scopeLog == nil — e.g. a shard a sharded owner
-// brought into an already-open scope by some path other than its own explicit
-// BeginLogScope) lazily allocates the buffer instead of leaving scopeActive true
-// with a nil scopeLog. logChangeRaw/appendOpsLogged already tolerate append to a
-// nil slice, so this is belt-and-braces, not required for the common case — the
-// primary fix for tiered's mid-rotation scope hand-off lives in
-// tiered.rotateHotShardLocked, which calls BeginLogScope explicitly before this
-// method is ever reached for a newly-rotated shard.
-func (bs *Store) SetLogDivert(on bool) {
-	if !bs.logEnabled.Load() {
-		return
-	}
-	bs.wbMu.Lock()
-	if on && bs.scopeLog == nil {
-		bs.scopeLog = make([][]byte, 0, 8)
-	}
-	bs.scopeActive = on
-	bs.wbMu.Unlock()
-}
-
-// CommitLogScope mints contiguous LSNs for the buffered records (newest LSNs at
-// this instant — the tx logically commits now, after every record that committed
-// during its body), appends them to pendingLog, then flushes so they co-commit
-// with the tx's still-pending data + counters + LastLSNKey in one WriteBatch.
-func (bs *Store) CommitLogScope() (uint64, error) {
-	if !bs.logEnabled.Load() {
-		return 0, nil
-	}
-	bs.wbMu.Lock()
-	buffered := bs.scopeLog
-	bs.scopeLog = nil
-	bs.scopeActive = false
-	var maxLSN uint64
-	for _, value := range buffered {
-		lsn := bs.nextLSN()
-		bs.appendLogLocked(lsn, value)
-		maxLSN = lsn // contiguous + monotonic, so the last minted is the max
-	}
-	bs.wbMu.Unlock()
-	if len(buffered) == 0 {
-		return 0, nil
-	}
-	if bs.groupCommit.Load() {
-		// Group-commit window: the records ride EndGroupCommit's single
-		// WriteBatch together with the group's data, counters and watermark.
-		return maxLSN, nil
-	}
-	// Flush so the just-minted records co-commit with the tx's pending data. If a
-	// concurrent flushLoop tick drains pendingLog first, the records still commit
-	// (it drains ALL of pendingLog) and this flush is a no-op — either way the
-	// records ride one WriteBatch with the pending data + counters + watermark.
-	if err := bs.flush(); err != nil {
-		return 0, err
-	}
-	return maxLSN, nil
-}
-
-// DiscardLogScope drops the buffered records (a rolled-back tx emits nothing) and
-// clears the scope. logSeq is never advanced, so no LSN is burned and no gap is
-// left for a tailing replica.
-func (bs *Store) DiscardLogScope() error {
-	if !bs.logEnabled.Load() {
-		return nil
-	}
-	bs.wbMu.Lock()
-	bs.scopeLog = nil
-	bs.scopeActive = false
-	bs.wbMu.Unlock()
-	return nil
-}
-
 // LastCommittedLSN returns the highest durably-committed change-log LSN, or 0
 // when the log is empty. It reads the durable watermark (committed records
 // only) — a record buffered but not yet flushed is intentionally not counted.
@@ -760,4 +631,33 @@ func (bs *Store) changeFeedPage(afterLSN uint64, limit int) ([]storecontract.Cha
 		return nil, err
 	}
 	return recs, nil
+}
+
+// appendOpsLogged buffers ops and their change-log record in one wbMu section, so a flush
+// snapshot holds both or neither; for doors that do not hold idxMu.Lock across the enqueue.
+func (bs *Store) appendOpsLogged(tag storecontract.ChangeTag, payload []byte, ops ...writeOp) {
+	bs.appendOpsLoggedRaising(0, tag, payload, ops...)
+}
+
+// appendOpsLoggedRaising is appendOpsLogged raising the
+// store-level format marker to marker (0: none) in the same wbMu section that
+// appends ops (raiseFormatMarkerPendingLocked).
+func (bs *Store) appendOpsLoggedRaising(marker uint16, tag storecontract.ChangeTag, payload []byte, ops ...writeOp) {
+	bs.wbMu.Lock()
+	ops = bs.noteValidEndPruneLocked(ops)
+	for _, op := range ops {
+		bs.putPendingLocked(op)
+		bs.noteHistoryKey(op)
+		bs.noteValidEndOp(op)
+		bs.noteRelValidOp(op)
+	}
+	bs.raiseFormatMarkerPendingLocked(marker)
+	if !bs.logEnabled.Load() {
+		bs.wbMu.Unlock()
+		return
+	}
+	value := storepkg.EncodeChangeValue(tag, payload)
+	lsn := bs.nextLSN()
+	bs.appendLogLocked(lsn, value)
+	bs.wbMu.Unlock()
 }

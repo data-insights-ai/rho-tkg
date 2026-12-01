@@ -25,7 +25,7 @@ sentinels (`docs/errors.md`). Working rules for contributors are in `docs/CONTRI
        │          Resolve Events Stats Replication   (thin façade, pkg/graph)
        │
   internal/core.Core ── validation, string↔token resolution, temporal resolution, locking,
-       │                version chains, hash chains, rollback, events, change-log scope
+       │                version chains, hash chains, rollback, events
        │
   store.Store ── MandatoryStore + optional *Capability interfaces (pkg/graph/store)
        │
@@ -290,8 +290,8 @@ ADR-0012.
 - **Rotation** opens the next hot shard, saves the catalog, and only then flips the old hot shard to warm.
   Shards older than `ColdAfter` become cold. A newly demoted disk shard that `HoldsNoRows` proves empty (no entity,
   history, index or change-log key, pending writes included; uniqueness claims alone count as empty, since no reader
-  trusts a claim without its row) closes at once and is sealed no-rows, unless a pin, a move or an open legacy log
-  scope holds it (RH02EMPTY). That cleanup runs on the write path after the rotation committed. A failed probe keeps
+  trusts a claim without its row) closes at once and is sealed no-rows, unless a pin or a move holds it
+  (RH02EMPTY). That cleanup runs on the write path after the rotation committed. A failed probe keeps
   the handle and fails no write. A failed close detaches the handle (a half-closed handle is never kept) and sets the
   background-error fence, as every close of an installed shard handle does (`closeStoreLocked`: the idle close, the cap
   pass, the check-in close, the writable upgrade, this close, the handle sweep, `MoveShard` and the idle mover, the
@@ -354,7 +354,7 @@ ADR-0012.
 - **The handle sweep** (R3, `handle_sweep.go`) shrinks the handles a rotation leaves: a goroutine started by `New`,
   kicked at the end of each rotation and on the idle tick. It visits only the shards that owe work, a pending set that
   a rotation fills with the old hot shard and the shards it demotes (a cold window shard made open joins it too) and
-  that keeps a shard a pass could not settle (a scope open, a pin past the deadline); a pass costs the work, not the
+  that keeps a shard a pass could not settle (a pin past the deadline); a pass costs the work, not the
   shards the store retains (counted: one shard looked at among 10, 100 or 1,000 retained). It reopens the old hot
   shard, now warm, writable at `WarmMemTableSize` (when set and below `MemTableSize`; `EventShard.hotArena`, set only
   by a hot open, marks the handles owed a reopen), and closes a cold shard's handle unless a cold read or late write
@@ -365,14 +365,11 @@ ADR-0012.
   without the copy: it takes the shard's move gate, waits for its pins to drain outside `ts.mu` (at most 1 s: a
   longer pin makes it give up and drop the gate, the shard retried on the next kick; a shard with pins held is left to
   the end of the pass, so a pin delays only its own shard), closes, reopens and re-applies the store's registries as
-  the gate drops. The reopened handle joins a change-log scope opened meanwhile: `badger.Store.EnsureLogScope` is the
-  begin of that hand-off and of the scope's own fold, so a swap installing between `BeginLogScope`'s flag and its fold
-  gives no double begin (a caller's second begin is still refused). A swap whose reopen fails demotes a warm shard to
+  the gate drops. A swap whose reopen fails demotes a warm shard to
   cold (its next access opens it) and never changes the tier of a shard a rotation promoted meanwhile: that shard gets
   a hot-size handle before the gate drops, or, when even that open fails, the store's sticky fault, and the catalog
   keeps naming it hot. Writers to other shards never wait, the swapping shard's wait one swap (47-61 ms at 5,000 rows
-  a shard, 150-193 ms at 50,000), and the rotation itself does not wait. It skips a shard while a change-log scope
-  is open, stops at `Close` (which waits for it) and does nothing in memory. Day 6 of the measure test at 64 MB hot
+  a shard, 150-193 ms at 50,000), and the rotation itself does not wait. It stops at `Close` (which waits for it) and does nothing in memory. Day 6 of the measure test at 64 MB hot
   and 8 MB warm: 204.5 MB of live heap at 5,000 rows a day and 225.8 MB at 50,000, against 610 before. A crash mid-swap leaves a hot-size WAL that the next writable open
   migrates, or a cleanly closed shard.
 - **A cold shard's derived state** (CRASHFIX, `handle_sweep.go`, `ShardEntry.settled`) is four facts of its catalog

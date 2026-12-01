@@ -277,53 +277,13 @@ func coldGrowOwed(t *testing.T, mutate func(*Config)) *coldGrowFix {
 	return f
 }
 
-// TestColdGrow_ScopePinAndFault (T2): the grow's close is sweepClose with
-// its contract: a change-log scope defers it and loses no record, a pin
-// defers it until released, a fault at the gate leaves the shard pending and
+// TestColdGrow_PinAndFault (T2): the grow's close is sweepClose with
+// its contract: a pin defers it until released, a fault at the gate leaves the shard pending and
 // writable, a writer blocked on the gate lands on the hot-size handle, and a
 // close fault is the store's background error.
-func TestColdGrow_ScopePinAndFault(t *testing.T) {
+func TestColdGrow_PinAndFault(t *testing.T) {
 	testtier.Slow(t)
 	t.Parallel()
-	t.Run("scope", func(t *testing.T) {
-		f := coldGrowOwed(t, func(c *Config) { c.ChangeLog = true })
-		before, err := f.ts.ChangeFeed(0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		base := f.closes()
-		if err := f.ts.BeginLogScope(); err != nil {
-			t.Fatal(err)
-		}
-		f.ts.SetSweepFaultForTest(nil)
-		f.put(t, 1) // the checkout pends the grow
-		f.ts.SweepHandlesForTest()
-		if c := f.closes() - base; c != 0 || f.wal(t) != 2*coldMemTableSize {
-			t.Fatalf("inside the scope: closes +%d, WAL %d; want +0 on the small handle", c, f.wal(t))
-		}
-		if _, err := f.ts.CommitLogScope(); err != nil {
-			t.Fatal(err)
-		}
-		f.ts.SweepHandlesForTest()
-		if c := f.closes() - base; c != 1 {
-			t.Fatalf("after the commit: closes +%d, want +1", c)
-		}
-		after, err := f.ts.ChangeFeed(0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(after) <= len(before) {
-			t.Fatalf("change feed %d records after the scope, %d before: the scope's records are missing", len(after), len(before))
-		}
-		f.put(t, 1)
-		if w := f.wal(t); w != 2*cgHot {
-			t.Fatalf("after the grow: WAL %d, want 2 x %d", w, cgHot)
-		}
-		if again, _ := f.ts.ChangeFeed(0, 0); len(again) < len(after) {
-			t.Fatalf("change feed shrank across the close: %d -> %d", len(after), len(again))
-		}
-		f.rows(t)
-	})
 	t.Run("pin", func(t *testing.T) {
 		f := coldGrowOwed(t, nil)
 		f.ts.SetSweepDrainTimeoutForTest(10 * time.Millisecond)

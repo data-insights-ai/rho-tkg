@@ -112,7 +112,6 @@ func (ts *Store) makeWindowShardLocked(t time.Time) error {
 			ts.sweepPend(es)
 		}
 	}
-	ts.handNewShardToLogScope(store, name)
 	return nil
 }
 

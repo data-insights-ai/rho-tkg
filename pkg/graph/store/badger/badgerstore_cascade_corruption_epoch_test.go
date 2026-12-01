@@ -19,7 +19,7 @@ import (
 // Reproduces the corruption directly (package-internal test): seed
 // bs.nodeIDs with an entry that has NO underlying badger row at all (never
 // written), forcing getNodeLocked to fail exactly like a corrupted/missing
-// row would, and drives cascadeDeleteLocked (the idxMu-locked wrapper)
+// row would, and drives cascadeDelete (it takes idxMu.Lock)
 // straight into the fallback branch.
 func TestCascadeDeleteInner_CorruptionFallback_BumpsNodeEpochSalt(t *testing.T) {
 	testtier.Slow(t)
@@ -37,12 +37,12 @@ func TestCascadeDeleteInner_CorruptionFallback_BumpsNodeEpochSalt(t *testing.T) 
 
 	before := bs.nodeEpochSalt.Load()
 
-	_, corruptErr, fatalErr := bs.cascadeDeleteLocked(nid, cascadeDeletePrefetch{})
+	_, corruptErr, fatalErr := bs.cascadeDelete(nid, cascadeDeletePrefetch{})
 	if fatalErr != nil {
-		t.Fatalf("cascadeDeleteLocked fatal error: %v", fatalErr)
+		t.Fatalf("cascadeDelete fatal error: %v", fatalErr)
 	}
 	if corruptErr == nil {
-		t.Fatal("cascadeDeleteLocked = nil corruption error, want the corrupt-node-data error — test setup did not reach the fallback branch")
+		t.Fatal("cascadeDelete = nil corruption error, want the corrupt-node-data error — test setup did not reach the fallback branch")
 	}
 
 	after := bs.nodeEpochSalt.Load()

@@ -15,19 +15,10 @@ import (
 // Node batch writes + cascade-delete.
 
 func (bs *Store) DeleteNodeCascade(nid types.NodeID) error {
-	return bs.deleteNodeCascadeRouted(nid, 0)
+	return bs.deleteNodeCascade(nid)
 }
 
-// DeleteNodeCascadeScoped is DeleteNodeCascade with the change-log record routed
-// to the ScopedTxChangeLog buffer named by token (0 = unscoped).
-func (bs *Store) DeleteNodeCascadeScoped(nid types.NodeID, token uint64) error {
-	if token == 0 {
-		return bs.DeleteNodeCascade(nid)
-	}
-	return bs.deleteNodeCascadeRouted(nid, token)
-}
-
-func (bs *Store) deleteNodeCascadeRouted(nid types.NodeID, token uint64) error {
+func (bs *Store) deleteNodeCascade(nid types.NodeID) error {
 	if err := bs.checkWritable(); err != nil {
 		return err
 	}
@@ -40,7 +31,7 @@ func (bs *Store) deleteNodeCascadeRouted(nid types.NodeID, token uint64) error {
 	if err != nil {
 		return err
 	}
-	_, corruptErr, err := bs.cascadeDeleteRouted(nid, prefetched, token)
+	_, corruptErr, err := bs.cascadeDelete(nid, prefetched)
 	if err != nil {
 		return err
 	}
@@ -287,15 +278,8 @@ func (bs *Store) cascadeDeleteApply(nid types.NodeID, prefetched cascadeDeletePr
 	return nil
 }
 
-// cascadeDeleteLocked takes idxMu.Lock and delegates to cascadeDeleteInner; the
-// unscoped (token == 0) wrapper over cascadeDeleteRouted.
-func (bs *Store) cascadeDeleteLocked(nid types.NodeID, prefetched cascadeDeletePrefetch) ([]RelDeleteInfo, error, error) {
-	return bs.cascadeDeleteRouted(nid, prefetched, 0)
-}
-
-// cascadeDeleteRouted is cascadeDeleteLocked's token-aware sibling; see
-// logChangeRoutedRaw's routing rule.
-func (bs *Store) cascadeDeleteRouted(nid types.NodeID, prefetched cascadeDeletePrefetch, token uint64) ([]RelDeleteInfo, error, error) {
+// cascadeDelete takes idxMu.Lock, deletes the node with its relationships and logs one record.
+func (bs *Store) cascadeDelete(nid types.NodeID, prefetched cascadeDeletePrefetch) ([]RelDeleteInfo, error, error) {
 	bs.idxMu.Lock()
 	defer bs.idxMu.Unlock()
 	// The cascade's change-log record names every cascaded relationship and is
@@ -307,7 +291,7 @@ func (bs *Store) cascadeDeleteRouted(nid types.NodeID, prefetched cascadeDeleteP
 	// Emit the single ChangeNodeDelete under the same lock as the cascade ops
 	// (cascadeDeleteInner / deleteRelByInfo emit nothing). Skipped on fatalErr.
 	if fatalErr == nil {
-		if logErr := bs.logCascadeNodeDeleteRouted(nid.SnowflakeID(), deleted, token); logErr != nil {
+		if logErr := bs.logCascadeNodeDelete(nid.SnowflakeID(), deleted); logErr != nil {
 			return deleted, corruptErr, logErr
 		}
 	}
