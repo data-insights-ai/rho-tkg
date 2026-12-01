@@ -1,6 +1,7 @@
 package replication_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -47,6 +48,9 @@ func (f *fakeOps) ForEachChange(afterLSN uint64, fn func(store.ChangeRecord) boo
 func (f *fakeOps) LastCommittedLSN() (uint64, error) { return f.lastLSN, f.err }
 
 func (f *fakeOps) ChangeLogActive() bool { return !f.disabled }
+
+func (f *fakeOps) DropChangesThrough(context.Context, uint64) error { return f.err }
+func (f *fakeOps) ChangeLogFloor() (uint64, error)                  { return 0, f.err }
 
 func (f *fakeOps) ApplyChange(rec store.ChangeRecord) error {
 	if f.err != nil {

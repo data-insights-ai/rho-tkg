@@ -116,6 +116,17 @@ func (o *IOOps) ExportSince(w io.Writer, since tkgio.Cursor) error {
 	if since.LSN > to {
 		return fmt.Errorf("graph: export since: %w (cursor LSN %d ahead of current %d)", ErrCursorUnknown, since.LSN, to)
 	}
+	// A cursor below the records a consumer dropped is refused before the header
+	// is written: the delta would lack those records.
+	if c.changeLogDrop != nil {
+		floor, err := c.changeLogDrop.ChangeLogFloor()
+		if err != nil {
+			return fmt.Errorf("graph: export since: %w", err)
+		}
+		if since.LSN < floor {
+			return fmt.Errorf("graph: export since: cursor LSN %d: %w through LSN %d", since.LSN, storepkg.ErrChangesDropped, floor)
+		}
+	}
 	return c.exportSinceLocked(w, since, to, epoch)
 }
 

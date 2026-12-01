@@ -213,6 +213,27 @@ type ChangeLogStatusCapability interface {
 	ChangeLogEnabled() bool
 }
 
+// ChangeLogDropCapability is OPTIONAL. A backend whose change log lives in RAM
+// implements it so a consumer that has read the log through an LSN can drop
+// those records and their memory. Only the memory store implements it; the
+// disk backends keep their log on disk and do not.
+//
+// After DropChangesThrough(n) the records with LSN at or below n are gone;
+// LastCommittedLSN and the records above n are unchanged. A feed read with
+// afterLSN below the floor fails with ErrChangesDropped; a read with afterLSN
+// equal to the floor is the normal feed.
+type ChangeLogDropCapability interface {
+	// DropChangesThrough drops the records with LSN at or below lsn. An lsn above
+	// LastCommittedLSN is refused with ErrInvalidStoreMutation before any effect;
+	// an lsn at or below the floor is a no-op; a store whose log is off refuses
+	// with ErrCapabilityNotSupported.
+	DropChangesThrough(lsn uint64) error
+
+	// ChangeLogFloor returns the highest dropped LSN, or 0 when nothing was
+	// dropped: the log starts after it.
+	ChangeLogFloor() (uint64, error)
+}
+
 // TxChangeLogScope is an optional capability that lets a transaction (or batch)
 // buffer the change-log records its mutations produce, so a ROLLED-BACK tx emits
 // NOTHING to the feed (mirroring the in-memory txEventBuffer for events). It is

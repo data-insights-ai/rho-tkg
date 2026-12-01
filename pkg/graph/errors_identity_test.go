@@ -48,6 +48,7 @@ func TestSentinelAliasesShareIdentity(t *testing.T) {
 		"ExactErasureEscape/graph=store":    {graphpkg.ErrExactErasureRelationshipEscape, storepkg.ErrExactErasureRelationshipEscape},
 		"ExactErasureLimit/graph=store":     {graphpkg.ErrExactErasureClosureLimit, storepkg.ErrExactErasureClosureLimit},
 		"ExactErasureLog/graph=store":       {graphpkg.ErrExactErasureChangeLogRetained, storepkg.ErrExactErasureChangeLogRetained},
+		"ChangesDropped/graph=store":        {graphpkg.ErrChangesDropped, storepkg.ErrChangesDropped},
 
 		// tiered re-exports of the same store sentinels — a third surface
 		// that must share the same identity, not merely the same message.

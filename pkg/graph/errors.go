@@ -25,6 +25,11 @@ import (
 // the wrapping message is diagnostic only.
 var ErrCapabilityNotSupported = storepkg.ErrCapabilityNotSupported
 
+// ErrChangesDropped is returned by a change-feed read (ChangeFeed,
+// ForEachChange, Watch, ExportSince) whose start lies below the records a
+// consumer dropped with Replication().DropChangesThrough.
+var ErrChangesDropped = storepkg.ErrChangesDropped
+
 // ErrPrimaryRegistryStale (RETRYABLE) and ErrRegistryDiverged (FATAL) classify
 // a replica token-refetch failure during ApplyChange/ApplyChanges: stale means
 // the primary's registry snapshot has not yet caught up to the record (pause and

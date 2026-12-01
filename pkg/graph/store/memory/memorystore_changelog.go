@@ -187,7 +187,8 @@ func (ms *Store) ChangeLogEnabled() bool {
 
 // snapshotChangesLocked copies the records with LSN > afterLSN (up to limit;
 // <=0 = all). The caller holds at least an RLock. Payloads are copied so the
-// returned records never alias the stored log.
+// returned records never alias the stored log. An afterLSN below the dropped
+// floor fails with ErrChangesDropped: the records it asks for are gone.
 //
 // changeLog is append-only with strictly ascending LSN (logChangeLocked and
 // CommitLogScope both mint LSN via ms.logSeq++ immediately before appending),
@@ -196,7 +197,10 @@ func (ms *Store) ChangeLogEnabled() bool {
 // log size) per call regardless of afterLSN, making small-limit polling (the
 // normal ChangeFeed/replication consumption pattern) O(n^2) to fully drain a
 // log of size n.
-func (ms *Store) snapshotChangesLocked(afterLSN uint64, limit int) []storecontract.ChangeRecord {
+func (ms *Store) snapshotChangesLocked(afterLSN uint64, limit int) ([]storecontract.ChangeRecord, error) {
+	if afterLSN < ms.logFloor {
+		return nil, fmt.Errorf("graph: change feed after LSN %d: %w through LSN %d", afterLSN, storecontract.ErrChangesDropped, ms.logFloor)
+	}
 	start := sort.Search(len(ms.changeLog), func(i int) bool {
 		return ms.changeLog[i].LSN > afterLSN
 	})
@@ -205,13 +209,13 @@ func (ms *Store) snapshotChangesLocked(afterLSN uint64, limit int) []storecontra
 		remaining = remaining[:limit]
 	}
 	if len(remaining) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make([]storecontract.ChangeRecord, len(remaining))
 	for i, rec := range remaining {
 		out[i] = storecontract.ChangeRecord{LSN: rec.LSN, Tag: rec.Tag, Payload: append([]byte(nil), rec.Payload...)}
 	}
-	return out
+	return out, nil
 }
 
 // ChangeFeed returns up to limit records with LSN > afterLSN in ascending order.
@@ -225,7 +229,7 @@ func (ms *Store) ChangeFeed(afterLSN uint64, limit int) ([]storecontract.ChangeR
 	if err := ms.checkOpenLocked(); err != nil {
 		return nil, err
 	}
-	return ms.snapshotChangesLocked(afterLSN, limit), nil
+	return ms.snapshotChangesLocked(afterLSN, limit)
 }
 
 // ForEachChange streams records with LSN > afterLSN in ascending order. The
@@ -243,8 +247,11 @@ func (ms *Store) ForEachChange(afterLSN uint64, fn func(storecontract.ChangeReco
 		ms.mu.RUnlock()
 		return err
 	}
-	snapshot := ms.snapshotChangesLocked(afterLSN, 0)
+	snapshot, err := ms.snapshotChangesLocked(afterLSN, 0)
 	ms.mu.RUnlock()
+	if err != nil {
+		return err
+	}
 
 	for _, rec := range snapshot {
 		if !fn(rec) {
@@ -252,4 +259,51 @@ func (ms *Store) ForEachChange(afterLSN uint64, fn func(storecontract.ChangeReco
 		}
 	}
 	return nil
+}
+
+// DropChangesThrough drops the change-log records with LSN at or below lsn
+// (store.ChangeLogDropCapability). The dropped slots are zeroed so the slice's
+// dead prefix keeps no payload alive; the next growth of the slice leaves the
+// prefix behind. The work is a binary search plus the records dropped.
+func (ms *Store) DropChangesThrough(lsn uint64) error {
+	if ms == nil {
+		return ErrNilStore
+	}
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if err := ms.checkOpenLocked(); err != nil {
+		return err
+	}
+	if !ms.logEnabled {
+		return fmt.Errorf("graph: drop changes: %w (no change-log)", storecontract.ErrCapabilityNotSupported)
+	}
+	if lsn > ms.logSeq {
+		return fmt.Errorf("graph: %w: drop changes through LSN %d above the last committed LSN %d", ErrInvalidStoreMutation, lsn, ms.logSeq)
+	}
+	if lsn <= ms.logFloor {
+		return nil
+	}
+	n := sort.Search(len(ms.changeLog), func(i int) bool {
+		return ms.changeLog[i].LSN > lsn
+	})
+	clear(ms.changeLog[:n])
+	ms.changeLog = ms.changeLog[n:]
+	ms.logFloor = lsn
+	return nil
+}
+
+// ChangeLogFloor returns the highest dropped LSN, 0 when nothing was dropped.
+func (ms *Store) ChangeLogFloor() (uint64, error) {
+	if ms == nil {
+		return 0, ErrNilStore
+	}
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+	if err := ms.checkOpenLocked(); err != nil {
+		return 0, err
+	}
+	if !ms.logEnabled {
+		return 0, fmt.Errorf("graph: change-log floor: %w (no change-log)", storecontract.ErrCapabilityNotSupported)
+	}
+	return ms.logFloor, nil
 }

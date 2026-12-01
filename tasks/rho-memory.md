@@ -341,3 +341,65 @@ In ai-soc: `TestStoreLayoutMatchesTheAgreedTable` asserts the store's configurat
 #### Open points
 
 - Needs the maintainer with ai-soc and Sigma.
+
+### RHO-1014 A consumer drops the part of the memory store's change log it has read
+
+- area: RHO
+- kind: perf
+- provides: MEM
+- state: review
+- release: next
+- owner: the coordinating session
+- depends: -
+- blocks: -
+- links: branch `changelog-drop-read`
+
+#### Goal
+
+ai-soc's small program keeps its graph in the memory store with the change log on and follows the log with
+`Replication().Watch`. On a whole run of a production-sized slice, the log's records held 39 % of the live heap
+after GC, all of them already read. The log's RAM follows the unread part, not the whole run.
+
+#### Current state
+
+- Built on branch `changelog-drop-read`; waits for ai-soc's reasoner to call the door after each evaluated batch.
+- Before this item the memory log was an append-only slice (`store/memory/memorystore_changelog.go` `logChangeLocked`,
+  `CommitLogScope`; `memorystore_changelog_scoped.go` `CommitScopedLog`); nothing shortens it except `Clear`.
+- `ForEachChange` copies every record after the cursor, payloads included, before its first callback
+  (`snapshotChangesLocked` with limit 0). `Watch` (`replication/watch.go`) pulls through `ForEachChange` from its
+  cursor, so a follower that is behind by k records holds a copy of those k records for one pull: a transient
+  second copy of the unread part, not of the read part. Not in this item's way; left as it is.
+
+#### Design
+
+- `store.ChangeLogDropCapability` beside `ChangeFeedCapability`: `DropChangesThrough(lsn)` and `ChangeLogFloor()`.
+  Only the memory store implements it; badger, tiered and sharded keep their log on disk and do not, so
+  `g.Replication().DropChangesThrough(ctx, lsn)` and `ChangeLogFloor()` return `ErrCapabilityNotSupported` there.
+- After a drop through n: the records with LSN at or below n are gone; the dropped slots are zeroed so the slice's
+  dead prefix keeps no payload alive, and the next growth of the slice leaves that prefix behind. One call does
+  work in the records it drops plus a binary search. `LastCommittedLSN` and the records above n are unchanged.
+- A read below the floor (`ChangeFeed`, `ForEachChange` with afterLSN below it, `Watch` from an LSN at or below it,
+  `ExportSince` from a cursor below it) fails with `store.ErrChangesDropped`; a read with afterLSN equal to the floor
+  is the normal feed.
+- Refused before any effect: n above `LastCommittedLSN`, a cancelled context, a log that is off
+  (`ErrCapabilityNotSupported`, as `Watch` and `ExportSince` refuse it), a closed store. n at or below the floor is a
+  no-op.
+- Readers of the log after a drop: `snapshotChangesLocked` (via `ChangeFeed`, `ForEachChange`, `Watch`) refuses
+  below the floor; `ExportSince` refuses below the floor before it writes its header; full `Export`,
+  `Watermark` and `RegistrySnapshot` read only `LastCommittedLSN`, unchanged; `Clear` empties the log and appends
+  its marker as before and leaves the floor; `ExactErase` refuses on any store with the log on, unchanged; replica
+  apply writes a replica's own store and reads no log.
+
+#### Test
+
+In `store/memory/memorystore_changelog_drop_test.go`: `TestDropChangesThroughKeepsTheFeedAbove`,
+`TestDropChangesThroughFreesDroppedPayloads`, `TestReadBelowDroppedFloorFails`,
+`TestDropChangesThroughRefusesBeforeAnyEffect`, `TestDropChangesThroughConcurrentWithWriter` (also with `-race`)
+and `TestDroppedLogFollowsTheUnreadPart` (10 times the records with a consumer that follows and drops: the
+records and slots the log holds at the end are at most 1.2 times those of the short run). In `pkg/graph`:
+`TestReplicationDropChangesThrough` (the door, `Watch` and `ExportSince` below the floor) and
+`TestReplicationDropRefusedOnDiskStores` (badger and tiered).
+
+#### Open points
+
+- ai-soc's reasoner calls the door after each batch it has evaluated; that change is ai-soc's.
