@@ -754,9 +754,9 @@ In ai-soc first: the backfill of RHO-13's busy key; asserts rows examined at mos
 - release: next
 - owner: René
 - depends: -
-- blocks: ai-soc's rule evaluation from a changed edge (branch `mvp-graph-structure`, `aisoc/cmd/mvpgraph`)
-- links: branch `node-edges-by-time`; the disk design on branch `node-edges-by-time-disk`; ai-soc's red test
-  `TestOneMoreEdgeCostsTheSameAtALongNode`
+- blocks: ai-soc's rule evaluation from a changed edge (ai-soc-MVP, branch `mvp-new-rho`, `cmd/aisoc-mvp`)
+- links: branches `node-edges-by-time` and `node-edges-by-time-disk`, merged into `dev`; ai-soc-MVP's tests
+  `TestOneMoreEdgeCostsTheSameAtALongNode` and `TestADiskStoreFindsWhatMemoryFinds`
 - rho/sigma: CPU: a typed read at a node costs the rows it returns, not the node's degree. Memory: 24 B per
   adjacency entry instead of 8 B (a node of at most 64 relationships) or about 34 B (a larger one).
 
@@ -767,6 +767,16 @@ relationship of a type before an instant, the next one after it, those in a span
 must be the same at a node of 10 and of 1,000,000 relationships.
 
 #### Current state
+
+**1 Dec.** rho's steps 1, 4 and 5 of the disk design are built and merged into `dev`. ai-soc's steps 2, 3 and 6 are
+built on ai-soc-MVP's local branch `mvp-new-rho`: `aisoc-mvp -store` keeps its graph on the tiered store with
+`AdjacencyByValidStart`, and every example set gives the memory store's findings. Measured there
+(`AI-SOC-MVP-new-understanding.md` §10 in ai-soc-MVP): on the 12-day cut the live heap is 376 MB on the tiered store,
+571 MB on one badger store and 1,525 MB in memory; the full masked data of two days (62.5 million lines) ran on one
+badger store in 189 min with 2.5 GB live. Open: on the tiered store that run slowed from 4,950 to about 2,000 lines
+a second within 3.5 hours and was stopped; the cause is not traced (the reference shard holds every node and every
+lasting relationship). The item stays `building` until that is answered and ai-soc's production path runs on it.
+
 
 Read at v4.107.24 (f88faa8f).
 - The memory store keeps one set of relationship IDs per node and direction, unordered and without the type
