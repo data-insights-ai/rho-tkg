@@ -44,7 +44,7 @@ func (n *NodeOps) AddLabel(ctx context.Context, id types.NodeID, label string) e
 // Callers must hold c.mu.RLock (standalone) or c.mu.Lock (tx/batch).
 // Returns mutated=false if the node already has the label.
 func (c *Core) addNodeLabelInternal(ctx context.Context, id types.NodeID, label string) (bool, error) {
-	mutated, err := c.addNodeLabelOneVersion(ctx, id, label)
+	mutated, err := c.addNodeLabelOneVersion(id, label)
 	if errors.Is(err, errLabelPerSegment) {
 		return c.wholeAxisLabelChange(ctx, id, label, true)
 	}
@@ -59,7 +59,7 @@ var errLabelPerSegment = errors.New("graph: label change per valid-time segment"
 // addNodeLabelOneVersion is the one-version label add: one new version from
 // the current row. Under UntimedWholeAxis, on a node whose valid time is not
 // one whole-axis segment, it returns errLabelPerSegment before any check.
-func (c *Core) addNodeLabelOneVersion(ctx context.Context, id types.NodeID, label string) (bool, error) {
+func (c *Core) addNodeLabelOneVersion(id types.NodeID, label string) (bool, error) {
 	if err := c.validateName(label); err != nil {
 		return false, err
 	}
@@ -224,7 +224,7 @@ func (n *NodeOps) RemoveLabel(ctx context.Context, id types.NodeID, label string
 // removeNodeLabelInternal is the lock-free implementation of RemoveNodeLabel.
 // Callers must hold c.mu.RLock (standalone) or c.mu.Lock (tx/batch).
 func (c *Core) removeNodeLabelInternal(ctx context.Context, id types.NodeID, label string) error {
-	err := c.removeNodeLabelOneVersion(ctx, id, label)
+	err := c.removeNodeLabelOneVersion(id, label)
 	if errors.Is(err, errLabelPerSegment) {
 		_, err = c.wholeAxisLabelChange(ctx, id, label, false)
 	}
@@ -233,7 +233,7 @@ func (c *Core) removeNodeLabelInternal(ctx context.Context, id types.NodeID, lab
 
 // removeNodeLabelOneVersion is the one-version label removal (see
 // addNodeLabelOneVersion).
-func (c *Core) removeNodeLabelOneVersion(ctx context.Context, id types.NodeID, label string) error {
+func (c *Core) removeNodeLabelOneVersion(id types.NodeID, label string) error {
 	if err := c.validateName(label); err != nil {
 		return err
 	}

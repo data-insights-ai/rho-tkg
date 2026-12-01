@@ -247,7 +247,7 @@ func (c *Core) putRelationshipEndpointHashWrite(r *types.Relationship) (fromHash
 // either a clean success (err == nil) or a partial-live outcome (the write
 // landed but post-write cleanup/registry persistence failed; err != nil).
 // Callers must count the create and surface the row whenever rel != nil.
-func (c *Core) createRelWithTypeRollback(ctx context.Context, typeName string, mode relPersistMode, build func(typeToken uint16) (*types.Relationship, *types.RelIntegrity, error)) (*types.Relationship, error) {
+func (c *Core) createRelWithTypeRollback(typeName string, mode relPersistMode, build func(typeToken uint16) (*types.Relationship, *types.RelIntegrity, error)) (*types.Relationship, error) {
 	typeToken, relTypeSnapshot, allocatedRelType, err := c.getOrCreateRelTypeWithSnapshot(typeName)
 	if err != nil {
 		return nil, fmt.Errorf("graph: relationship type: %w", err)
