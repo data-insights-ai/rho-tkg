@@ -42,11 +42,20 @@ func (r *ftRandom) addNode(n types.NodeID) {
 	r.mu.Unlock()
 }
 
+// ftOpDays and ftOpFarDay are the days an operation writes: one of the first ftOpDays, or ftOpFarDay.
+const (
+	ftOpDays   = 5
+	ftOpFarDay = 60
+)
+
+// ftOpCreates is the most entities one operation creates: a node or a relationship.
+const ftOpCreates = 1
+
 // op runs one random mutation; an error (an entity another writer deleted) is the caller's to ignore.
 func (r *ftRandom) op(rng *rand.Rand, a ftAPI, inTx bool) error {
-	d := rng.Intn(5)
+	d := rng.Intn(ftOpDays)
 	if rng.Intn(5) == 0 {
-		d = 60
+		d = ftOpFarDay
 	}
 	switch k := rng.Intn(12); {
 	case k < 1:

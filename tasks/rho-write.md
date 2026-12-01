@@ -257,16 +257,16 @@ never stops a holder of a pin) left open are each shown by a run or closed.
   after its 2 s bound, which the test counted as a failure) and `TestTieredSoakBesideMovers/seed=2` (a transaction
   waited 5 s behind moves slowed by fsync); the stack showed the mover in an fsync and everything else waiting on it,
   not a deadlock. The tiered hang tests' watchdog (`pwWatch`) now counts instead of timing a step: an actor that is
-  not a mover fails when more than 20 mover calls return since its last finished step, a mover when it is refused
-  (`tiered.ErrShardPinned`, tried again) more than 20 times in a row, and any single call that runs 60 s; once the
-  actors stop, each moved day must move on its first call (a pin left behind). `TestPinWaitWatchdog` shows each rule
-  on stand-in actors. Its first run (load 8 on 32 cores) was red in `TestTieredSoakBesideMovers/seed=2`: a
-  transaction finished no step while 21 mover calls returned, its rollback in an fsync, not a hang. A rollback trims
-  the history of each entity it created over every day's shard (`GraphTx.Rollback`, `removeCreatedNodeHistory`), so
-  one transaction may wait for a move per created entity and day, more than the 20 assumed; that bound is open. The
-  green runs' widest gaps: 13 mover calls (a transaction), 1 (a history reader); longest call 1.7 s. Open: the 20 and
-  the 60 s are estimates until a loaded run logs its margins (largest count gap, longest call, logged per run); a move
-  that became slower is not these tests' claim and needs its own item.
+  not a mover fails when more mover calls return since its last finished step than its allowance (20, a write that
+  waits for each day it touches), a mover when it is refused (`tiered.ErrShardPinned`, tried again) more than 20 times
+  in a row, and any single call that runs 60 s; once the actors stop, each moved day must move on its first call (a
+  pin left behind). A rollback trims the history of each entity it created on every day written since the
+  transaction began (`GraphTx.Rollback`, `ScopeCreatedSince`), so the soak's transactions are allowed operations ×
+  entities an operation creates × days + operations = 10 × 1 × 6 + 10 = 70 calls; with 20 a seed went red at 21.
+  `TestPinWaitWatchdog` shows each rule on stand-in actors. Green runs at load 6 to 7 on 32 cores: transactions at
+  most 12 and 10 of 70, every other actor at most 6 of 20; longest call 2.2 s. Open: the counts and the 60 s are
+  estimates until a loaded run logs its margins (logged per run); a move that became slower is not these tests'
+  claim and needs its own item.
 - The class table runs its events before or after a unit. Columns where a background actor runs during the unit
   (the mover, the store's own tick, a handle closed in between, a standalone writer, a history reader) are written
   and not run (local evidence of RHO-1015).

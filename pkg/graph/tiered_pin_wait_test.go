@@ -23,8 +23,8 @@ import (
 // Callers of a tiered store beside a shard's mover, its writable upgrade or its idle close: each actor
 // must keep finishing its steps, else the run fails with every goroutine printed.
 
-// pwMoves is how many mover calls may return while an actor finishes no step: a write waits for the
-// move of each day it touches, at most ten operations and a rollback over every day.
+// pwMoves is how many mover calls may return while an actor finishes no step, unless the actor sets its
+// own: a write waits for the move of each day it touches.
 const pwMoves = 20
 
 // pwHang is how long a single call may go without returning, the same for every run.
@@ -40,6 +40,8 @@ type pwActor struct {
 	errs bool
 	// mover marks an actor whose calls are the moves the others may wait for.
 	mover bool
+	// moves is how many mover calls may return while this actor finishes no step; 0 is the run's count.
+	moves int64
 }
 
 // pwRun runs the actors under pwWatch with pwMoves and pwHang.
@@ -81,13 +83,19 @@ func pwWatch(tb testing.TB, actors []pwActor, moves int64, hang time.Duration) b
 			woken <- struct{}{}
 		}
 	}
+	allowed := func(a pwActor) int64 {
+		if a.moves > 0 && !a.mover {
+			return a.moves
+		}
+		return moves
+	}
 	over := func() {
 		for k, st := range sts {
 			if st.ended.Load() {
 				continue
 			}
 			gap := counted(actors[k], st) - st.mark.Load()
-			if gap <= moves {
+			if gap <= allowed(actors[k]) {
 				continue
 			}
 			if actors[k].mover {
@@ -183,10 +191,10 @@ func pwWatch(tb testing.TB, actors []pwActor, moves int64, hang time.Duration) b
 			if e := st.err.Load(); e != nil {
 				tb.Error(e)
 			}
-			fmt.Fprintf(&log, "\n%s: %d steps, at most %d counted calls between two, longest call %v", actors[k].name,
-				st.steps.Load(), st.gap.Load(), time.Duration(st.longest.Load()).Round(time.Millisecond))
+			fmt.Fprintf(&log, "\n%s: %d steps, at most %d of %d counted calls between two, longest call %v", actors[k].name,
+				st.steps.Load(), st.gap.Load(), allowed(actors[k]), time.Duration(st.longest.Load()).Round(time.Millisecond))
 		}
-		tb.Logf("margins of %d calls and %v:%s", moves, hang, log.String())
+		tb.Logf("margins of the counted calls and %v:%s", hang, log.String())
 		return true
 	}
 }
@@ -469,7 +477,7 @@ func TestTieredDeletedHistoryReadBesideWriterOnClosedDay(t *testing.T) {
 // and the follower, a replica from LSN 0 and the reopened store equal the primary.
 func TestTieredSoakBesideMovers(t *testing.T) {
 	testtier.Slow(t)
-	const steps = 60
+	const steps, txOps = 60, 10
 	for seed := int64(1); seed <= 2; seed++ {
 		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
 			t.Parallel()
@@ -498,6 +506,15 @@ func TestTieredSoakBesideMovers(t *testing.T) {
 			vols := []string{"cold", "hot"}
 			txRng, aloneRng := rand.New(rand.NewSource(seed)), rand.New(rand.NewSource(seed+1000))
 			var rolled atomic.Int64
+			// days are the shards a transaction may write: those of the setup and the days ftRandom.op writes.
+			days := map[string]bool{}
+			for _, name := range w.shardNames() {
+				days[name] = true
+			}
+			for d := range ftOpDays {
+				days[ftBase.AddDate(0, 0, d).Format("2006-01-02")] = true
+			}
+			days[ftBase.AddDate(0, 0, ftOpFarDay).Format("2006-01-02")] = true
 			ok := pwRun(t, []pwActor{
 				{name: "mover of every day", mover: true, step: func(i int) error {
 					names := w.shardNames()
@@ -506,10 +523,12 @@ func TestTieredSoakBesideMovers(t *testing.T) {
 					return err
 				}},
 				{name: "follower", errs: true, step: func(int) error { err := pull(); time.Sleep(3 * time.Millisecond); return err }},
-				{name: "transactions", n: steps, errs: true, step: func(int) error {
+				// A rollback waits for a move per created entity and day written since the transaction began,
+				// and each operation for one more: txOps × ftOpCreates × days + txOps.
+				{name: "transactions", n: steps, errs: true, moves: int64(txOps*ftOpCreates*len(days) + txOps), step: func(int) error {
 					roll := txRng.Intn(7) == 0
 					err := w.g.Tx().RunContext(ftCtx, func(tx *graphpkg.GraphTx) error {
-						for n := 1 + txRng.Intn(10); n > 0; n-- {
+						for n := 1 + txRng.Intn(txOps); n > 0; n-- {
 							_ = r.op(txRng, ftTxAPI(tx), true)
 						}
 						if roll {
@@ -590,9 +609,9 @@ func pwWatched(t *testing.T, actors []pwActor, moves int64, hang time.Duration) 
 	}
 }
 
-// TestPinWaitWatchdog: the watchdog fails a run with an actor left behind by the mover's calls, a call
-// that never returns or a move refused in a row, each after a set number of calls or the hang cap, and
-// passes a run whose slow mover lets everyone advance.
+// TestPinWaitWatchdog: the watchdog fails a run with an actor left behind by the mover's calls (the run's
+// count or the actor's own), a call that never returns or a move refused in a row, each after a set number
+// of calls or the hang cap, and passes a run whose slow mover lets everyone advance.
 func TestPinWaitWatchdog(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
@@ -610,6 +629,8 @@ func TestPinWaitWatchdog(t *testing.T) {
 			time.Minute, "reader finished no step while 4 mover calls returned"},
 		{"a reader left behind by a slow mover", []pwActor{{name: "reader", n: 1, step: blocked}, moverEvery(50 * time.Millisecond)},
 			time.Minute, "reader finished no step while 4 mover calls returned"},
+		{"a reader with its own count of 6", []pwActor{{name: "reader", n: 1, moves: 6, step: blocked}, moverEvery(0)},
+			time.Minute, "reader finished no step while 7 mover calls returned"},
 		{"a call that never returns", []pwActor{{name: "writer", n: 1, step: blocked}},
 			50 * time.Millisecond, "writer: a call has not returned for 50ms"},
 		{"a move refused for ever", []pwActor{{name: "mover", n: 1, mover: true, errs: true, step: func(int) error {

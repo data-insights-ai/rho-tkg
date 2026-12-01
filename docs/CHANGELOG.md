@@ -9,7 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - **The tiered hang tests count moves instead of timing a step** — a move refused after its bound is tried again, an
-  actor fails when 20 mover calls return without a step of its own, a call when it runs 60 s, and a pin left after
+  actor fails when more mover calls return than its allowance (20, a rolling-back transaction's from its operations
+  and days) without a step of its own, a call when it runs 60 s, and a pin left after
   the run when the next move is refused; the refusal is exported as `tiered.ErrShardPinned`.
 
 ## [4.107.27] - 2026-12-01
