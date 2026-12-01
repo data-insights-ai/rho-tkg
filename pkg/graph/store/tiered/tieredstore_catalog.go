@@ -379,7 +379,7 @@ func (ts *Store) restorePromotionVolume() error {
 	if !ok || entry.Volume == "" { // the catalog's hot volume
 		return nil
 	}
-	return ts.moveShard(context.Background(), name, "", ts.dataDir)
+	return ts.moveShard(context.Background(), name, "", ts.dataDir, 0)
 }
 
 // --- Registry file integration ---

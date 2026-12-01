@@ -492,10 +492,10 @@ func TestRotation_MovedWindowWaitsForPinOutsideStoreLock(t *testing.T) {
 	go func() { done <- f.ts.checkRotation() }()
 	select {
 	case <-gated:
+		t.Fatal("the move closed its gate over a pin")
 	case err := <-done:
-		t.Fatalf("rotation before move gate: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("rotation never reached move gate")
+		t.Fatalf("rotation returned under a pin: %v", err)
+	case <-time.After(200 * time.Millisecond):
 	}
 	// An existing reader can still acquire ts.mu and read its pinned handle.
 	read := make(chan error, 1)

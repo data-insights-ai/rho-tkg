@@ -57,6 +57,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A caller of a tiered store no longer waits for ever beside a move, a writable upgrade or the handle sweep
+  (RHO-1016)** — they closed a shard's gate and then waited for its pins, while a holder of a pin asked for the
+  shard again and waited for the gate: a rolled-back transaction that created a node or a relationship, a read of a
+  deleted node's history (also two readers on two days with a mover each), and, with no move, such a read beside a
+  standalone writer on the same cold day. A gate now closes only where the pins allow it, in one step under the
+  shard's lock; a mover waits with the gate open and is refused after 2 s (the idle tick tries again; a promotion's
+  move waits on), the sweep after 1 s, a writable upgrade until the readers are gone, and readers keep a moved
+  shard's source until none holds it. Three readers pinning back to back keep neither a move nor a write out. Tests
+  `TestTieredRollbackBesideMover`, `TestTieredDeletedHistoryReadBesideMover`,
+  `TestTieredDeletedHistoryReadBesideWriterOnClosedDay`, `TestTieredSoakBesideMovers`,
+  `TestMoveBesideSteadyReaderCompletes`, `TestColdUpgradeBesideSteadyReaderCompletes`, and the tiered package's
+  `TestMain` under `RHO_GATE=1`: no caller asks for a pin that waits for one it holds.
 - **A tiered store with a unique key gives a feed a replica applies (RHO-1015)** — the owner index's format marker
   (`unique_owner_index`) is a fact of the store's own files and writes no change record
   (`badger.Store.MetaSetLocalDurableRaising`); a replica skips the record in a log an earlier version wrote, where it

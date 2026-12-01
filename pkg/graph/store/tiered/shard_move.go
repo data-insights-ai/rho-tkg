@@ -24,16 +24,22 @@ import (
 // was, one from it on leaves it on the new volume; the copy the catalog does
 // not name is removed at the next open (removeMoveOrphans).
 
+// moveGateWait bounds a move's wait for the shard's pins; the idle sweep
+// tries a refused move again on a later tick.
+const moveGateWait = 2 * time.Second
+
 // moveChunk is the copy buffer; an all-zero chunk is skipped, so a sparse
 // file stays sparse on the new volume.
 const moveChunk = 1 << 20
 
-// MoveShard moves the event shard name to volume (hot, warm or cold). While
-// it moves, the shard's readers and writers wait (DurableFlush and the listing
-// do not: moveGate); an open shard closes once its pins drain (its close
-// flushes and syncs it), moves, and a warm one reopens from the new volume. A
-// shard already on volume is left alone. ctx, or Close, cancels a move before
-// its catalog save and leaves the shard where it was.
+// MoveShard moves the event shard name to volume (hot, warm or cold). Its gate
+// closes once no pin is held on the shard; while pins are held it waits with
+// the gate open, at most moveGateWait, and then refuses. While it moves, the
+// shard's writers wait and its readers read the source (DurableFlush and the
+// listing do not wait); an open shard closes (its close flushes and syncs it),
+// moves, and a warm one reopens from the new volume. A shard already on volume
+// is left alone. ctx, or Close, cancels a move before its catalog save and
+// leaves the shard where it was.
 func (ts *Store) MoveShard(ctx context.Context, name, volume string) error {
 	if err := ts.checkWritable(); err != nil {
 		return err
@@ -55,13 +61,14 @@ func (ts *Store) MoveShard(ctx context.Context, name, volume string) error {
 	}
 	defer release()
 
-	return ts.moveShard(ctx, name, vol, dstRoot)
+	return ts.moveShard(ctx, name, vol, dstRoot, moveGateWait)
 }
 
 // moveShard is the shared move path for MoveShard and a calendar promotion.
 // The caller owns the sequential lifecycle operation, but no ts.mu lock:
-// pinned readers must be able to finish while the move drains them.
-func (ts *Store) moveShard(ctx context.Context, name, vol, dstRoot string) error {
+// pinned readers must be able to finish while the move waits for them. bound
+// limits that wait (0: none, for a promotion, which a create door runs).
+func (ts *Store) moveShard(ctx context.Context, name, vol, dstRoot string, bound time.Duration) error {
 	ts.mu.RLock()
 	es := ts.eventShards[name]
 	hot := es != nil && es == ts.hotShard
@@ -73,13 +80,15 @@ func (ts *Store) moveShard(ctx context.Context, name, vol, dstRoot string) error
 		return fmt.Errorf("graph: MoveShard: %q is the hot shard, which stays on the hot volume", name)
 	}
 
-	es.shardMu.Lock()
-	es.waitMoveLocked()
-	done := make(chan struct{})
-	es.moveDone = done
-	es.moveReadReady = make(chan struct{})
-	es.moving.Store(true)
-	es.shardMu.Unlock()
+	gate := newGateWait(0, true, true)
+	deadline := time.Now().Add(bound)
+	if bound == 0 {
+		deadline = time.Time{}
+	}
+	if err := es.awaitGate(gate, ts.gateStop(ctx, deadline)); err != nil {
+		return fmt.Errorf("graph: MoveShard: %s: %w", name, err)
+	}
+	done := gate.done
 	defer func() {
 		es.shardMu.Lock()
 		ts.endHandleGateLocked(es, done) // the reopened handle takes a registry set during the move
@@ -117,9 +126,9 @@ func (ts *Store) moveShard(ctx context.Context, name, vol, dstRoot string) error
 	return err
 }
 
-// closeForMove closes es's store once its pins drain (new checkouts wait on
-// the gate MoveShard set). A cold shard's counts are sealed first, as on its
-// idle close.
+// closeForMove closes es's store. Its gate closed with no pin held, so the
+// only pins it waits for are those of checkoutOpenStoreForRead, which never
+// wait for a gate. A cold shard's counts are sealed first, as on its idle close.
 func (ts *Store) closeForMove(ctx context.Context, es *EventShard) error {
 	for {
 		es.shardMu.Lock()
@@ -170,19 +179,27 @@ func (ts *Store) openMoveRead(es *EventShard) {
 	}
 }
 
-// endMoveRead stops reads from the source of a moving shard: new readers wait
-// for the move again, the ones holding the read-only handle finish, then it
-// closes, so the source can be removed or reopened writable. Idempotent.
+// endMoveRead stops reads from the source of a moving shard: readers keep its
+// read-only handle until none holds it, since a holder may ask for it again;
+// then it is withdrawn, new readers wait for the move, and it closes, so the
+// source can be removed or reopened writable. Idempotent.
 func (ts *Store) endMoveRead(es *EventShard) {
-	es.shardMu.Lock()
-	ro := es.moveRead
-	es.moveRead, es.moveReadReady = nil, nil
-	es.shardMu.Unlock()
-	if ro == nil {
-		return
-	}
-	for es.activeReqs.Load() != 0 {
-		time.Sleep(time.Millisecond)
+	var ro *BadgerStore
+	for {
+		es.shardMu.Lock()
+		if es.moveRead == nil {
+			es.moveReadReady = nil
+			es.shardMu.Unlock()
+			return
+		}
+		if es.activeReqs.Load() == 0 {
+			ro = es.moveRead
+			es.moveRead, es.moveReadReady = nil, nil
+			es.shardMu.Unlock()
+			break
+		}
+		es.shardMu.Unlock()
+		time.Sleep(gatePoll)
 	}
 	if err := ro.Close(); err != nil {
 		slog.Warn("tiered: close a moving shard's read-only handle", "shard", es.name, "err", err)
@@ -196,9 +213,9 @@ func (ts *Store) endMoveRead(es *EventShard) {
 func (es *EventShard) waitMoveForReadLocked() (*BadgerStore, func(), bool) {
 	for es.moveDone != nil {
 		if es.moveRead != nil {
-			es.activeReqs.Add(1)
+			es.pin()
 			es.lastAccess.Store(time.Now().UnixMilli())
-			return es.moveRead, func() { es.activeReqs.Add(-1) }, true
+			return es.moveRead, es.unpin, true
 		}
 		done, ready := es.moveDone, es.moveReadReady
 		es.shardMu.Unlock()

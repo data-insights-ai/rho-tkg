@@ -184,9 +184,9 @@ func TestHandleSweep_DemotedHandleCloses(t *testing.T) {
 }
 
 // TestHandleSweep_PinDefersSwap pins that a checkout held on the shard
-// keeps the swap waiting (gate up, no swap counted) while the pinned old
+// keeps the swap waiting (gate open, no swap counted) while the pinned old
 // handle still answers; after the checkin the swap completes, once. Catches a
-// swap that closes a pinned handle.
+// swap that closes a pinned handle, or closes its gate over a pin.
 func TestHandleSweep_PinDefersSwap(t *testing.T) {
 	testtier.Slow(t)
 	t.Parallel()
@@ -204,7 +204,11 @@ func TestHandleSweep_PinDefersSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	forceRotation(t, ts) // kicks the sweep goroutine, which waits for the pin
-	awaitSweepStep(t, gated, "gated")
+	select {
+	case <-gated:
+		t.Fatal("the sweep closed its gate over a pin")
+	case <-time.After(200 * time.Millisecond):
+	}
 	if swaps, _ := ts.HandleSweepCountsForTest(); swaps != 0 {
 		t.Fatalf("swapped %d times under a pin", swaps)
 	}

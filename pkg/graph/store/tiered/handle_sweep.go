@@ -549,6 +549,12 @@ func (ts *Store) sweepSettle(es *EventShard) (st settleStatus, changed bool) {
 		ts.sweepUnqueue(es, false)
 		return settleNothing, false
 	}
+	if es.activeReqs.Load() != 0 { // a step's gate would stop the holder of a pin
+		if ts.sweepPutBack(es) {
+			return settleWaits, false
+		}
+		return settleGated, false
+	}
 	if err := ts.sweepFaultAt("settle"); err != nil {
 		return settleHeld, false
 	}
@@ -632,7 +638,7 @@ func (ts *Store) settleBuildLocked(es *EventShard) (changed bool, err error) {
 	}
 	done := make(chan struct{})
 	es.moveDone = done
-	es.moving.Store(true)
+	es.moving.Store(true) // es is closed and unpinned (sweepSettle): the gate stops no holder
 	es.shardMu.Unlock()
 
 	store, refused, err := ts.settleOpen(es)
@@ -665,9 +671,7 @@ func (ts *Store) settleBuildLocked(es *EventShard) (changed bool, err error) {
 	}
 	// The gate drops; no handle is installed, so there is no registry to
 	// bring up to date (endHandleGateLocked).
-	es.moveDone = nil
-	es.moving.Store(false)
-	close(done)
+	es.openGateLocked(done)
 	return changed, err
 }
 
@@ -791,9 +795,11 @@ type sweepResult struct {
 }
 
 // sweepShard swaps es's handle when it owes a swap, behind the shard's move
-// gate. A patient visit waits for the pins to drain up to the deadline; the
-// first visit of a pass does not wait: a shard with pins held is reported
-// (pinned) before it takes its gate, and the pass settles the others first.
+// gate, which closes only with no pin held. A patient visit waits for the
+// pins with the gate open up to the deadline, then gives up (the "abandoned"
+// step) and the shard is retried; the first visit of a pass does not wait: a
+// shard with pins held is reported (pinned), and the pass settles the others
+// first.
 func (ts *Store) sweepShard(es *EventShard, patient bool) (res sweepResult) {
 	es.shardMu.Lock()
 	es.waitMoveLocked()
@@ -802,15 +808,24 @@ func (ts *Store) sweepShard(es *EventShard, patient bool) (res sweepResult) {
 		es.shardMu.Unlock()
 		return res
 	}
-	if !patient && es.activeReqs.Load() != 0 {
-		es.shardMu.Unlock()
-		res.pinned = true
-		return res
-	}
-	done := make(chan struct{})
-	es.moveDone = done
-	es.moving.Store(true)
+	gate := newGateWait(0, true, false)
+	gated := es.tryGateLocked(gate)
 	es.shardMu.Unlock()
+	if !gated {
+		if !patient {
+			res.pinned = true
+			return res
+		}
+		if err := es.awaitGate(gate, ts.gateStop(context.Background(), ts.sweepDrainDeadline())); err != nil {
+			if !ts.closing.Load() {
+				slog.Info("tiered: handle sweep: pins did not drain, swap retried later", "shard", es.name, "pins", es.activeReqs.Load())
+				_ = ts.sweepFaultAt("abandoned")
+				res.retry = true
+			}
+			return res
+		}
+	}
+	done := gate.done
 
 	var store *BadgerStore // the reopened handle, installed with the gate's release
 	defer func() {
@@ -1056,12 +1071,102 @@ func (ts *Store) endHandleGateLocked(es *EventShard, done chan struct{}) {
 			s.SetPropertyKeyRegistry(reg)
 		}
 	}
-	es.moveDone = nil
-	es.moving.Store(false)
-	close(done)
+	es.openGateLocked(done)
 	// A settle step that found the gate up left the shard queued and moved on.
 	if _, queued := ts.owedQueued(es); queued {
 		ts.kickHandleSweep()
+	}
+}
+
+// The gate rule: whoever waits for a shard's pins does not, while it waits,
+// stop a holder of a pin. A gate (moveDone) closes only where the pins allow
+// it, the check and the closing one step under shardMu; a caller that finds
+// pins waits with the gate open and looks again.
+
+// gateWait is a caller closing a shard's gate: a move, a writable upgrade or
+// the handle sweep.
+type gateWait struct {
+	pins  int64         // the pins the caller allows: its own
+	holds bool          // a meter's hold counts as a pin
+	done  chan struct{} // the gate, installed as moveDone
+	ready chan struct{} // a move's moveReadReady; nil for the others
+}
+
+func newGateWait(pins int64, holds, move bool) *gateWait {
+	w := &gateWait{pins: pins, holds: holds, done: make(chan struct{})}
+	if move {
+		w.ready = make(chan struct{})
+	}
+	return w
+}
+
+// tryGateLocked closes the gate for w when no gate is closed and the pins
+// allow it. The gate is set before the pins are read, so a lock-free checkout
+// either sees the gate or is counted. Caller holds es.shardMu.
+func (es *EventShard) tryGateLocked(w *gateWait) bool {
+	if es.moveDone != nil {
+		return false
+	}
+	es.moveDone, es.moveReadReady = w.done, w.ready
+	es.moving.Store(true)
+	n := es.activeReqs.Load()
+	if !w.holds {
+		n -= es.holdPins.Load()
+	}
+	if n <= w.pins {
+		return true
+	}
+	es.moveDone, es.moveReadReady = nil, nil
+	es.moving.Store(false)
+	close(w.done) // a checkout that saw the gate tries again
+	w.done = make(chan struct{})
+	return false
+}
+
+// openGateLocked opens the gate done. Caller holds es.shardMu.
+func (es *EventShard) openGateLocked(done chan struct{}) {
+	es.moveDone = nil
+	es.moving.Store(false)
+	close(done)
+}
+
+// gatePoll is how often a caller waiting for pins looks again.
+const gatePoll = time.Millisecond
+
+// awaitGate closes es's gate for w, waiting with the gate open until the pins
+// allow it. stop (nil: never) ends the wait with its error and leaves w
+// without the gate. Caller holds no shardMu.
+func (es *EventShard) awaitGate(w *gateWait, stop func() error) error {
+	for {
+		es.shardMu.Lock()
+		ok := es.tryGateLocked(w)
+		es.shardMu.Unlock()
+		if ok {
+			return nil
+		}
+		if stop != nil {
+			if err := stop(); err != nil {
+				return err
+			}
+		}
+		time.Sleep(gatePoll)
+	}
+}
+
+// errShardPinned ends a wait for a shard's pins that reached its bound.
+var errShardPinned = errors.New("the shard's pins were held past the wait's bound; it is tried again later")
+
+// gateStop is a stop for awaitGate: ctx ends, Close begins, or deadline
+// (zero: none) passes.
+func (ts *Store) gateStop(ctx context.Context, deadline time.Time) func() error {
+	return func() error {
+		if err := ts.moveCancelled(ctx); err != nil {
+			return err
+		}
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			return errShardPinned
+		}
+		return nil
 	}
 }
 

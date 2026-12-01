@@ -373,7 +373,7 @@ type EventShard struct {
 	handle            atomic.Uint32    // kind of store: handleClosed, handleWritable, handleReadOnly (ShardAccessStats; noteHandle)
 	lastAccess        atomic.Int64     // unix ms, idle-close tracking
 	readTransientOpen bool             // shardMu-protected: cold store was opened only for transient read fanout
-	moveDone          chan struct{}    // shardMu-protected: non-nil while MoveShard moves the shard; closed when it ends
+	moveDone          chan struct{}    // shardMu-protected: the shard's gate, non-nil while a move, a writable upgrade or the handle sweep holds it; closed when it opens. It closes only where the pins allow it (tryGateLocked)
 	moving            atomic.Bool      // set with moveDone: the lock-free checkout of an open shard backs off to the gate
 	moveRead          *BadgerStore     // shardMu-protected: while a move copies the shard, a read-only handle on the source that readers pin (MOVEREAD)
 	moveReadReady     chan struct{}    // shardMu-protected: closed once the copy's read-only handle is open; nil outside the copy or when it did not open
@@ -2100,8 +2100,8 @@ func (ts *Store) clearEventShard(es *EventShard) error {
 	defer es.shardMu.Unlock()
 	es.waitMoveLocked()
 
-	es.activeReqs.Add(1)
-	defer es.activeReqs.Add(-1)
+	es.pin()
+	defer es.unpin()
 	for es.activeReqs.Load() > 1 {
 		time.Sleep(time.Millisecond)
 	}

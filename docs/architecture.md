@@ -336,6 +336,17 @@ ADR-0012.
   in flight), a write or a
   checkout that may write reopens it writable (replacing a read-only handle once its readers finish), and at most
   `MaxOpenColdShards` stay open.
+- **Pins and gates.** A pin (`EventShard.activeReqs`) is a caller's count on a shard that keeps its handle open; the
+  idle close, the cap pass, a check-in close and a retention drop leave a pinned shard alone. A gate
+  (`EventShard.moveDone`, `moving`) makes new pins on the shard wait; the mover, a writer that replaces a read-only
+  cold handle with a writable one, and the handle sweep take it. The rule: whoever waits for a shard's pins does not,
+  while it waits, stop a holder of a pin, since many doors ask again for a shard they hold (the history walk, a
+  relationship's endpoints and its day). So a gate closes only where the pins allow it, the check and the closing one
+  step under `shardMu` (`tryGateLocked`); a caller that finds pins waits with the gate open and looks again every
+  millisecond, which three readers pinning the shard back to back do not keep out. A move waits at most 2 s (`MoveShard` and the idle mover; then it is refused and the idle tick tries again; a
+  promotion's move, which a create door runs, waits without bound), the sweep at most 1 s, a writable upgrade until
+  the readers are gone. After a move's copy, readers keep the source's read-only handle until none holds it. A
+  writer to a moving shard still waits for the copy. `Clear` waits for pins under `shardMu` without a gate.
 - **No RAM tier.** `DurableCommit` / `SyncWrites` need every write on a disk with a write-ahead log; RAM is each
   shard's cache (`MemTableSize`, `BlockCacheSize`, `CacheBudgetBytes`).
 - **A writable handle costs its memtable arena whatever the shard's role** (about 1.3 x `MemTableSize` on the Go heap: 83.2 MiB
@@ -362,10 +373,10 @@ ADR-0012.
   handle is left to `IdleTimeout` until it has committed 32 MiB on the small cold memtable (the grow: a writable
   checkout pends it, the close sets `growNext`), so a shard with steady late writes is closed once per small handle,
   not on every kick. A swap is `MoveShard`
-  without the copy: it takes the shard's move gate, waits for its pins to drain outside `ts.mu` (at most 1 s: a
-  longer pin makes it give up and drop the gate, the shard retried on the next kick; a shard with pins held is left to
-  the end of the pass, so a pin delays only its own shard), closes, reopens and re-applies the store's registries as
-  the gate drops. A swap whose reopen fails demotes a warm shard to
+  without the copy: it waits for the shard's pins with the gate open, outside `ts.mu`, and takes the gate once none
+  is held (at most 1 s: a longer pin makes it give up, the shard retried on the next kick; a shard with pins held is
+  left to the end of the pass, so a pin delays only its own shard), closes, reopens and re-applies the store's
+  registries as the gate drops. A swap whose reopen fails demotes a warm shard to
   cold (its next access opens it) and never changes the tier of a shard a rotation promoted meanwhile: that shard gets
   a hot-size handle before the gate drops, or, when even that open fails, the store's sticky fault, and the catalog
   keeps naming it hot. Writers to other shards never wait, the swapping shard's wait one swap (47-61 ms at 5,000 rows
@@ -598,12 +609,13 @@ that test.
   - *The mover* (one, for any event shard and any volume pair; one move per idle-sweep tick, or `tier.API.MoveShard`):
     a closed shard is copied file by file (byte-exact, fsync of files and directory) into
     `<volume>/events/<name>.moving-<nonce>`, renamed, the catalog saved with the new `Volume` (the commit point), then
-    the source removed. An open (warm) shard is first quiesced: a `moving` gate makes its checkouts wait, pins drain,
-    the shard closes (flushing), moves as above and reopens. MOVEREAD: once the shard is closed the mover opens a
+    the source removed. An open (warm) shard is first quiesced: the mover waits for its pins with the gate open and
+    takes the gate once none is held (Pins and gates, above), the shard closes (flushing), moves as above and reopens. MOVEREAD: once the shard is closed the mover opens a
     read-only handle on the source, and every checkout that only reads (`checkoutStoreReadOnly`, the read routings
     `shardForNodeIDRead`, `shardForRelIDReadWithArchive`) pins it instead of waiting; checkouts that may write
     (`checkoutStore`, `checkoutStoreForRead`) still wait. Before the source is removed (after the catalog save) or
-    reopened writable (a stopped move), new reads wait again, the pins drain and the handle closes. A `DurableCommit` group needs no exclusion: the close
+    reopened writable (a stopped move), readers keep the handle until none holds it, then it is withdrawn, new reads
+    wait for the move, and it closes. A `DurableCommit` group needs no exclusion: the close
     syncs the writes it holds, and its `DurableFlush` pins or skips the shard instead of waiting.
     At open, orphans are removed by the catalog's word (`*.moving-*`; a copy on a volume the catalog does not name).
     The mover never fails the store: errors are logged and retried. The reference shard and the archive move only

@@ -322,7 +322,7 @@ The change feed is the graph's own account of its changes. The promise:
 - area: RHO
 - kind: fix
 - provides: CORRECT
-- state: designed; build next
+- state: built on the branch `rho-1015-records-with-rows`; review next
 - release: next
 - owner: the coordinating session
 - depends: -
@@ -337,22 +337,21 @@ holder of a pin on that shard.
 
 #### Current state
 
-- Released (v4.107.25) hangs, with no transaction and no change log needed. A pin is a caller's count on a shard
-  that keeps its handle open; a gate makes new pins on the shard wait. Three places close a shard's gate first and
-  then wait for its pins: the mover (`store/tiered/shard_move.go`, its first wait and its second, for the read-only
-  handle), a writer that makes a read-only handle writable (`tieredstore_lifecycle.go`), and the handle sweep (its
-  wait ends after 1 s). Many doors ask for a second pin on a shard they already hold: the history walk pins the
-  caller's own shard before it compares (`tieredstore_read_history.go`), and the relationship doors pin an
-  endpoint's shard and then the relationship's day. A holder that asks again waits for the gate; the gate's owner
-  waits for the holder.
-- Measured, one process per run, a run fails when no unit finishes for 5 s:
-  - a transaction creates a node and rolls back beside a shard that moves to and fro: 10 of 10 runs hang on
-    v4.107.25, also with the change log off; the same for a created relationship;
-  - a plain read of a deleted node's history beside the mover: 5 of 5;
-  - with no move at all: a reader of a deleted node's history and a standalone writer on the same cold day, the
-    handle closed in between: 5 of 5.
-- A repair at the callers does not close it: with the history walk skipping the caller's shard before it pins it,
-  two readers on two days with two movers still hang 5 of 5.
+- Built. A gate closes only where the pins allow it, in one step under the shard's lock (`tryGateLocked`,
+  `handle_sweep.go`); the mover, the writable upgrade and the handle sweep wait with the gate open (`awaitGate`), the
+  mover at most 2 s (a promotion's move without bound), the sweep at most 1 s; readers keep a moved shard's source
+  until none holds it (`endMoveRead`). The settle step skips a pinned shard.
+- Shown: the five hang cases stall on the base (`TestTieredRollbackBesideMover`,
+  `TestTieredDeletedHistoryReadBesideMover`, `TestTieredDeletedHistoryReadBesideWriterOnClosedDay`) and finish after
+  the change; the soak (`TestTieredSoakBesideMovers`) stalls on the base in one of two seeds and is green after;
+  three readers pinning back to back keep neither a move nor a write out (`TestMoveBesideSteadyReaderCompletes`,
+  `TestColdUpgradeBesideSteadyReaderCompletes`); over the tiered suite no caller asks for a pin that waits for one
+  it holds (the package's `TestMain` under `RHO_GATE=1`).
+- The tests that pinned a gate closed over a pin were changed: `TestHandleSweep_PinDefersSwap`,
+  `TestRotation_MovedWindowWaitsForPinOutsideStoreLock`.
+- Not done, as no result shows it: the history walk skipping the caller's shard before it pins it, and a
+  relationship door asking for an endpoint's shard only when it differs. Their second pins are safe, since a gate
+  never closes over a pin.
 
 #### Design
 
@@ -382,7 +381,10 @@ holder of a pin on that shard.
 #### Open points
 
 - `Clear` waits for pins under the shard's lock without a bound; it sets no gate.
-- A write to a moving shard waits for the copy: 300 commits take about 15 s beside a mover, 0.6 s without.
+- A write to a moving shard waits for the copy: 300 committed transactions on a day whose shard moves all the time
+  take 57.0 to 57.6 s, 50 to 54 ms without the mover (57.3 to 58.6 s and 52 to 54 ms before the change;
+  `go test -tags measure -run TestMeasureCommitsBesideMover ./pkg/graph/`).
+- Readers that hold a shard's pins without a gap keep a move out until its bound; the idle tick tries again.
 
 ### RHO-38 A catalog rollback restores only what its own operation changed
 

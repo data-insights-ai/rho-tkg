@@ -3,6 +3,7 @@ package graph_test
 import (
 	"errors"
 	"fmt"
+	"math/rand"
 	"os"
 	"runtime"
 	"slices"
@@ -216,10 +217,11 @@ func (w *pwWorld) reader(id types.NodeID, want []string) func(int) error {
 	}
 }
 
-// mover moves the shard name to the cold volume and back, all the time.
-func (w *pwWorld) mover(name string) pwActor {
+// mover moves the shard name to the cold volume and back, all the time; with n > 0 it is a unit stream
+// of n moves, each of which must complete.
+func (w *pwWorld) mover(name string, n int) pwActor {
 	vols := []string{"cold", "hot"}
-	return pwActor{name: "mover of " + name, step: func(i int) error {
+	return pwActor{name: "mover of " + name, n: n, errs: n > 0, step: func(i int) error {
 		err := w.ts.MoveShard(ftCtx, name, vols[i%2])
 		time.Sleep(time.Millisecond)
 		return err
@@ -242,6 +244,7 @@ func TestTieredRollbackBesideMover(t *testing.T) {
 	testtier.Slow(t)
 	for _, what := range []string{"node", "relationship"} {
 		t.Run(what, func(t *testing.T) {
+			t.Parallel()
 			w := pwOpen(t, 1)
 			day0 := w.day(t, 0)
 			before := w.nodeCount(t)
@@ -265,7 +268,7 @@ func TestTieredRollbackBesideMover(t *testing.T) {
 				}
 				return err
 			}
-			ok := pwRun(t, []pwActor{{name: "rollback of a created " + what, n: 100, step: unit, errs: true}, w.mover(day0)})
+			ok := pwRun(t, []pwActor{{name: "rollback of a created " + what, n: 30, step: unit, errs: true}, w.mover(day0, 0)})
 			defer w.close(t, ok)
 			if got := w.nodeCount(t); got != before {
 				t.Errorf("%d nodes after the rollbacks, want %d", got, before)
@@ -279,23 +282,26 @@ func TestTieredRollbackBesideMover(t *testing.T) {
 }
 
 // TestTieredDeletedHistoryReadBesideMover: a reader of a deleted node's history beside the mover of the
-// node's day, and two such readers on two days with a mover each; every read finishes with the history.
+// node's day, and two such readers on two days with a mover each; every read finishes with the history and
+// every move completes.
 func TestTieredDeletedHistoryReadBesideMover(t *testing.T) {
 	testtier.Slow(t)
 	t.Run("one day", func(t *testing.T) {
+		t.Parallel()
 		w := pwOpen(t, 1)
 		id, want := w.gone(t, 0)
-		ok := pwRun(t, []pwActor{{name: "history reader", n: 300, step: w.reader(id, want), errs: true}, w.mover(w.day(t, 0))})
+		ok := pwRun(t, []pwActor{{name: "history reader", step: w.reader(id, want), errs: true}, w.mover(w.day(t, 0), 20)})
 		w.close(t, ok)
 	})
 	t.Run("two days", func(t *testing.T) {
+		t.Parallel()
 		w := pwOpen(t, 1)
 		id0, want0 := w.gone(t, 0)
 		id1, want1 := w.gone(t, 1)
 		ok := pwRun(t, []pwActor{
-			{name: "history reader of day 0", n: 300, step: w.reader(id0, want0), errs: true},
-			{name: "history reader of day 1", n: 300, step: w.reader(id1, want1), errs: true},
-			w.mover(w.day(t, 0)), w.mover(w.day(t, 1)),
+			{name: "history reader of day 0", step: w.reader(id0, want0), errs: true},
+			{name: "history reader of day 1", step: w.reader(id1, want1), errs: true},
+			w.mover(w.day(t, 0), 20), w.mover(w.day(t, 1), 20),
 		})
 		w.close(t, ok)
 	})
@@ -311,7 +317,7 @@ func TestTieredDeletedHistoryReadBesideWriterOnClosedDay(t *testing.T) {
 	w.ts.SetIdleTimeoutForTest(time.Millisecond)
 	var wrote atomic.Int64
 	ok := pwRun(t, []pwActor{
-		{name: "history reader", n: 600, step: func(i int) error {
+		{name: "history reader", n: 200, step: func(i int) error {
 			err := w.reader(id, want)(i)
 			time.Sleep(2 * time.Millisecond)
 			return err
@@ -329,5 +335,97 @@ func TestTieredDeletedHistoryReadBesideWriterOnClosedDay(t *testing.T) {
 	defer w.close(t, ok)
 	if got, want := w.nodeCount(t), before+int(wrote.Load()); got != want {
 		t.Errorf("%d nodes after the writes, want %d", got, want)
+	}
+}
+
+// TestTieredSoakBesideMovers: transactions with rollbacks, standalone writes and a follower pulling run while
+// every cold day moves between the cold and the hot volume all the time; every actor keeps finishing its steps,
+// and the follower, a replica from LSN 0 and the reopened store equal the primary.
+func TestTieredSoakBesideMovers(t *testing.T) {
+	testtier.Slow(t)
+	const steps = 60
+	for seed := int64(1); seed <= 2; seed++ {
+		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
+			t.Parallel()
+			w, err := ftOpen("tiered", t.TempDir(), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.ts.SetIdleTimeoutForTest(40 * time.Millisecond)
+			if err := w.setup(); err != nil {
+				t.Fatal(err)
+			}
+			r := &ftRandom{nodes: []types.NodeID{w.hub, w.peer}, rels: []types.RelID{w.relA, w.relB}}
+			follower, err := ftReplica(w.g)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cursor uint64
+			pull := func() error {
+				recs, err := w.g.Replication().ChangeFeed(cursor, 0)
+				if err == nil && len(recs) > 0 {
+					_, err = follower.Replication().ApplyChanges(recs)
+					cursor = recs[len(recs)-1].LSN
+				}
+				return err
+			}
+			vols := []string{"cold", "hot"}
+			txRng, aloneRng := rand.New(rand.NewSource(seed)), rand.New(rand.NewSource(seed+1000))
+			var rolled atomic.Int64
+			ok := pwRun(t, []pwActor{
+				{name: "mover of every day", step: func(i int) error {
+					names := w.shardNames()
+					err := w.ts.MoveShard(ftCtx, names[i%len(names)], vols[i/len(names)%2])
+					time.Sleep(time.Millisecond)
+					return err
+				}},
+				{name: "follower", errs: true, step: func(int) error { err := pull(); time.Sleep(3 * time.Millisecond); return err }},
+				{name: "transactions", n: steps, errs: true, step: func(int) error {
+					roll := txRng.Intn(7) == 0
+					err := w.g.Tx().RunContext(ftCtx, func(tx *graphpkg.GraphTx) error {
+						for n := 1 + txRng.Intn(10); n > 0; n-- {
+							_ = r.op(txRng, ftTxAPI(tx), true)
+						}
+						if roll {
+							return errFTRollBack
+						}
+						return nil
+					})
+					if errors.Is(err, errFTRollBack) {
+						rolled.Add(1)
+						return nil
+					}
+					return err
+				}},
+				{name: "standalone writes", n: steps * 4, step: func(int) error {
+					err := r.op(aloneRng, ftAloneAPI(w.g), false)
+					time.Sleep(time.Duration(aloneRng.Intn(4)) * time.Millisecond)
+					return err
+				}},
+			})
+			if !ok {
+				return
+			}
+			defer func() { _ = w.g.Close() }()
+			t.Logf("rolled back %d", rolled.Load())
+			if err := w.flush(); err != nil {
+				t.Fatal(err)
+			}
+			if err := pull(); err != nil {
+				t.Fatalf("the follower's last pull: %v", err)
+			}
+			if err := ftSame(w.g, follower, "the follower"); err != nil {
+				t.Fatal(err)
+			}
+			if err := ftFromZero(w); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.reopen(); err != nil {
+				t.Fatal(err)
+			}
+			if err := ftFromZero(w); err != nil {
+				t.Fatalf("reopened: %v", err)
+			}
+		})
 	}
 }

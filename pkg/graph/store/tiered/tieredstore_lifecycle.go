@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
@@ -190,29 +191,28 @@ func (es *EventShard) openColdReadOnlyLocked(ts *Store, tally *storecontract.Rea
 }
 
 // openColdWritableLocked makes es's store writable: it opens the closed cold
-// shard, or replaces its read-only handle. A replacement first waits for the
-// handle's readers (the caller's own pins, own, excepted) behind the shard's
-// gate, as a move does, since the writable open needs the directory lock the
-// read-only handle shares. Caller holds es.shardMu, again on return.
+// shard, or replaces its read-only handle. The writable open needs the
+// directory lock the read-only handle shares, so a replacement runs once the
+// handle's readers are gone (the caller's own pins, own, and a meter's hold,
+// which has no read in flight, excepted): it waits for them with the gate
+// open, and closes the gate once they are gone. Caller holds es.shardMu, again
+// on return.
 func (es *EventShard) openColdWritableLocked(ts *Store, own int64) error {
 	if es.store == nil {
 		return es.openColdLocked(ts)
 	}
-	done := make(chan struct{})
-	es.moveDone = done
-	es.moving.Store(true)
-	defer func() {
-		es.moveDone = nil
-		es.moving.Store(false)
-		close(done)
-	}()
-	for es.activeReqs.Load()-es.holdPins.Load() > own { // a meter's hold has no read in flight: it does not block the upgrade
+	if es.activeReqs.Load()-es.holdPins.Load() > own {
+		gate := newGateWait(own, false, false)
 		es.shardMu.Unlock()
-		time.Sleep(time.Millisecond)
+		_ = es.awaitGate(gate, nil)
 		es.shardMu.Lock()
-	}
-	if es.store == nil { // the idle sweep closed it meanwhile
-		return es.openColdLocked(ts)
+		defer es.openGateLocked(gate.done)
+		if es.store == nil { // the idle sweep closed it meanwhile
+			return es.openColdLocked(ts)
+		}
+		if !es.storeRO { // another writer upgraded it meanwhile
+			return nil
+		}
 	}
 	// A failed close detaches and fences (a reader must not pin it).
 	if err := es.closeStoreLocked(ts, "close read-only cold shard"); err != nil {
@@ -360,6 +360,7 @@ func (es *EventShard) clearStoreLocked(ts *Store) {
 // For cold shards: acquires shardMu, opens if nil, increments activeReqs while
 // still holding the lock to prevent TOCTOU race with closeIdleShards.
 func (es *EventShard) checkoutStore(ts *Store) (*BadgerStore, error) {
+	es.askPin(true)
 	if err := ts.backgroundError(); err != nil {
 		return nil, err
 	}
@@ -378,19 +379,19 @@ func (es *EventShard) checkoutStore(ts *Store) (*BadgerStore, error) {
 		// the checkout stamps no access (EVENTCLOCK: a clock read per
 		// checkout); a demoted shard's idle time counts from its last cold
 		// access.
-		es.activeReqs.Add(1)
+		es.pin()
 		// Re-check closed AFTER the increment so a concurrent Close that
 		// observed activeReqs == 0 between our load and our add doesn't
 		// proceed to close the store. If we lost the race, decrement and
 		// surface ErrStoreClosed to the caller.
 		if ts.closed.Load() {
-			es.activeReqs.Add(-1)
+			es.unpin()
 			return nil, ErrStoreClosed
 		}
-		// A move closes the shard once its pins drain: wait for it, then
-		// check out whatever the shard is afterwards (shard_move.go).
+		// A gate is closed: wait for it, then check out whatever the shard
+		// is afterwards (shard_move.go).
 		if es.moving.Load() {
-			es.activeReqs.Add(-1)
+			es.unpin()
 			es.shardMu.Lock()
 			es.waitMoveLocked()
 			es.shardMu.Unlock()
@@ -400,7 +401,7 @@ func (es *EventShard) checkoutStore(ts *Store) (*BadgerStore, error) {
 			es.shardMu.Lock()
 			es.waitMoveLocked()
 			if _, err := es.writableColdLocked(ts, 1, nil); err != nil {
-				es.activeReqs.Add(-1)
+				es.unpin()
 				es.shardMu.Unlock()
 				return nil, err
 			}
@@ -429,9 +430,9 @@ func (es *EventShard) checkoutStore(ts *Store) (*BadgerStore, error) {
 		return nil, err
 	}
 	es.readTransientOpen = false
-	es.activeReqs.Add(1)
+	es.pin()
 	if ts.closed.Load() {
-		es.activeReqs.Add(-1)
+		es.unpin()
 		es.shardMu.Unlock()
 		return nil, ErrStoreClosed
 	}
@@ -498,6 +499,7 @@ func (es *EventShard) checkoutBudgeted(ts *Store, opens *storecontract.ReadTally
 }
 
 func (es *EventShard) pinForRead(ts *Store, readOnly bool, opens *storecontract.ReadTally) (*BadgerStore, func(), error) {
+	es.askPin(!readOnly)
 	noop := func() {}
 	if err := ts.backgroundError(); err != nil {
 		return nil, noop, err
@@ -515,16 +517,16 @@ func (es *EventShard) pinForRead(ts *Store, readOnly bool, opens *storecontract.
 		}
 		// Hot/warm: the open store, pinned as checkoutStore does; a moving
 		// shard takes the locked path, which reads its source.
-		es.activeReqs.Add(1)
+		es.pin()
 		if ts.closed.Load() {
-			es.activeReqs.Add(-1)
+			es.unpin()
 			return nil, noop, ErrStoreClosed
 		}
 		if !es.moving.Load() && es.currentTier() != TierCold {
 			es.countAccess()
 			return es.store, es.checkinStore, nil
 		}
-		es.activeReqs.Add(-1)
+		es.unpin()
 	}
 
 	// A holding meter keeps the cold shards opened for it open until its
@@ -576,9 +578,9 @@ func (es *EventShard) pinForRead(ts *Store, readOnly bool, opens *storecontract.
 		// The saved seal stays; the open handle is the direct answer in memory.
 		es.counts.Store(nil)
 	}
-	es.activeReqs.Add(1)
+	es.pin()
 	if ts.closed.Load() {
-		es.activeReqs.Add(-1)
+		es.unpin()
 		es.shardMu.Unlock()
 		return nil, noop, ErrStoreClosed
 	}
@@ -616,16 +618,16 @@ func (es *EventShard) checkoutOpenStoreForRead(ts *Store) (*BadgerStore, func(),
 		return nil, noop, false, err
 	}
 	if es.currentTier() != TierCold {
-		es.activeReqs.Add(1)
+		es.pin()
 		if ts.closed.Load() {
-			es.activeReqs.Add(-1)
+			es.unpin()
 			return nil, noop, false, ErrStoreClosed
 		}
 		if !es.moving.Load() && es.currentTier() != TierCold {
 			es.countAccess()
 			return es.store, es.checkinStore, true, nil
 		}
-		es.activeReqs.Add(-1) // moving or just demoted: the locked path below
+		es.unpin() // moving or just demoted: the locked path below
 	}
 
 	es.shardMu.Lock()
@@ -637,9 +639,9 @@ func (es *EventShard) checkoutOpenStoreForRead(ts *Store) (*BadgerStore, func(),
 		es.shardMu.Unlock()
 		return nil, noop, false, nil
 	}
-	es.activeReqs.Add(1)
+	es.pin()
 	if ts.closed.Load() {
-		es.activeReqs.Add(-1)
+		es.unpin()
 		es.shardMu.Unlock()
 		return nil, noop, false, ErrStoreClosed
 	}
@@ -652,7 +654,7 @@ func (es *EventShard) checkoutOpenStoreForRead(ts *Store) (*BadgerStore, func(),
 }
 
 func (es *EventShard) checkinReadStore(ts *Store) {
-	es.activeReqs.Add(-1)
+	es.unpin()
 	es.shardMu.Lock()
 	defer es.shardMu.Unlock()
 	if es.store == nil || !es.readTransientOpen || es.activeReqs.Load() != 0 {
@@ -694,7 +696,41 @@ func (es *EventShard) checkinReadStore(ts *Store) {
 // checkinStore decrements activeReqs, signalling that the caller is done
 // using the store returned by checkoutStore.
 func (es *EventShard) checkinStore() {
+	es.unpin()
+}
+
+// pinWatcher sees every pin a caller asks for on an event shard (writable:
+// the checkout may write), takes and drops; a meter's hold is not shown.
+type pinWatcher struct {
+	ask  func(es *EventShard, writable bool)
+	got  func(es *EventShard)
+	drop func(es *EventShard)
+}
+
+// pinWatch is the pinWatcher a test sets; nil otherwise.
+var pinWatch atomic.Pointer[pinWatcher]
+
+// askPin shows a checkout to the pinWatcher.
+func (es *EventShard) askPin(writable bool) {
+	if w := pinWatch.Load(); w != nil {
+		w.ask(es, writable)
+	}
+}
+
+// pin takes a pin.
+func (es *EventShard) pin() {
+	es.activeReqs.Add(1)
+	if w := pinWatch.Load(); w != nil {
+		w.got(es)
+	}
+}
+
+// unpin drops a pin.
+func (es *EventShard) unpin() {
 	es.activeReqs.Add(-1)
+	if w := pinWatch.Load(); w != nil {
+		w.drop(es)
+	}
 }
 
 // checkoutRefShard returns refShard pinned against a concurrent Close.
