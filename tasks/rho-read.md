@@ -755,7 +755,8 @@ In ai-soc first: the backfill of RHO-13's busy key; asserts rows examined at mos
 - owner: René
 - depends: -
 - blocks: ai-soc's rule evaluation from a changed edge (branch `mvp-graph-structure`, `aisoc/cmd/mvpgraph`)
-- links: branch `node-edges-by-time`; ai-soc's red test `TestOneMoreEdgeCostsTheSameAtALongNode`
+- links: branch `node-edges-by-time`; the disk design on branch `node-edges-by-time-disk`; ai-soc's red test
+  `TestOneMoreEdgeCostsTheSameAtALongNode`
 - rho/sigma: CPU: a typed read at a node costs the rows it returns, not the node's degree. Memory: 24 B per
   adjacency entry instead of 8 B (a node of at most 64 relationships) or about 34 B (a larger one).
 
@@ -798,8 +799,229 @@ Read at v4.107.24 (f88faa8f).
   whose start moved is taken out and put in again. Every read by type and the degree by type read the type's
   run instead of the whole set. A store with declared segment types refuses the door (sealed rows are not in
   the adjacency).
-- **Badger and tiered** get the capability when ai-soc's path puts that graph on disk: a key (direction, node,
-  type, start, relationship) for a seek, and on tiered the shards in the order of their valid hull.
+- **Badger and tiered.** State of the disk part: `designed` (30 Nov), in "Design: the disk stores" below.
+
+#### Design: the disk stores
+
+Read at v4.107.25 (265cd47e); steps 1 and 4 are built on branch `node-edges-by-time-disk`, the rest is not. Why now: ai-soc's small program holds its graph in the
+memory store, and a production-sized dataset (12 days, about 270 million lines) does not fit there.
+
+**The result.**
+- Badger keeps each live relationship's two legs a second time, as keys in the order of (direction, node, type,
+  start, relationship), written in the batch of the row. The door seeks there. It works in both adjacency modes;
+  the memory store's ordered adjacency is not reused for badger.
+- Tiered keeps those keys in each shard, and in its global index one small key per (direction, node, type, day
+  of the start, shard): the days on which a node has edges. A read asks the global index which days, then reads
+  only those shards, in order. The sealed valid hull is not used: it cannot bound a read at one node.
+- A store gets the keys at its creation (`Config.AdjacencyByValidStart`). A store written without them refuses
+  the door as today; no backfill is built.
+- The first step that lets the production-sized dataset run is step 3 below (one badger store). It runs with
+  17 to 50 B of RAM per relationship and 8 B per node, for ever. Step 6 (tiered) is the run whose RAM per
+  relationship ends with its day.
+
+**What the code does today.**
+
+| fact | where |
+|---|---|
+| The disk adjacency key is (direction, node, type, other node, relationship), 27 B, no value; written with the row in every mode | `internal/storeutil/keys.go:32-33`, `:112-131`; `store/badger/badgerstore_rel.go:135-140` |
+| A disk adjacency read walks the whole write buffer (both maps) for its overlay, then one iterator with the prefix | `store/badger/badgerstore_adjacency_disk.go:79-101`, `:104-127`; `badgerstore_history.go:693-708` |
+| Property, label, history and ex-adjacency keys are listed by prefix in the write buffer; adjacency keys are not | `store/badger/badgerstore_flush.go:63-101`, `badgerstore_history.go:725-744` |
+| One `appendOps` call lands in one flush, and a flush is one transaction or staged and re-applied at open | `store/badger/badgerstore_flush.go:29-41`, `:343-350`; `docs/badger.md` §7 rule 1 |
+| A full rebuild at open takes the rows as the truth and rewrites the adjacency keys that disagree | `store/badger/badgerstore.go:2009-2100`, `badgerstore_index_repair.go:13-31`, `:68-136` |
+| Every delete of a live relationship goes through one function | `store/badger/badgerstore_rel.go:635-690` (`removeRelByInfo`) |
+| A tiered store that mints at valid time places an edge between two reference nodes on the shard of its start's day, row and both legs; a late edge reopens its day | `store/tiered/valid_time_mint.go:98-124`, `tieredstore_write_rel.go:197-210`, `tieredstore_rels_by_mint.go:105-117` |
+| A typed adjacency read of a reference node visits every event shard that may hold the type; a closed one is opened | `store/tiered/tieredstore_read_entity.go:675-704`, `tieredstore_rels_by_mint.go:166-209` |
+| The sealed valid hull is one span of starts per shard, over every node and type | `store/badger/badgerstore_rel_valid_range.go:10-40`, `store/tiered/tieredstore_shard_counts.go:162-204` |
+| The global index holds unique-key claims: written before the row, synced before any shard's rows, checked against the row by every reader | `store/tiered/owner_index.go:20-29`, `:226-242`, `:396-420`; `tieredstore_durable.go:140-150` |
+| The tiered change feed pages every shard that holds rows on every pull, and opens a closed one for it | `store/tiered/tieredstore_changelog.go:323-395`, `:495-520`, `:547-559` |
+
+**Badger.**
+- **The key.** Two keyspaces, the next free tags (`0x12` outgoing, `0x13` incoming): tag, node (8), type (2),
+  start (8, the order-preserving bits of `internal/storeutil/temporal_index_key.go:54`), relationship (8); 27 B,
+  no value. The start is `ValidAxis.RelStart` of the current row, as the memory store's entry
+  (`store/memory/memorystore_adjorder.go:287-289`). Key order is the door's order (start, ID). The existing key
+  stays: it answers the reads that name no time and gives the other node without the row. The new key is an
+  index of the row, as the existing one is.
+- **Why not the memory store's ordered adjacency for the RAM mode.** The key is written in every mode, so one
+  read serves both. The ordered adjacency in RAM would be 24 B per relationship that the disk mode exists to
+  avoid.
+- **The read** (`ForEachAdjacentRelByValidStart` on `badger.Store`, new file
+  `store/badger/badgerstore_adjacency_by_start.go`). Gathers of 1, 2, 4, ... entries, at most 256, as the memory
+  store (`store/memory/memorystore_adjacent_by_start.go:36-76`). One gather: one read transaction, one iterator
+  with `Prefix` (tag, node, type), `Reverse` for a descending read, a seek to the range's end or the last entry
+  taken, merged with the buffered entries of that prefix; then the rows by ID (cache, else one `Get`); then the
+  transaction ends and `fn` gets the rows (`docs/badger.md` §7 rules 4, 7, 12). The gather alone is exported for
+  tiered; it does not test the node, because a day shard holds edges of nodes that live elsewhere
+  (`store/badger/badgerstore.go:2013-2016`). The door of a plain badger store tests the node first.
+- **The write buffer.** The new keys are listed under their (tag, node, type) prefix, and that list is kept in
+  key order (`putPendingLocked`, `listedPrefixEnd`). The read takes its range from the list by binary search. A
+  buffered delete hides the committed entry; the newer buffer wins. Without the order a read at a node whose
+  edges are all still buffered would walk them all, and the work test would be red.
+- **What the meter counts.** One candidate per entry a gather takes, committed or buffered, a buffered delete
+  too. The stored bytes of each row read from badger, before its decode (`ReadWork.DecodedBytes`, as
+  `store.AdjacencyMeteredCapability`, `store/capabilities.go:251-263`); a cached row counts none. Not counted:
+  deleted entries badger skips inside a seek (`docs/badger.md` §7 rule 12); the prefix ends that skip at the
+  type's run in an ascending read. Built: in reverse badger does not test the prefix (`iterator.go:717-724`), so
+  a descending gather stops at its own bounds and the skip can run on before the run's start until a live key
+  (`docs/badger.md` §9 item 13). An entry whose row is gone or starts elsewhere is counted and passed over.
+
+| what changes a live row | function | what keeps the index |
+|---|---|---|
+| create | `putRelationship` (`badgerstore_rel.go:49`), `PutRelationshipsBatch` (`badgerstore_rel_batch.go:14`, `:154-157`); import calls the first (`internal/core/import.go:891`) | two sets in the row's batch |
+| create as a split write | `PutRelEntityAndOut`, `PutRelIncoming` (`badgerstore_partial.go:34`, `:121`) | refused in a store with the index: the incoming leg's door has neither the row nor its start. Built: their deletes (`deleteRelEntityAndOut`, `deleteRelIncoming`) are refused too, since the incoming delete has no row either |
+| replace in place | `replaceRelationshipTagged` (`badgerstore_rel.go:318`; old and new row at `:357-384`) | start moved: two deletes and two sets in the row's batch; else nothing |
+| replace with history | `replaceRelWithHistoryRouted` (`badgerstore_history_rel.go:31`, `:102-125`) | the same; a history row has no entry |
+| delete, retract, delete with history, batch delete, a node's cascade, purge by type, purge by info, erasure of a live row | all through `removeRelByInfo` (`badgerstore_rel.go:635`); its callers `badgerstore_rel.go:461`, `:512`, `badgerstore_history_rel.go:195`, `badgerstore_rel_batch.go:261`, `badgerstore_node_batch.go:191`, `badgerstore_rel_retention_purge.go:118`, `badgerstore_retention_purge.go:441`, `:548`, `badgerstore_exact_erasure.go:470` | two deletes from the old row's start. Built: without a row (`badgerstore_retention_purge.go:438-441`) there is no walk, which would scan the node's runs; the entries stay, the read passes them over, and the next full rebuild at open drops them |
+| erasure of keys without a row | `relationshipIndexKeysForRel` and its matcher (`badgerstore_node_batch.go:440`, `:490`) | the two keyspaces join the walk |
+| history rows, version puts, truncation | `badgerstore_history_rel.go` | nothing: the door reads live rows only |
+| Clear | the `DropPrefix` list (`badgerstore_changelog.go:315-325`) | both tags added; the marker stays in the meta keyspace. Built: Clear deletes the format marker with the other meta keys, so it restamps 20 (`restampFormatMarker`), and an open of a marked store below 20 raises it |
+| open after an unclean close | the adjacency walk and `keyRepair` (`badgerstore.go:2009-2100`, `badgerstore_index_repair.go:68-136`); `RelDeleteInfo` gets the row's start | a key whose row disagrees or is gone is deleted, a missing one written; a delta open tests the touched rows' keys by point reads. Built: the delta open also checks each entry newer than the image against its row, since an entry names a relationship whose row may be unchanged |
+| open image | `touchedEntityOfKey` (`badgerstore_open_image_delta.go:108`) | the new tags name their relationship |
+| flush | none | the entries are ops of the row's batch |
+
+- **A crash between a row and its entry** cannot leave one without the other inside a flush: both are ops of one
+  `appendOps` call. After an unclean close the full rebuild repairs the keys as it repairs the existing ones.
+- **Built, for step 2.** `graph.Config.BadgerDir` does not carry the option: a program opens the store with
+  `badger.New` and passes it as `graph.Config.Store`. The capability's bound gains, on badger, the buffered
+  deletes and the entries whose row is gone.
+- **A store written before the index.** `badger.Config.AdjacencyByValidStart` on a new store writes a meta marker
+  and raises the store format marker (`badgerstore_format.go:90-107`), so an older binary refuses the directory.
+  The marker decides from then on. The option on a store that holds relationships and no marker fails `New` with
+  `ErrAdjacencyByValidStartUnsupported`. Built at open or lazily: not built, no store needs it.
+- **Cost budget.** RAM per relationship 0 B (keys on disk; the entries of one flush interval in the buffer).
+  Disk 2 keys of 27 B per live relationship before compression. Writes: 2 more ops per create and per delete, 4
+  on a moved start. Read: one seek per gather (2,315 B allocated, `docs/badger.md` §3) and one `Get` per row not
+  cached (about 3.7 KB). Measured by a benchmark on a consumer's row size before release.
+
+**Tiered.**
+- **Each shard** is a badger store with the keys above. The store-level marker is a meta entry of the reference
+  shard, as `rels_by_mint` (`store/tiered/tieredstore_rels_by_mint.go:29-55`); every shard is opened with the
+  option. A relationship whose legs would lie on two shards (`tieredstore_write_rel.go:219-264`) is refused in
+  such a store.
+- **The days of a node.** A new keyspace `W` in the global index: direction, node, type, the first instant of
+  the calendar window of the edge's start (order-preserving), the first instant of the window of the shard that
+  holds the edge; no value. An edge whose start no window holds (the open start of an untimed edge) is listed
+  under a day before all days. It is written before the edge, by a plain set, for an edge placed on an event
+  shard: in `putRelationshipLocked` before `PutRelationshipCoLocated` (`tieredstore_write_rel.go:197-210`; the
+  restore and the batch door come through it, `:58-68`, `:628-631`), in the create that returns the endpoint
+  hashes (`:318`), and in the two replace doors when the start's day changed (`:361`,
+  `tieredstore_write_history.go:63`). It is never deleted with an
+  edge: an entry no edge backs costs the read one shard visit, and no entry is ever missing, the contract of the
+  unique-key claims. `clearOwnerIndex` drops it; an entry of a dropped shard is passed over by the catalog. A
+  fixed table of the entries last written (1 MiB) spares the repeat.
+- **The read.** Two ordered streams, merged by (start, ID). One: the node's own shard, always read (it is open
+  for a reference node: one seek); it holds the edges placed there (`Config.RefTypes`, an edge between nodes of
+  one shard). Two: the day entries of (direction, node, type) from the day of the range's start, ascending, or
+  from the day of its end, descending; for each entry the named shard is checked out and its gather reads the
+  starts of that day inside the range. Two entries of one day on two shards (a start moved to another day, an
+  untimed edge) are merged. Rows are read on the shard that holds the entry; `fn` runs after the shard is
+  released.
+
+| question | answer |
+|---|---|
+| Which shard first | ascending: the earliest listed day at or after the range's start; descending: the listed day that holds the range's end, else the latest before it |
+| How the valid hull bounds the opens | it does not: it is per shard, not per node. A latest-before read at a node without an earlier edge would open every earlier day that holds the type. The day entries bound it per node |
+| Where spans overlap | a late edge does not overlap: it is placed on its own day, which reopens for the write. An edge whose start moved, and an untimed edge (minted at the clock, `valid_time_mint.go:126-132`), lie on a shard of another day; their entry names both days and the read merges |
+| How an open is charged | before the open, under the shard's lock: `checkoutBudgeted` to `ReadTally.ShardOpenIn` (`tieredstore_lifecycle.go:481-503`, `tieredstore_read_meter.go:113-115`); a closed day gets a read-only handle (`tieredstore.go:2375-2404`) |
+| The latest before an instant, days back | one seek in the global index, one on the node's shard, then at most two listed days: the instant's own day when all its edges are later, and the day of the answer. Each is one shard, opened if closed, one seek, and the row. The distance in days does not enter. One more visit for each listed day whose edges were all deleted since |
+| A node without an earlier edge | one seek in the global index, one on the node's shard; no shard is opened |
+
+- **What the meter counts.** One candidate per day entry visited and per index entry a gather takes; one shard
+  open per closed shard opened; decoded bytes per row read. The bound of the capability's text gains "plus one
+  per day visited".
+- **Built (step 4), where the code answered.** The store-level marker is the reference shard's own badger marker
+  (`adjacency_by_valid_start`), no second meta entry: a store gets the option only at its creation (no reference
+  shard in the catalog), and the option on an existing store made without it fails `New`
+  (`ErrAdjacencyByValidStartUnsupported`). A day entry is written for each endpoint the holding shard does not hold
+  (an edge by mint: both); a replace door writes the new row's entry each time instead of reading the old row's
+  day, and the table spares the repeat. A start outside the years 1 to 9999 is listed under a day before or after
+  every day. The day entries are read in pages of 2, 4, ... at most 256, so the latest-before read counts one
+  more candidate (the next listed day, read to know the day's last shard): 4 / 4 / 4 at 1, 4 and 16 days back,
+  one shard open each. A single create needs no tiered refusal: the shards refuse both halves of a split write
+  before any side effect (step 1). A gather releases its shard before `fn`,
+  so a read that takes many rows of one closed day opens it once per gather (1, 2, 4, ... 256 rows) unless the
+  meter holds shards. Not traced: `ArchiveNode` of a node with an edge on the reference shard moves it as a split
+  write, which the shards refuse.
+- **Cost budget.** RAM: the 1 MiB table. Disk: one key of 28 B per (direction, node, type, day, shard). Writes:
+  one index transaction per new entry, as one unique-key claim costs (`owner_index.go:226-242`); if a run shows
+  it in the profile, the entries of one flush go as one batch before the rows (`syncOwnerIndexBeforeRows`).
+
+**What ai-soc's small program needs beyond the door.**
+
+| call | badger, adjacency on disk | tiered, nodes on the reference shard, edges by day | bounded |
+|---|---|---|---|
+| `Rels().OutgoingCtx`, `IncomingCtx` by type | one seek and the type's rows, after a walk of the whole write buffer | the same on every event shard that may hold the type, closed ones opened | no. The program reads every edge through the door: the whole range gives the same rows |
+| `Rels().Get` | cache, else one `Get` | routed by the ID to its day's shard; a closed day is opened read-only and charged (not traced beyond `tieredstore_read_entity.go:148-178`) | per row; a cold day costs an open |
+| `Nodes().Get` | cache, else one `Get` | the reference shard | yes |
+| `ByLabelAndPropertyCtx` on a unique key | the owner index: one `Get`, then the row (`internal/core/unique_owner_index.go:94-111`) | the same in the global index (`owner_index.go:313-340`) | yes |
+| `ByLabelAndPropertyCtx` on a property index | RAM index, or with `PropertyIndexOnDisk` one seek and the value's buffered entries | the reference shard and each open event shard; a sealed shard without the label is left out (`tieredstore_read_label.go:304-352`, `tieredstore_routing.go:592-597`) | yes with `PropertyIndexOnDisk`; else the index is RAM per node |
+| `GetOrCreateByKey` | owner index, then the row; a create writes the claim and the row | a create is one index transaction (`owner_index.go:226-242`) | yes |
+| `UpdateNode` | replace with history | on the reference shard | yes |
+| `UpdateRelationship` that closes a validity | replace with history; the start stays, no index op | on the edge's shard; a closed day reopens writable, 8 MiB of memtable (`tieredstore_write_history.go:63-93`, `tieredstore.go:189-213`) | per write; a cold day costs a writable open |
+| `RetractRelationship` | `removeRelByInfo`: both legs and both entries deleted, the ex-adjacency written | the same on the edge's shard | as above |
+| `AddRelationshipByID` | the create door | minted at its valid start and placed on that day; an untimed edge on the clock's day | yes; the host moves `Config.Clock` with its lines (`tieredstore.go:91-101`) |
+| a transaction that reads its own writes | a write is in the store at once (`internal/core/tx.go:83-96`); the read overlays the buffer, the door by prefix | the same per shard; a day entry is committed to the global index at once | yes |
+| `Constraints().CreateUnique` | declares the owner index | the same; the label is in `Config.RefLabels` at `New` (`tieredstore.go:63-65`) | once per label |
+| `Index().CreateProperty` | once | to every shard (`shard_index_fanout.go:158`; not traced further) | once |
+| `Replication().Watch` | a page of 256 by one seek, after the flush (`badgerstore_changelog.go:664-734`); its iterator sets no prefix (`:696-712`), so it merges the tables of every keyspace (`docs/badger.md` §3) | every pull flushes every open shard and pages every shard that holds rows; a closed one with nothing after the cursor is not opened (step 5) | badger: yes, with the prefix set in step 1. Tiered: yes, by the open shards and the closed ones with new records |
+| `LastCommittedLSN` | not traced | flushes every open shard (`tieredstore_changelog.go:273-287`) | per call |
+
+- **The store for the production-sized dataset: tiered**, configured as ai-soc's product configures it, plus the
+  new option and the change log: every node label in `RefLabels`; `ShardWindow` one day in UTC; `MintAtValidFrom`
+  and `RelsByMint` with `Clock` moved to each batch's newest valid time; `AdjacencyIndexOnDisk`,
+  `LabelIndexOnDisk`, `PropertyIndexOnDisk`; `ColdAfter` and `MaxOpenColdShards` as there; `ChangeLog`;
+  `AdjacencyByValidStart`; the graph's `UntimedValidStart` unbounded as today. The program's untimed edge types
+  (the file tree, an account's address) go into `RefTypes`: they are read long after they are written, and on a
+  day shard each such read would open a cold day.
+- **What stays in RAM.**
+
+| holder | per | bytes | bound |
+|---|---|---|---|
+| live ID sets and the type index (`badgerstore_memory_account.go:23-27`, `badgerstore.go:519-555`) | node, relationship of an open store | about 8 B a node and 17 B a relationship by rho's account; about 50 B a relationship for every per-relationship map of an open shard by its benchmark (`tieredstore.go:284-291`) | tiered: the relationships of the open days. Nodes and `RefTypes` edges: none, they live on the reference shard (RHO-4) |
+| adjacency, label and property maps | relationship, node | about 520 B a relationship more for the adjacency maps (the same lines) | not built with the three on-disk options |
+| entity caches | open store | `CacheCapacity`, `CacheBudgetBytes` | bounded |
+| memtable arenas, block caches, write buffers | open store | by configuration (`docs/badger.md` §6) | bounded |
+| valid stamps, history presence and stamps, belief watermarks, membership sidecars (`badgerstore.go:560-629`) | entity, built on first use | not traced which of the program's calls build one | step 2 measures it |
+| the new keys and day entries | relationship | 0 B; 1 MiB for the table | bounded |
+| the program's own tables (node IDs by key, a process's image, the baseline) | node | the program's | step 3 |
+
+**Steps.** Each ends in a test shown red first. rho steps start with ai-soc's
+`TestOneMoreEdgeCostsTheSameAtALongNode` run with the program's graph on that store (red: the door is refused).
+Sizes are estimates.
+
+| step | repository | what | files | test | size |
+|---|---|---|---|---|---|
+| 1 (built) | rho | badger keeps the keys and answers the door; the gather for tiered; the change feed's page iterator sets its prefix | `internal/storeutil/keys.go`, `wire.go`; new `store/badger/badgerstore_adjacency_by_start.go`; hunks in `badgerstore_rel.go`, `_rel_batch.go`, `_history_rel.go`, `_partial.go`, `_flush.go`, `_changelog.go`, `_node_batch.go`, `_index_repair.go`, `_open_image_delta.go`, `badgerstore.go`; `store/capabilities.go`; `docs/api.md`, `docs/badger.md`, `docs/CHANGELOG.md` | the three door tests over memory and badger with one oracle; the reopen test; the rebuild test; the feed page's iterator options carry the prefix (a hook as `propertyDiskIterOptsTestHook`) | large: about 600 lines of code, 400 of tests |
+| 2 | ai-soc | the program opens one badger store from a flag; every edge read goes through the door | the program's main, its writer and rule follower | the program's findings on its medium set equal the memory run's; `MemoryAccount` and live heap at two sizes | medium |
+| 3 | ai-soc | the program's own tables of nodes are bounded | its writer and rule follower | live heap on the late quarter of a 12-day slice at most 1.2 times the early quarter's, the ID sets taken out | medium |
+| 4 (built) | rho | tiered: the days of a node in the global index, the ordered read over the shards | new `store/tiered/tieredstore_adjacency_by_start.go`; hunks in `owner_index.go`, `tieredstore_write_rel.go`, `tieredstore_write_history.go`, `tieredstore.go`; `docs/api.md`, `docs/CHANGELOG.md` | the door tests over tiered; the distance test; the late-edge and moved-start test; the reopen test | large: about 500 lines of code, 400 of tests |
+| 5 (built) | rho | a pull of the tiered change feed leaves out a closed shard whose sealed highest LSN is at or below the cursor | `store/tiered/shard_catalog.go`, `tieredstore_shard_counts.go`, `tieredstore_changelog.go`; `replication/watch.go` (its comment) | the shard opens of one pull with 2, 8 and 32 closed shards behind the cursor: the last at most 1.2 times the first; the feed equals the unbounded merge | small: about 150 lines |
+| 6 | ai-soc | the program opens the tiered store in place of the badger store (the configuration above) | the program's main and writer | the findings on the medium set equal step 2's; shard opens per 1,000 lines on the last third of a 12-day slice at most 1.2 times the first third's | small to medium |
+
+- **The first step that lets the production-sized dataset run is step 3**, on one badger store. What it costs: the
+  per-relationship maps grow by 17 to 50 B per relationship and 8 B per node and are never freed, and 12 days
+  are one LSM. ESTIMATE at one edge per line: 4.6 to 13.5 GB for the relationships. Step 6 is the run in which a
+  day's relationships leave RAM with its shard. The program opens one store: step 6 replaces step 2's opening.
+- **What only a run shows.** Edges and nodes per line, so the ID sets' size and the disk bytes per edge. Seconds
+  per line on disk. How often a read or a late write reaches a cold day, and what the read-only handle of a full
+  day costs to open (measured at 50,000 rows only, `docs/badger.md` §5). Which lazily built tables the program's
+  calls build. The rate of new day entries. How many deleted entries a seek skips at a node whose edges are
+  taken back and written again. A 2-day slice after step 3 and after step 6 answers them before the whole
+  dataset runs.
+
+**Not built.**
+
+| what | why |
+|---|---|
+| The memory store's ordered adjacency in badger's RAM mode | the key serves both modes; it would cost 24 B per relationship in RAM |
+| A backfill of the keys into an existing store | the program's store is new; a store without the marker is refused, which is exact |
+| The split write with by-start entries | the incoming leg's door has no row; no reference-node layout writes one |
+| Retiring the existing adjacency key | it answers the reads without a time and gives the other node without the row; disk is not the constraint |
+| Listing the existing adjacency keys by prefix in the write buffer | the program reads edges through the door only; the walk stays a cost of the older reads (open point below) |
+| The read ordered by the shards' valid hull | it opens every earlier day for a node without an earlier edge |
+| Deleting a day entry with its last edge, or with a dropped shard | a superset is correct and costs one visit; the retention purge is refused while the change log is on (`internal/core/core.go:808-813`) |
+| The door on the sharded store and on a memory store with segment types | no caller; both refuse as today |
+| A reopen of the program's run | the program has no restart yet; rho's own reopen tests prove the keys |
 
 #### Test
 
@@ -810,6 +1032,28 @@ unordered set, 1 / 1 / 1 now), `TestAdjacentByValidStart_EqualsSortedFilteredAdj
 `Outgoing` / `Incoming` filtered and sorted, both directions and orders, after puts out of order, a moved start
 and deletes) and `TestAdjOrder_EqualsSortedSlice` (the ordered adjacency against a sorted slice).
 
+The disk stores. The three door tests of `adjacent_by_valid_start_test.go` run over memory, badger and tiered from
+one table of stores, with the one oracle (the live adjacency filtered and sorted); the tiered store has day
+shards, reference labels and edges by day, and closes its cold days.
+- The work test stays a relation over the node: the candidates of the latest-before read at 10, 100 and 1,000
+  relationships of the type, written in one transaction and read before any flush, the last at most 1.2 times the
+  first. Red without the ordered list in the write buffer.
+- `TestAdjacentByValidStart_Refusals` keeps its badger case for a store made without the option, and gains: the
+  option on a store that holds relationships and no marker fails `New`; a split write is refused.
+- `TestAdjacentByValidStart_ReopenEqualsUnbroken` (badger, tiered): half the writes, close, reopen, the other half
+  (a moved start, a retraction and a delete of rows of the first half among them); the door equals the oracle and
+  the answers of an unbroken run. A second case removes one entry and the open image before the reopen: the
+  rebuild writes the entry again.
+- `TestAdjacentByValidStart_DaysBackOpenTheSameShards` (tiered): the shard opens and the candidates of the
+  latest-before read whose answer lies 1, 4 and 16 days back, every earlier day closed, the last at most 1.2 times
+  the first; and of a read at a node without an earlier edge: no shard open.
+- `TestAdjacentByValidStart_LateAndMovedEdges` (tiered): an edge written into a closed day, a start moved to
+  another day and an untimed edge; the door equals the oracle in both orders.
+- `TestChangeFeed_PullLeavesClosedShardsBehindTheCursor` (tiered): the shard opens of one pull with 2, 8 and 32
+  closed shards whose records all lie at or below the cursor, the last at most 1.2 times the first; the records
+  equal the merge over every shard.
+A test of 1 s or more calls `testtier.Slow`.
+
 #### State, 30 Nov
 
 The door, the capability and the memory store are released in 4.107.25 (the maintainer's word, 30 Nov). ai-soc's
@@ -818,13 +1062,36 @@ three runs each): the same report line for line; live heap after GC 569 to 570 M
 the branch (+2 %: the entry is 24 B, it was 8 B in a node of at most 64 relationships); reading and writing 7.8 to
 8.5 s before, 7.5 to 8.8 s after, on a loaded host. ai-soc's small program calls the door (branch
 `mvp-graph-structure`: its test `TestOneMoreEdgeCostsTheSameAtALongNode` is green on it). Open: badger and tiered,
-when that graph goes on disk; ai-soc's product path does not call the door yet.
+designed above and not built; ai-soc's product path does not call the door yet.
+
+Step 1 (badger) is built on rho's branch `node-edges-by-time-disk`, not released: the door tests run over memory,
+badger and badger flushed with one oracle; the latest-before read counts 1 / 1 / 1 candidates at a node of 10, 100
+and 1,000 relationships on each; a reopen equals an unbroken run; the rebuild, the delta open and a read-only open
+pass over or repair a removed, a ghost and a moved entry.
+
+Step 4 (tiered) is built on the same branch, not released: the door tests run over tiered with its cold days
+closed, with the same oracle; the latest-before read 1, 4 and 16 days back opens 1 / 1 / 1 shards; a late edge, a
+moved start, untimed edges and a reopen equal the oracle and an unbroken run. Open: steps 2, 3 and 6.
+
+Step 5 (the change feed) is built on the same branch, not released: a shard's seal records the highest change-log LSN
+it holds (`BadgerStore.ChangeLogHighLSN`, the persisted one at open raised by every LSN the shard mints, no lock and
+no seek; catalog `log_lsn`), and the merge does not open a closed shard whose recorded LSN is at or below the cursor. Where the code
+answered: no sealed LSN existed per shard; it is recorded with the other sealed counts and dropped with them. One pull
+with 2, 8 and 32 closed days behind the cursor opened 2 / 8 / 32 shards before, 0 / 0 / 0 after, and 0 after a
+reopen; the records equal the pull from the start after the cursor.
 
 #### Open points
 
 - `ForEachAdjacentEndpointOrdinal` hands out a node's adjacency in ID order. The adjacency is now in the order of
   (type, start, ID): a read of every type at a node with several types sorts its rows on each call (a node of at
   most 64 relationships was kept in ID order). Not measured on Sigma's probes; the review checks it.
+- The disk adjacency reads that name no time walk the whole write buffer per read
+  (`store/badger/badgerstore_adjacency_disk.go:79-101`). ai-soc's small program leaves them for the door in step
+  2; ai-soc's product still pays the walk. Listing those keys by prefix is not part of this item.
+- A day entry is written by one index transaction. Whether that shows in a run's profile is not known; the batch
+  before the rows is the answer if it does.
+- The retention purge is refused while the change log is on, so a store of ai-soc's small program cannot drop a
+  day. Day entries of a dropped shard are passed over, not deleted; deleting them waits for a store that purges.
 
 ### RHO-1004 A pinned timeline stream lends the current relationship instead of copying it
 

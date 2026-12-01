@@ -126,6 +126,15 @@ type Config struct {
 	// adjacency map, not even transiently, and seeds no rel revisions (a rel's
 	// first prefetched write after open re-reads its row under the lock).
 	AdjacencyIndexOnDisk bool
+	// AdjacencyByValidStart keeps each live relationship's two legs a second time,
+	// in the order of (direction, node, type, valid start, ID), written in the
+	// row's batch, so Rels().ForEachAdjacentByValidStart answers from them
+	// (badgerstore_adjacency_by_start.go). Set on a new store: it writes a marker
+	// and raises the format marker, and the marker keeps the entries from then on,
+	// with or without the option. On a store that holds relationships and no
+	// marker New fails with store.ErrAdjacencyByValidStartUnsupported. Such a
+	// store refuses the split relationship writes of a partitioned owner.
+	AdjacencyByValidStart bool
 	// PropertyIndexOnDisk keeps property-index entries in the persisted 0x0A keyspace
 	// (badgerstore_property_disk.go), written with the node row, instead of RAM maps.
 	// A directory with property-index definitions but no 0x0A rows is backfilled once
@@ -534,6 +543,7 @@ type Store struct {
 	lazyLabelBuilds           atomic.Int64                                  // labelLazy: label maps read from their keys (tests assert none twice)
 	lazyLabelKeysWalked       atomic.Int64                                  // labelLazy: label keys visited by those walks (the native count a read budget's refusal is checked against)
 	adjOnDisk                 bool                                          // answer adjacency snapshots from the persisted keyspaces
+	adjByStart                bool                                          // keep the by-start entries (the marker at open); fixed after New
 	propIdxOnDisk             bool                                          // maintain/answer property-index entries via the persisted 0x0A keyspace
 	propDiskLabels            map[string]struct{}                           // PropertyIndexOnDiskLabels: these labels' property indexes too
 	currentOnlyLabels         map[string]struct{}                           // PropertyIndexCurrentOnlyLabels (CURRENTONLY)
@@ -1134,6 +1144,9 @@ type Store struct {
 	// logSeq: nextLSN() draws from it and the open-time watermark is folded in via
 	// Observe.
 	logSeqSource ChangeLogSeqSource
+	// logHigh is the highest LSN of a record the store holds or has buffered:
+	// the persisted one at open, raised by every LSN it mints (ChangeLogHighLSN).
+	logHigh atomic.Uint64
 	// onChangeLogFlush (Config.OnChangeLogFlush) persists the store-global
 	// allocator watermark after a log-bearing flush commits. nil = standalone.
 	onChangeLogFlush func() error
@@ -1311,6 +1324,12 @@ func New(cfg Config) (*Store, error) {
 		_ = db.Close() // best-effort cleanup
 		return nil, err
 	}
+	// After the staged flush's apply: the refusal looks for a relationship row.
+	adjByStart, formatMarker, err := openAdjacencyByValidStart(db, cfg.AdjacencyByValidStart, cfg.ReadOnly, formatMarker, cfg.OpenReadTally)
+	if err != nil {
+		_ = db.Close() // best-effort cleanup
+		return nil, err
+	}
 
 	capacity := cfg.CacheCapacity
 	if capacity <= 0 {
@@ -1383,6 +1402,7 @@ func New(cfg Config) (*Store, error) {
 		labelOnDisk:             cfg.LabelIndexOnDisk,
 		transientRead:           cfg.TransientRead && cfg.ReadOnly,
 		adjOnDisk:               cfg.AdjacencyIndexOnDisk,
+		adjByStart:              adjByStart,
 		propIdxOnDisk:           cfg.PropertyIndexOnDisk,
 		temporalIdxOnDisk:       cfg.TemporalIndexOnDisk,
 		columnsOnDisk:           cfg.ColumnsOnDisk,
@@ -1954,6 +1974,7 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 				bs.addRelPropertyTypeClassCounts(r) // rebuild rel type-class counters
 				bs.addRelPropertyStatsCounts(r)     // rebuild rel NDV+min/max counters
 				info := relDeleteInfoFromRelationship(r)
+				info.start = bs.validAxis.Get().RelStart(r) // the by-start entries' check
 				decodedRelInfo[rid] = info
 				bs.addRelationshipIndexesFromRow(info)
 				// relValidIdx is built lazily on the first temporal traversal,
@@ -2108,6 +2129,11 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 			it.Close()
 		}
 
+		if bs.adjByStart {
+			if err := kr.repairAdjByStart(txn, img, decodedRelInfo, relEntityIDs); err != nil {
+				return err
+			}
+		}
 		if img.delta() && bs.adjOnDisk {
 			// The adjacency walks did not run: check the touched rels' keys by
 			// point reads, so a key they have is not taken for a missing one.
@@ -2152,6 +2178,7 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 		if err != nil {
 			return err
 		}
+		bs.noteLogLSN(lastLSN)
 		if bs.logSeqSource != nil {
 			// Tiered: fold this shard's watermark into the store-global allocator so the shared
 			// sequence resumes above every shard's max, even a cold shard opened read-only later.
@@ -2961,7 +2988,7 @@ func (bs *Store) Clear() (err error) {
 	// wiped marker is stamped again once the wipe has succeeded.
 	defer func() {
 		if err == nil {
-			err = bs.restampBinaryHashMarker()
+			err = bs.restampFormatMarker()
 		}
 	}()
 	// The value dictionaries outlive the wipe (a token handed out before it

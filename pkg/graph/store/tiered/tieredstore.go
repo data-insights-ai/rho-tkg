@@ -268,6 +268,15 @@ type Config struct {
 	// and archive nodes then fan out over the event shards (honouring
 	// QueryOpts.Depth) for good. Default off.
 	RelsByMint bool
+	// AdjacencyByValidStart keeps a node's relationships in the order of their
+	// valid start on every shard (badger.Config.AdjacencyByValidStart) and, in
+	// the global index, the days on which a node has relationships held on an
+	// event shard, so Rels().ForEachAdjacentByValidStart reads only those
+	// shards (tieredstore_adjacency_by_start.go). Set at a store's creation;
+	// the reference shard's marker decides from then on. On an existing store
+	// made without it New fails with store.ErrAdjacencyByValidStartUnsupported.
+	// Its shards refuse a relationship whose legs lie on two shards.
+	AdjacencyByValidStart bool
 	// ValueDictionaries codes the listed properties in every shard (DICT,
 	// store.ValueDictionary, badger.Config.ValueDictionaries): each shard
 	// keeps the entries its own rows use; the caps hold per shard and the
@@ -668,6 +677,14 @@ type Store struct {
 	// relsByMint: Config.RelsByMint and its sticky marker (tieredstore_rels_by_mint.go).
 	relsByMint relsByMintState
 
+	// adjByStart: every shard keeps the by-start entries and the global index
+	// the days of a node (the reference shard's marker at New; fixed after).
+	adjByStart bool
+	// dayEntries are the day entries last written (tieredstore_adjacency_by_start.go).
+	dayEntries dayEntryTable
+	// dayEntryFault, tests only, fails the write of day entries.
+	dayEntryFault func() error
+
 	// shardOpenHook, tests only, sees the config of every shard open
 	// (newShardStore).
 	shardOpenHook atomic.Pointer[func(BadgerStoreConfig)]
@@ -980,11 +997,20 @@ func New(cfg Config) (*Store, error) {
 			}
 		}
 	}
+	// A new store's shards keep the by-start entries when asked; an existing
+	// store's reference shard decides by its marker.
+	_, existing := ts.catalog.GetShard("reference")
+	ts.adjByStart = cfg.AdjacencyByValidStart && !existing
 	phase := time.Now()
 	refStore, err := openRef("reference")
 	ts.openStats.Reference = time.Since(phase)
 	if err != nil {
 		return nil, fmt.Errorf("graph: open reference shard: %w", err)
+	}
+	ts.adjByStart = refStore.KeepsAdjacencyByValidStart()
+	if cfg.AdjacencyByValidStart && !ts.adjByStart {
+		_ = refStore.Close() // best-effort cleanup; returning primary error
+		return nil, fmt.Errorf("%w: the store was made without the entries", storecontract.ErrAdjacencyByValidStartUnsupported)
 	}
 	ts.refShard = refStore
 	// The reference shard holds the untimed mode key, so its axis is the
@@ -1305,8 +1331,10 @@ func New(cfg Config) (*Store, error) {
 		return nil, fmt.Errorf("graph: backfill history lives: %w", err)
 	}
 
-	if !cfg.InMemory {
-		idx, err := ts.openOwnerIndex(false) // UNIQIDX: open when it exists
+	if !cfg.InMemory || ts.adjByStart {
+		// UNIQIDX: open when it exists; a store that lists the days of its
+		// nodes creates it.
+		idx, err := ts.openOwnerIndex(ts.adjByStart && !cfg.ReadOnly)
 		if err != nil {
 			_ = ts.Close()
 			return nil, err
@@ -2245,6 +2273,7 @@ func (ts *Store) badgerCfg(name string, readOnly bool) BadgerStoreConfig {
 		HistoryDeltaEncoding:           ts.historyDeltaEncoding,
 		OpenImageInterval:              ts.openImageInterval,
 		ValidAxis:                      ts.validAxis.Get(),
+		AdjacencyByValidStart:          ts.adjByStart,
 		SyncWrites:                     ts.syncWrites && !readOnly && !ts.readOnly,
 		// One hold flag for every shard: a shard opened during a durable
 		// group's hold (rotation, lazy open) starts held.

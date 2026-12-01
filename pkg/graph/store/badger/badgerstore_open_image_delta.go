@@ -68,6 +68,7 @@ func (bs *Store) keepRelEntry(img *openImage, id int64) bool {
 // and sidecars). False (the scan failed) sends the open to the full rebuild.
 func (bs *Store) openImageDelta(img *openImage, since uint64) bool {
 	nodes, rels := &indexpkg.IDSet{}, &indexpkg.IDSet{}
+	var byStart map[string]struct{}
 	err := bs.view(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
 		opts.PrefetchValues = false
@@ -76,6 +77,12 @@ func (bs *Store) openImageDelta(img *openImage, since uint64) bool {
 		it := txn.NewIterator(opts)
 		defer it.Close()
 		for it.Rewind(); it.Valid(); it.Next() {
+			if k := it.Item().Key(); storepkg.IsAdjByStartKey(k) {
+				if byStart == nil {
+					byStart = make(map[string]struct{})
+				}
+				byStart[string(k)] = struct{}{} // checked against its row by the open
+			}
 			if node, id, ok := touchedEntityOfKey(it.Item().Key()); ok {
 				if node {
 					nodes.Add(id)
@@ -92,7 +99,7 @@ func (bs *Store) openImageDelta(img *openImage, since uint64) bool {
 		}
 		return false
 	}
-	img.since, img.touchedNodes, img.touchedRels = since, nodes, rels
+	img.since, img.touchedNodes, img.touchedRels, img.touchedByStart = since, nodes, rels, byStart
 	img.nodeIDs, img.relIDs, img.labelCounts, img.relTypes = nil, nil, nil, nil
 	img.stats = nil
 	clear(img.nodePropTx)
@@ -126,7 +133,7 @@ func touchedEntityOfKey(key []byte) (node bool, id int64, ok bool) {
 		if len(key) == storepkg.SizeRelTypeIdx {
 			return false, int64(storepkg.ParseIDFromKey(key, 3)), true
 		}
-	case storepkg.KeyOut, storepkg.KeyIn:
+	case storepkg.KeyOut, storepkg.KeyIn, storepkg.KeyOutByStart, storepkg.KeyInByStart:
 		if len(key) == storepkg.SizeAdjacency {
 			return false, int64(storepkg.ParseRelIDFromAdjKey(key)), true
 		}

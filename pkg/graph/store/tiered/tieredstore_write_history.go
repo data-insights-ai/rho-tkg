@@ -88,6 +88,9 @@ func (ts *Store) ReplaceRelWithHistory(current *types.Relationship, prevVersion 
 	if err := storecontract.ValidateRelationshipLiveVersion(old, prevVersion); err != nil {
 		return err
 	}
+	if err := ts.writeDayEntriesOfReplace(current, shard); err != nil {
+		return err
+	}
 	return shard.ReplaceRelWithHistory(current, prevVersion, prevState)
 }
 

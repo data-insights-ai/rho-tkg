@@ -7,6 +7,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
 	"github.com/data-insights-ai/rho-tkg/v4/internal/testtier"
@@ -55,6 +56,63 @@ func assertLSNContiguous(t *testing.T, recs []storecontract.ChangeRecord) {
 	for i, r := range recs {
 		if r.LSN != uint64(i+1) {
 			t.Fatalf("record[%d] LSN = %d, want %d (LSNs must be 1..N gap-free, ascending)", i, r.LSN, i+1)
+		}
+	}
+}
+
+// The highest LSN a store holds counts a buffered record, a committed one, and
+// after a reopen the ones it holds on disk.
+func TestChangeLogHighLSN_CountsBufferedCommittedAndReopened(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Store {
+		bs, err := New(Config{Dir: dir, ChangeLog: true, FlushInterval: time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bs
+	}
+	high := func(bs *Store, want uint64, when string) {
+		t.Helper()
+		if h, err := bs.ChangeLogHighLSN(); err != nil || h != want {
+			t.Fatalf("highest LSN %s: %d (%v), want %d", when, h, err, want)
+		}
+	}
+	bs := open()
+	high(bs, 0, "of a new store")
+	putTestNode(t, bs, 1, 10, nil)
+	high(bs, 1, "with record 1 in the buffer")
+	if err := bs.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	putTestNode(t, bs, 2, 10, nil)
+	high(bs, 2, "with record 1 committed and 2 buffered")
+	if err := bs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	bs = open()
+	defer func() { _ = bs.Close() }()
+	high(bs, 2, "after a reopen")
+}
+
+// A change feed page's iterator carries the change log's prefix, so badger
+// merges only the tables that hold change-log records, and the page answers
+// the records.
+func TestChangeFeed_PageIteratorHasThePrefix(t *testing.T) {
+	bs := newChangeLogStore(t, false)
+	putTestNode(t, bs, 1, 10, nil)
+	putTestNode(t, bs, 2, 10, nil)
+	var seen [][]byte
+	changeFeedIterOptsTestHook = func(o badgerv4.IteratorOptions) { seen = append(seen, o.Prefix) }
+	t.Cleanup(func() { changeFeedIterOptsTestHook = nil })
+	if recs := drainFeed(t, bs); len(recs) != 2 {
+		t.Fatalf("%d records, want 2", len(recs))
+	}
+	if len(seen) == 0 {
+		t.Fatal("the page made no iterator")
+	}
+	for _, p := range seen {
+		if !slices.Equal(p, storepkg.ChangeLogPrefix()) {
+			t.Fatalf("iterator prefix %x, want the change log's %x", p, storepkg.ChangeLogPrefix())
 		}
 	}
 }

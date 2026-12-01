@@ -281,6 +281,11 @@ ADR-0012.
   do not pile every edge into the reference shard. A type listed in `RefTypes` stays on the reference shard: a
   late write of an old fact's edge (Sigma's `DERIVED_IN`, `ABOUT`, minted at the fact's valid-from) would otherwise
   open, writable, one cold shard per fact day. An edge placed by mint before its type was listed stays where it is.
+- **`AdjacencyByValidStart`** keeps each shard's relationships in the order of (type, valid start, ID) and lists in
+  the global index the days on which a node has edges on a mint shard (keyspace `W`: direction, node, type, the
+  window of the start, the window of the shard), written before the row. The read by valid start merges the node's
+  own shard with those days' shards in order, so its shard opens do not grow with the distance in days; an entry no
+  row backs costs one visit and is never deleted with the row. Split writes are refused in such a store.
 - **Rotation** opens the next hot shard, saves the catalog, and only then flips the old hot shard to warm.
   Shards older than `ColdAfter` become cold. A newly demoted disk shard that `HoldsNoRows` proves empty (no entity,
   history, index or change-log key, pending writes included; uniqueness claims alone count as empty, since no reader
@@ -748,6 +753,11 @@ that test.
   current row anywhere, opens only the shards whose range holds its ID: under `MintAtValidFrom` its own day. `Close`
   now seals its open cold shards too (the idle close always did). A shard sealed before the range existed has none and
   is still opened, once; its next close records it.
+- **A change-feed pull skips sealed shards with nothing after its cursor** (RHO-1013). The sealed counts also carry
+  the highest change-log LSN the shard holds (`BadgerStore.ChangeLogHighLSN`, the persisted one at open raised by
+  every LSN it mints; catalog `log_lsn`), dropped with the seal before a write opens the shard. The feed's merge
+  leaves out a closed shard whose LSN is at or below the cursor, so a tail reading new records opens only the shards
+  that hold them. A shard sealed before the LSN existed has none and is paged, once; its next close records it.
 - **Label membership enumerations skip sealed shards without former members** (Sigma the maintainer-S7). The sealed counts also
   carry the label tokens the shard holds former members of (`BadgerStore.FormerLabelTokens`, the lazily built
   membership sidecar's non-empty sets, or a seal's own walk of the history rows; catalog `former_labels_known`,

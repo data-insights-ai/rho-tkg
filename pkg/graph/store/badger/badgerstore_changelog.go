@@ -46,10 +46,20 @@ type ChangeLogSeqSource interface {
 // otherwise (standalone). Called only under wbMu, so the mint is serialized
 // with record buffering.
 func (bs *Store) nextLSN() uint64 {
+	var lsn uint64
 	if bs.logSeqSource != nil {
-		return bs.logSeqSource.Next()
+		lsn = bs.logSeqSource.Next()
+	} else {
+		lsn = bs.logSeq.Add(1)
 	}
-	return bs.logSeq.Add(1)
+	bs.noteLogLSN(lsn)
+	return lsn
+}
+
+// noteLogLSN raises the store's highest held LSN (ChangeLogHighLSN) to lsn.
+func (bs *Store) noteLogLSN(lsn uint64) {
+	for cur := bs.logHigh.Load(); lsn > cur && !bs.logHigh.CompareAndSwap(cur, lsn); cur = bs.logHigh.Load() {
+	}
 }
 
 // logChangeRaw buffers one change-log record for the next flush, assigning it a
@@ -264,10 +274,11 @@ func (bs *Store) clearAndReanchorChangeLog() error {
 // one, never rows without the metadata that interprets them: (1) the entity
 // counters, (2) the data, (3) the rest of the metadata.
 func (bs *Store) clearDataPreservingLastLSN() error {
-	// Collect every metadata key except LastLSNKey. Scanning (rather than a
-	// hard-coded list) also reaps dynamically-set meta keys (registries, index
-	// defs, the replica watermark, the id-slot lease, …).
-	lastLSN := string(storepkg.LastLSNKey)
+	// Collect every metadata key except LastLSNKey and the by-start marker (the
+	// store keeps the entries for good). Scanning (rather than a hard-coded
+	// list) also reaps dynamically-set meta keys (registries, index defs, the
+	// replica watermark, the id-slot lease, …).
+	lastLSN, byStart := string(storepkg.LastLSNKey), string(storepkg.AdjacencyByValidStartKey)
 	var metaKeys [][]byte
 	if err := bs.view(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
@@ -277,7 +288,7 @@ func (bs *Store) clearDataPreservingLastLSN() error {
 		defer it.Close()
 		for it.Rewind(); it.Valid(); it.Next() {
 			k := it.Item().KeyCopy(nil)
-			if string(k) == lastLSN {
+			if string(k) == lastLSN || string(k) == byStart {
 				continue
 			}
 			metaKeys = append(metaKeys, k)
@@ -322,6 +333,7 @@ func (bs *Store) clearDataPreservingLastLSN() error {
 		[]byte{storepkg.KeyPropertyIndex}, []byte{storepkg.KeyTemporalIndex},
 		[]byte{storepkg.KeyUniqueOwner},
 		[]byte{storepkg.KeyHistoryAsOf},
+		[]byte{storepkg.KeyOutByStart}, []byte{storepkg.KeyInByStart},
 	); err != nil {
 		return fmt.Errorf("graph: clear drop data: %w", err)
 	}
@@ -570,6 +582,15 @@ func (bs *Store) LastCommittedLSN() (uint64, error) {
 	return lsn, nil
 }
 
+// ChangeLogHighLSN is the highest LSN of a change-log record the store holds,
+// committed or buffered; 0 when it holds none.
+func (bs *Store) ChangeLogHighLSN() (uint64, error) {
+	if err := bs.checkOpen(); err != nil {
+		return 0, err
+	}
+	return bs.logHigh.Load(), nil
+}
+
 // ChangeLogEnabled reports whether this store is recording mutations to its
 // change-log (store.ChangeLogStatusCapability). False when opened without the
 // change-log — the feed methods still work but return empty.
@@ -689,6 +710,10 @@ func (bs *Store) ForEachChange(afterLSN uint64, fn func(storecontract.ChangeReco
 	}
 }
 
+// changeFeedIterOptsTestHook (tests only) sees the iterator options of a
+// change feed page.
+var changeFeedIterOptsTestHook func(badgerv4.IteratorOptions)
+
 // changeFeedPage reads up to limit committed records with LSN > afterLSN within
 // one Badger read transaction, copying each value so the records outlive the
 // transaction. A corrupt or hostile record value fails closed with
@@ -701,10 +726,14 @@ func (bs *Store) changeFeedPage(afterLSN uint64, limit int) ([]storecontract.Cha
 	err := bs.view(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
 		opts.PrefetchValues = false // values are inline: no goroutine per row (PREFETCH)
+		prefix := storepkg.ChangeLogPrefix()
+		opts.Prefix = prefix // merges only the change log's tables (docs/badger.md section 7 rule 4)
+		if changeFeedIterOptsTestHook != nil {
+			changeFeedIterOptsTestHook(opts)
+		}
 		it := txn.NewIterator(opts)
 		defer it.Close()
 
-		prefix := storepkg.ChangeLogPrefix()
 		start := storepkg.ChangeLogKey(afterLSN + 1) // exclusive of afterLSN
 		for it.Seek(start); it.ValidForPrefix(prefix); it.Next() {
 			item := it.Item()

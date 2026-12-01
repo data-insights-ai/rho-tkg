@@ -109,6 +109,7 @@ func (bs *Store) replaceRelWithHistoryRouted(current *types.Relationship, prevVe
 	bs.recordRelReplacedLocked(prevState, current)                                           // and its property values
 	diskOps = append(diskOps, bs.relReplacedMemberOpsLocked(old, prevState, current, id)...) // RELDISKWIN: the demoted row's entries again, ended by current
 	diskOps = bs.maintainRelPropertyIndexesUpdate(diskOps, old, current, id)
+	diskOps = bs.adjByStartMoveOps(diskOps, old, current)
 	bs.maintainRelTypeTemporalIndexesAdd(current, id)
 	bs.addRelPropertyTypeClassCounts(current)
 	bs.addRelPropertyStatsCounts(current)

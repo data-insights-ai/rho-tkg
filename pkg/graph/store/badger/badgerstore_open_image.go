@@ -165,6 +165,9 @@ type openImage struct {
 	// entities a newer key names (a delta open: badgerstore_open_image_delta.go).
 	since                     uint64
 	touchedNodes, touchedRels *indexpkg.IDSet
+	// touchedByStart holds the by-start entries with a version newer than a
+	// delta image, each checked against its row at the open.
+	touchedByStart map[string]struct{}
 	// touchedTemporal lists, per restored label temporal index, the touched
 	// members a delta open added from their rows: New folds their history.
 	touchedTemporal map[uint16][]types.NodeID

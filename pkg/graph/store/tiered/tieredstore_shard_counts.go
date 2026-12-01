@@ -35,6 +35,7 @@ type shardCounts struct {
 	byRelType map[uint16]int
 	relIDs    *sealedRange[snowflake.ID] // nil: not recorded (sealed before v4.108, or the probe failed)
 	relHull   *badger.RelValidHull       // nil: not recorded (VALIDSTART, VALIDEND: the store did not know it)
+	logLSN    *uint64                    // the highest change-log LSN the shard holds, 0: none; nil: not recorded
 	// formerLabels is the set of label tokens the shard holds former members
 	// of (BadgerStore.FormerLabelTokens); nil: not known yet (no read built
 	// the shard's membership sidecar while it was open, its last close walked
@@ -79,6 +80,13 @@ type sealedRange[T cmp.Ordered] struct {
 // misses reports that r is recorded and holds no value in [lo, hi].
 func (r *sealedRange[T]) misses(lo, hi T) bool {
 	return r != nil && (!r.any || hi < r.lo || lo > r.hi)
+}
+
+// sealedLogAtOrBelow reports that the closed shard holds no change-log record
+// after lsn: a feed pull after lsn leaves it out instead of opening it.
+func (es *EventShard) sealedLogAtOrBelow(lsn uint64) bool {
+	c := es.cachedCounts()
+	return c != nil && c.logLSN != nil && *c.logLSN <= lsn
 }
 
 // sealedWithoutRelID reports that the closed shard holds no current or
@@ -310,6 +318,10 @@ func (es *EventShard) sealCountsLocked(ts *Store, store *BadgerStore, walk func(
 		es.seedRelHull(store) // the sweep's own handle; an installed one was seeded at its install
 	}
 	hull := storeRelHull(store)
+	var logLSN *uint64
+	if lsn, err := store.ChangeLogHighLSN(); err == nil {
+		logLSN = &lsn
+	}
 	var former map[uint16]struct{}
 	formerTokens, formerKnown := store.FormerLabelTokens()
 	if !formerKnown {
@@ -337,6 +349,7 @@ func (es *EventShard) sealCountsLocked(ts *Store, store *BadgerStore, walk func(
 		byRelType: byRelType,
 		relIDs:    ids,
 		relHull:   hull,
+		logLSN:    logLSN,
 
 		formerLabels: former,
 	})
@@ -345,6 +358,7 @@ func (es *EventShard) sealCountsLocked(ts *Store, store *BadgerStore, walk func(
 	}
 	sealed := ts.catalog.SealShardCounts(es.name, nodes, rels, byLabel, byRelType)
 	sealed = ts.catalog.SetShardRelRanges(es.name, ids, hull) || sealed
+	sealed = ts.catalog.SetShardLogLSN(es.name, logLSN) || sealed
 	sealed = ts.catalog.SetShardFormerLabels(es.name, formerTokens, formerKnown) || sealed
 	none, err := store.HoldsNoRows()
 	if err != nil {
@@ -401,6 +415,7 @@ func (es *EventShard) adoptSealedCounts(entry ShardEntry) {
 		byRelType: byRelType,
 		relIDs:    entry.relIDRange(),
 		relHull:   entry.relHull(),
+		logLSN:    entry.logLSN(),
 
 		formerLabels: entry.formerLabels(),
 	})

@@ -6,6 +6,7 @@ import (
 
 	badgerv4 "github.com/dgraph-io/badger/v4"
 
+	indexpkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/index"
 	storepkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/storeutil"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
@@ -130,6 +131,80 @@ func (kr *keyRepair) acceptAdjacencyKeys(txn *badgerv4.Txn, rels map[types.RelID
 		}
 		if ok {
 			kr.acceptedIn++
+		}
+	}
+	return nil
+}
+
+// repairAdjByStart checks the by-start entries against the decoded rows: a
+// full rebuild walks both keyspaces and writes the entries its rows lack; a
+// delta open reads the entries newer than its image and the touched rows'
+// entries by point reads. An entry whose row disagrees or is gone is deleted;
+// an undecodable row keeps its entries. A trusted image vouches for them.
+func (kr *keyRepair) repairAdjByStart(txn *badgerv4.Txn, img *openImage, rels map[types.RelID]RelDeleteInfo, local *indexpkg.IDSet) error {
+	if img != nil && !img.delta() {
+		return nil
+	}
+	accepted := 0
+	check := func(key []byte) {
+		rid := types.RelID(storepkg.ParseRelIDFromAdjKey(key))
+		info, decoded := rels[rid]
+		switch {
+		case !decoded && local.Has(int64(rid)):
+		case !decoded || !adjByStartKeyMatches(key, info):
+			kr.drop(key)
+		default:
+			accepted++
+		}
+	}
+	if img == nil {
+		opts := badgerv4.DefaultIteratorOptions
+		opts.PrefetchValues = false
+		for _, tag := range []byte{storepkg.KeyOutByStart, storepkg.KeyInByStart} {
+			opts.Prefix = []byte{tag}
+			it := txn.NewIterator(opts)
+			for it.Rewind(); it.Valid(); it.Next() {
+				check(it.Item().Key())
+			}
+			it.Close()
+		}
+		if accepted < 2*len(rels) {
+			want := [2]map[string]struct{}{{}, {}}
+			for _, info := range rels {
+				for i, k := range adjByStartKeys(info, info.start) {
+					want[i][string(k)] = struct{}{}
+				}
+			}
+			kr.addMissing(txn, storepkg.KeyOutByStart, want[0])
+			kr.addMissing(txn, storepkg.KeyInByStart, want[1])
+		}
+		return nil
+	}
+	has := func(key []byte) (bool, error) {
+		_, err := txn.Get(key)
+		if errors.Is(err, badgerv4.ErrKeyNotFound) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	for k := range img.touchedByStart {
+		ok, err := has([]byte(k))
+		if err != nil {
+			return err
+		}
+		if ok {
+			check([]byte(k))
+		}
+	}
+	for _, info := range rels {
+		for _, k := range adjByStartKeys(info, info.start) {
+			ok, err := has(k)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				kr.ops = append(kr.ops, writeOp{opType: writeOpSet, key: k})
+			}
 		}
 	}
 	return nil

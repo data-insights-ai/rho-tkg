@@ -92,6 +92,9 @@ type ShardEntry struct {
 	// recorded (an entry sealed before it, or a store that did not know it), and
 	// the shard is read. Cleared with the seal.
 	RelHull *badger.RelValidHull `json:"rel_hull,omitempty"`
+	// LogLSN is the highest change-log LSN a sealed shard holds (0: none); a
+	// feed pull after it leaves the shard out. nil: not recorded.
+	LogLSN *uint64 `json:"log_lsn,omitempty"`
 	// FormerLabelsKnown marks a sealed shard whose FormerLabels (label tokens
 	// it holds former members of) were recorded; the label membership
 	// enumerations skip it for any other token. Cleared with the seal.
@@ -146,6 +149,7 @@ func (e *ShardEntry) keepDerived(cur ShardEntry) {
 	e.NodeCountsByLabel, e.RelCountsByType = maps.Clone(cur.NodeCountsByLabel), maps.Clone(cur.RelCountsByType)
 	e.RelIDs, e.RelIDNone, e.RelIDLo, e.RelIDHi = cur.RelIDs, cur.RelIDNone, cur.RelIDLo, cur.RelIDHi
 	e.RelHull = cur.relHull()
+	e.LogLSN = cur.logLSN()
 	e.FormerLabelsKnown, e.FormerLabels = cur.FormerLabelsKnown, slices.Clone(cur.FormerLabels)
 	if cur.CountsSealed && !sameSeal {
 		e.ApproxNodes, e.ApproxRels = cur.ApproxNodes, cur.ApproxRels // the new seal's totals
@@ -176,6 +180,15 @@ func (e ShardEntry) relHull() *badger.RelValidHull {
 	}
 	h := e.RelHull.Clone()
 	return &h
+}
+
+// logLSN is a copy of the entry's recorded highest change-log LSN, nil when none is.
+func (e ShardEntry) logLSN() *uint64 {
+	if e.LogLSN == nil {
+		return nil
+	}
+	v := *e.LogLSN
+	return &v
 }
 
 // ShardCatalog tracks all shards in a tiered store. It is persisted as JSON.
@@ -855,6 +868,27 @@ func (sc *ShardCatalog) SetShardFormerLabels(name string, tokens []uint16, known
 	return false
 }
 
+// SetShardLogLSN records a sealed shard's highest change-log LSN (nil: not
+// known). Returns true if the entry changed.
+func (sc *ShardCatalog) SetShardLogLSN(name string, lsn *uint64) bool {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	for i := range sc.Shards {
+		e := &sc.Shards[i]
+		if e.Name != name {
+			continue
+		}
+		changed := (e.LogLSN == nil) != (lsn == nil) || (lsn != nil && *e.LogLSN != *lsn)
+		e.LogLSN = nil
+		if lsn != nil {
+			v := *lsn
+			e.LogLSN = &v
+		}
+		return changed
+	}
+	return false
+}
+
 // SetShardNoRows records whether a sealed shard held no row.
 func (sc *ShardCatalog) SetShardNoRows(name string, none bool) bool {
 	sc.mu.Lock()
@@ -898,6 +932,7 @@ func (sc *ShardCatalog) UnsealShardCounts(name string) bool {
 		sc.Shards[i].NoRows = false
 		sc.Shards[i].RelIDs, sc.Shards[i].RelIDNone, sc.Shards[i].RelIDLo, sc.Shards[i].RelIDHi = false, false, 0, 0
 		sc.Shards[i].RelHull = nil
+		sc.Shards[i].LogLSN = nil
 		sc.Shards[i].FormerLabelsKnown, sc.Shards[i].FormerLabels = false, nil
 		sc.Shards[i].NodeCountsByLabel = nil
 		sc.Shards[i].RelCountsByType = nil

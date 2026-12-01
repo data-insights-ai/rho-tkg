@@ -54,7 +54,7 @@ const (
 //     Watch stops promptly (mid-batch breaks are honored — it does not
 //     finish draining the in-flight ForEachChange batch first).
 //  3. The change-log is not active: the store has no change-feed capability
-//     at all (e.g. tiered, or any store lacking store.ChangeFeedCapability),
+//     at all (a store lacking store.ChangeFeedCapability),
 //     OR it implements store.ChangeLogStatusCapability and reports the log as
 //     OFF (present but disabled — e.g. badger/memory opened without
 //     ChangeLog/WithChangeLog). Watch checks this ONCE, before the very first

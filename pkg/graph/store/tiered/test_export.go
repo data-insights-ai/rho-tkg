@@ -21,6 +21,10 @@ import (
 
 // --- Store field accessors ---
 
+// SetDayEntryFaultForTest makes the write of day entries return fn's error
+// (nil fn: none). Set it before the writes it fails.
+func (ts *Store) SetDayEntryFaultForTest(fn func() error) { ts.dayEntryFault = fn }
+
 // RefShardForTest returns the reference shard's BadgerStore.
 func (ts *Store) RefShardForTest() *BadgerStore { return ts.refShard }
 
