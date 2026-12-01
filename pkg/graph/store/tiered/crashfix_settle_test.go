@@ -551,6 +551,8 @@ func TestShardCatalog_RestoreKeepsDerivedState(t *testing.T) {
 	sc.SealShardCounts("b", 7, 0, map[uint16]int{1: 7}, nil)
 	sc.SetShardNoRows("b", false)
 	sc.SetShardFormerLabels("b", []uint16{3}, true)
+	lsn := func(v uint64) *uint64 { return &v }
+	sc.SetShardLogLSN("b", lsn(4))
 	sc.SealShardCounts("a", 0, 0, nil, nil)
 	sc.SetShardNoRows("a", true)
 	sc.SealShardCounts("gone", 5, 2, map[uint16]int{1: 5}, map[uint16]int{4: 2})
@@ -559,6 +561,7 @@ func TestShardCatalog_RestoreKeepsDerivedState(t *testing.T) {
 	sc.AddShard(ShardEntry{Name: "c", Kind: ShardEvent, Tier: TierCold, Path: "events/c", TimeStart: base, TimeEnd: base, ApproxNodes: 7, ApproxRels: 3})
 	sc.AddShard(ShardEntry{Name: "r", Kind: ShardEvent, Tier: TierCold, Path: "events/r", TimeStart: base, TimeEnd: base})
 	sc.SealShardCounts("r", 5, 2, map[uint16]int{1: 5}, map[uint16]int{4: 2})
+	sc.SetShardLogLSN("r", lsn(3))
 
 	snapshot := sc.snapshotShards()
 	// The transaction: a new shard, a tier change, a removal.
@@ -581,6 +584,7 @@ func TestShardCatalog_RestoreKeepsDerivedState(t *testing.T) {
 	sc.UnsealShardCounts("r")
 	sc.SetShardRecover("r", true)
 	sc.SealShardCounts("r", 6, 2, map[uint16]int{1: 5}, map[uint16]int{4: 2})
+	sc.SetShardLogLSN("r", lsn(9))
 	sc.SetShardRecover("r", false)
 
 	sc.restoreShards(snapshot)
@@ -607,10 +611,13 @@ func TestShardCatalog_RestoreKeepsDerivedState(t *testing.T) {
 	if e, _ := sc.GetShard("r"); !e.CountsSealed || e.ApproxNodes != 6 || e.ApproxRels != 2 {
 		t.Errorf("r after the rollback: sealed %v with %d nodes and %d rels; want the new seal's 6 and 2 (resealed meanwhile, equal counts by label)", e.CountsSealed, e.ApproxNodes, e.ApproxRels)
 	}
+	if e, _ := sc.GetShard("r"); e.LogLSN == nil || *e.LogLSN != 9 {
+		t.Errorf("r's highest change-log LSN after the rollback: %v; want the new seal's 9", e.LogLSN)
+	}
 	b, _ := sc.GetShard("b")
-	if b.CountsSealed || b.FormerLabelsKnown || len(b.NodeCountsByLabel) != 0 || !b.Recover {
-		t.Errorf("b after the rollback: sealed %v, former known %v, counts %v, recover %v; want the unseal and the mark kept",
-			b.CountsSealed, b.FormerLabelsKnown, b.NodeCountsByLabel, b.Recover)
+	if b.CountsSealed || b.FormerLabelsKnown || len(b.NodeCountsByLabel) != 0 || !b.Recover || b.LogLSN != nil {
+		t.Errorf("b after the rollback: sealed %v, former known %v, counts %v, recover %v, log LSN %v; want the unseal and the mark kept",
+			b.CountsSealed, b.FormerLabelsKnown, b.NodeCountsByLabel, b.Recover, b.LogLSN)
 	}
 }
 

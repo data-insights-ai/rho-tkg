@@ -348,7 +348,8 @@ func (ts *Store) ForEachChange(afterLSN uint64, fn func(storecontract.ChangeReco
 
 // mergeChangeFeed is the W-bounded paged k-way merge (ADR-0005 §2.2 option 1). It
 // pages every catalog-listed shard's log (ref + archive + all event shards,
-// regardless of tier), buffering a bounded page per shard, and emits the
+// regardless of tier; a closed one with nothing after the cursor is not
+// opened), buffering a bounded page per shard, and emits the
 // globally-smallest LSN <= W until all shards are exhausted. It holds at most ONE
 // shard checked out at a time (checkout → page → checkin); only the small
 // per-shard buffers coexist in RAM (docs/architecture.md "Sequential ForEach").
@@ -491,7 +492,8 @@ const (
 // page checks out the shard, pages up to changeFeedPageSize records with
 // afterLSN < LSN <= w, then checks in — so fn (called by the merge) always runs
 // with no shard held. A closed cold shard is opened read-only for the page (its
-// log is immutable) and closed by checkin; no flush on a closed shard.
+// log is immutable) and closed by checkin; no flush on a closed shard. A closed
+// shard whose sealed highest LSN is at or below afterLSN is not opened.
 func (s *logShardSource) page(ts *Store, afterLSN, w uint64) ([]storecontract.ChangeRecord, error) {
 	switch s.kind {
 	case logShardRef:
@@ -512,6 +514,9 @@ func (s *logShardSource) page(ts *Store, afterLSN, w uint64) ([]storecontract.Ch
 		}
 		return pageBoundedFeed(archive, afterLSN, w)
 	case logShardEvent:
+		if s.es.sealedLogAtOrBelow(afterLSN) {
+			return nil, nil // closed and holding no record after the cursor: not opened
+		}
 		store, release, err := s.es.checkoutStoreReadOnly(ts)
 		if err != nil {
 			return nil, err

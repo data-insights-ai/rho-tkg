@@ -6,7 +6,9 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
 	"github.com/data-insights-ai/rho-tkg/v4/internal/testtier"
@@ -56,6 +58,53 @@ func assertLSNContiguous(t *testing.T, recs []storecontract.ChangeRecord) {
 		if r.LSN != uint64(i+1) {
 			t.Fatalf("record[%d] LSN = %d, want %d (LSNs must be 1..N gap-free, ascending)", i, r.LSN, i+1)
 		}
+	}
+}
+
+// The highest LSN a store holds counts a buffered record, and one a flush has
+// taken from the buffer and not yet committed: it waits for that flush.
+func TestChangeLogHighLSN_CountsARecordInFlight(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var armed atomic.Bool
+	bs, err := New(Config{InMemory: true, ChangeLog: true, BeforeFlushRows: func(bool) error {
+		if armed.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bs.Close() })
+	putTestNode(t, bs, 1, 10, nil)
+	if h, err := bs.ChangeLogHighLSN(); err != nil || h != 1 {
+		t.Fatalf("highest LSN %d (%v) with record 1 in the buffer, want 1", h, err)
+	}
+	armed.Store(true)
+	flushed := make(chan error, 1)
+	go func() { flushed <- bs.Flush() }()
+	<-entered
+	high := make(chan uint64, 1)
+	go func() {
+		h, err := bs.ChangeLogHighLSN()
+		if err != nil {
+			t.Error(err)
+		}
+		high <- h
+	}()
+	select {
+	case h := <-high:
+		close(release)
+		t.Fatalf("highest LSN %d while the flush of record 1 is in flight, want it after the flush", h)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	if err := <-flushed; err != nil {
+		t.Fatal(err)
+	}
+	if h := <-high; h != 1 {
+		t.Fatalf("highest LSN %d, want 1", h)
 	}
 }
 

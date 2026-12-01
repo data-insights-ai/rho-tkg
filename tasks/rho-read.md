@@ -963,7 +963,7 @@ memory store, and a production-sized dataset (12 days, about 270 million lines) 
 | a transaction that reads its own writes | a write is in the store at once (`internal/core/tx.go:83-96`); the read overlays the buffer, the door by prefix | the same per shard; a day entry is committed to the global index at once | yes |
 | `Constraints().CreateUnique` | declares the owner index | the same; the label is in `Config.RefLabels` at `New` (`tieredstore.go:63-65`) | once per label |
 | `Index().CreateProperty` | once | to every shard (`shard_index_fanout.go:158`; not traced further) | once |
-| `Replication().Watch` | a page of 256 by one seek, after the flush (`badgerstore_changelog.go:664-734`); its iterator sets no prefix (`:696-712`), so it merges the tables of every keyspace (`docs/badger.md` §3) | every pull flushes every open shard and pages every shard that holds rows, closed ones opened | badger: yes, with the prefix set in step 1. Tiered: no; step 5 |
+| `Replication().Watch` | a page of 256 by one seek, after the flush (`badgerstore_changelog.go:664-734`); its iterator sets no prefix (`:696-712`), so it merges the tables of every keyspace (`docs/badger.md` §3) | every pull flushes every open shard and pages every shard that holds rows; a closed one with nothing after the cursor is not opened (step 5) | badger: yes, with the prefix set in step 1. Tiered: yes, by the open shards and the closed ones with new records |
 | `LastCommittedLSN` | not traced | flushes every open shard (`tieredstore_changelog.go:273-287`) | per call |
 
 - **The store for the production-sized dataset: tiered**, configured as ai-soc's product configures it, plus the
@@ -995,7 +995,7 @@ Sizes are estimates.
 | 2 | ai-soc | the program opens one badger store from a flag; every edge read goes through the door | the program's main, its writer and rule follower | the program's findings on its medium set equal the memory run's; `MemoryAccount` and live heap at two sizes | medium |
 | 3 | ai-soc | the program's own tables of nodes are bounded | its writer and rule follower | live heap on the late quarter of a 12-day slice at most 1.2 times the early quarter's, the ID sets taken out | medium |
 | 4 (built) | rho | tiered: the days of a node in the global index, the ordered read over the shards | new `store/tiered/tieredstore_adjacency_by_start.go`; hunks in `owner_index.go`, `tieredstore_write_rel.go`, `tieredstore_write_history.go`, `tieredstore.go`; `docs/api.md`, `docs/CHANGELOG.md` | the door tests over tiered; the distance test; the late-edge and moved-start test; the reopen test | large: about 500 lines of code, 400 of tests |
-| 5 | rho | a pull of the tiered change feed leaves out a closed shard whose sealed highest LSN is at or below the cursor | `store/tiered/shard_catalog.go`, `tieredstore_shard_counts.go`, `tieredstore_changelog.go`; `replication/watch.go` (its comment) | the shard opens of one pull with 2, 8 and 32 closed shards behind the cursor: the last at most 1.2 times the first; the feed equals the unbounded merge | small: about 150 lines |
+| 5 (built) | rho | a pull of the tiered change feed leaves out a closed shard whose sealed highest LSN is at or below the cursor | `store/tiered/shard_catalog.go`, `tieredstore_shard_counts.go`, `tieredstore_changelog.go`; `replication/watch.go` (its comment) | the shard opens of one pull with 2, 8 and 32 closed shards behind the cursor: the last at most 1.2 times the first; the feed equals the unbounded merge | small: about 150 lines |
 | 6 | ai-soc | the program opens the tiered store in place of the badger store (the configuration above) | the program's main and writer | the findings on the medium set equal step 2's; shard opens per 1,000 lines on the last third of a 12-day slice at most 1.2 times the first third's | small to medium |
 
 - **The first step that lets the production-sized dataset run is step 3**, on one badger store. What it costs: the
@@ -1071,7 +1071,14 @@ pass over or repair a removed, a ghost and a moved entry.
 
 Step 4 (tiered) is built on the same branch, not released: the door tests run over tiered with its cold days
 closed, with the same oracle; the latest-before read 1, 4 and 16 days back opens 1 / 1 / 1 shards; a late edge, a
-moved start, untimed edges and a reopen equal the oracle and an unbroken run. Open: steps 2, 3, 5 and 6.
+moved start, untimed edges and a reopen equal the oracle and an unbroken run. Open: steps 2, 3 and 6.
+
+Step 5 (the change feed) is built on the same branch, not released: a shard's seal records the highest change-log LSN
+it holds (`BadgerStore.ChangeLogHighLSN`, the buffer and the committed records after any flush in flight; catalog
+`log_lsn`), and the merge does not open a closed shard whose recorded LSN is at or below the cursor. Where the code
+answered: no sealed LSN existed per shard; it is recorded with the other sealed counts and dropped with them. One pull
+with 2, 8 and 32 closed days behind the cursor opened 2 / 8 / 32 shards before, 0 / 0 / 0 after, and 0 after a
+reopen; the records equal the pull from the start after the cursor.
 
 #### Open points
 
@@ -1081,8 +1088,6 @@ moved start, untimed edges and a reopen equal the oracle and an unbroken run. Op
 - The disk adjacency reads that name no time walk the whole write buffer per read
   (`store/badger/badgerstore_adjacency_disk.go:79-101`). ai-soc's small program leaves them for the door in step
   2; ai-soc's product still pays the walk. Listing those keys by prefix is not part of this item.
-- `replication/watch.go:55-57` says a tiered store has no change feed; it has one
-  (`store/tiered/tieredstore_changelog.go:323`). The comment is corrected with step 5.
 - A day entry is written by one index transaction. Whether that shows in a run's profile is not known; the batch
   before the rows is the answer if it does.
 - The retention purge is refused while the change log is on, so a store of ai-soc's small program cannot drop a

@@ -572,6 +572,27 @@ func (bs *Store) LastCommittedLSN() (uint64, error) {
 	return lsn, nil
 }
 
+// ChangeLogHighLSN is the highest LSN of a change-log record the store holds,
+// committed or buffered; 0 when it holds none.
+func (bs *Store) ChangeLogHighLSN() (uint64, error) {
+	if err := bs.checkOpen(); err != nil {
+		return 0, err
+	}
+	bs.flushMu.Lock() // no flush is between its buffer and its commit
+	defer bs.flushMu.Unlock()
+	var high uint64
+	bs.wbMu.Lock()
+	for _, r := range bs.pendingLog {
+		high = max(high, r.lsn)
+	}
+	bs.wbMu.Unlock()
+	err := bs.view(func(txn *badgerv4.Txn) error {
+		high = max(high, maxChangeLogLSN(txn))
+		return nil
+	})
+	return high, err
+}
+
 // ChangeLogEnabled reports whether this store is recording mutations to its
 // change-log (store.ChangeLogStatusCapability). False when opened without the
 // change-log — the feed methods still work but return empty.

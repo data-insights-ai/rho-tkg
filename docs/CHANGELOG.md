@@ -29,6 +29,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   without it fails `New`; a relationship whose legs lie on two shards is refused by its shards. Tests
   `TestAdjacentByValidStart_*` over tiered with its cold days closed, `_DaysBackOpenTheSameShards`,
   `_LateAndMovedEdges`, `_DayEntryBeforeTheRow`, `_StaleDaysAreCounted`, `_TieredResetListsTheDaysAgain`.
+- **A tiered change-feed pull leaves out a closed shard with nothing after its cursor (RHO-1013, step 5)** — a shard's
+  seal records the highest change-log LSN it holds (`BadgerStore.ChangeLogHighLSN`: buffered and committed records,
+  after any flush in flight; catalog `log_lsn`, dropped with the seal), and the feed's merge does not open a closed
+  shard whose recorded LSN is at or below the cursor. One pull with 2, 8 and 32 closed days behind the cursor opened
+  2 / 8 / 32 shards; now 0 / 0 / 0, after a reopen too, with the same records. Tests
+  `TestChangeFeed_PullLeavesClosedShardsBehindTheCursor`, `TestChangeLogHighLSN_CountsARecordInFlight`,
+  `TestShardCatalog_RestoreKeepsDerivedState`.
 
 ## [4.107.25] - 2026-11-30
 
