@@ -1144,6 +1144,9 @@ type Store struct {
 	// logSeq: nextLSN() draws from it and the open-time watermark is folded in via
 	// Observe.
 	logSeqSource ChangeLogSeqSource
+	// logHigh is the highest LSN of a record the store holds or has buffered:
+	// the persisted one at open, raised by every LSN it mints (ChangeLogHighLSN).
+	logHigh atomic.Uint64
 	// onChangeLogFlush (Config.OnChangeLogFlush) persists the store-global
 	// allocator watermark after a log-bearing flush commits. nil = standalone.
 	onChangeLogFlush func() error
@@ -2175,6 +2178,7 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 		if err != nil {
 			return err
 		}
+		bs.noteLogLSN(lastLSN)
 		if bs.logSeqSource != nil {
 			// Tiered: fold this shard's watermark into the store-global allocator so the shared
 			// sequence resumes above every shard's max, even a cold shard opened read-only later.

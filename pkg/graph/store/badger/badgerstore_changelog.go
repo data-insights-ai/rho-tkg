@@ -46,10 +46,20 @@ type ChangeLogSeqSource interface {
 // otherwise (standalone). Called only under wbMu, so the mint is serialized
 // with record buffering.
 func (bs *Store) nextLSN() uint64 {
+	var lsn uint64
 	if bs.logSeqSource != nil {
-		return bs.logSeqSource.Next()
+		lsn = bs.logSeqSource.Next()
+	} else {
+		lsn = bs.logSeq.Add(1)
 	}
-	return bs.logSeq.Add(1)
+	bs.noteLogLSN(lsn)
+	return lsn
+}
+
+// noteLogLSN raises the store's highest held LSN (ChangeLogHighLSN) to lsn.
+func (bs *Store) noteLogLSN(lsn uint64) {
+	for cur := bs.logHigh.Load(); lsn > cur && !bs.logHigh.CompareAndSwap(cur, lsn); cur = bs.logHigh.Load() {
+	}
 }
 
 // logChangeRaw buffers one change-log record for the next flush, assigning it a
@@ -578,19 +588,7 @@ func (bs *Store) ChangeLogHighLSN() (uint64, error) {
 	if err := bs.checkOpen(); err != nil {
 		return 0, err
 	}
-	bs.flushMu.Lock() // no flush is between its buffer and its commit
-	defer bs.flushMu.Unlock()
-	var high uint64
-	bs.wbMu.Lock()
-	for _, r := range bs.pendingLog {
-		high = max(high, r.lsn)
-	}
-	bs.wbMu.Unlock()
-	err := bs.view(func(txn *badgerv4.Txn) error {
-		high = max(high, maxChangeLogLSN(txn))
-		return nil
-	})
-	return high, err
+	return bs.logHigh.Load(), nil
 }
 
 // ChangeLogEnabled reports whether this store is recording mutations to its

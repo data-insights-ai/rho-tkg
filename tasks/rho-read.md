@@ -1074,8 +1074,8 @@ closed, with the same oracle; the latest-before read 1, 4 and 16 days back opens
 moved start, untimed edges and a reopen equal the oracle and an unbroken run. Open: steps 2, 3 and 6.
 
 Step 5 (the change feed) is built on the same branch, not released: a shard's seal records the highest change-log LSN
-it holds (`BadgerStore.ChangeLogHighLSN`, the buffer and the committed records after any flush in flight; catalog
-`log_lsn`), and the merge does not open a closed shard whose recorded LSN is at or below the cursor. Where the code
+it holds (`BadgerStore.ChangeLogHighLSN`, the persisted one at open raised by every LSN the shard mints, no lock and
+no seek; catalog `log_lsn`), and the merge does not open a closed shard whose recorded LSN is at or below the cursor. Where the code
 answered: no sealed LSN existed per shard; it is recorded with the other sealed counts and dropped with them. One pull
 with 2, 8 and 32 closed days behind the cursor opened 2 / 8 / 32 shards before, 0 / 0 / 0 after, and 0 after a
 reopen; the records equal the pull from the start after the cursor.

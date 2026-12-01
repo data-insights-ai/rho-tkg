@@ -6,7 +6,6 @@ import (
 	"slices"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,51 +60,38 @@ func assertLSNContiguous(t *testing.T, recs []storecontract.ChangeRecord) {
 	}
 }
 
-// The highest LSN a store holds counts a buffered record, and one a flush has
-// taken from the buffer and not yet committed: it waits for that flush.
-func TestChangeLogHighLSN_CountsARecordInFlight(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	var armed atomic.Bool
-	bs, err := New(Config{InMemory: true, ChangeLog: true, BeforeFlushRows: func(bool) error {
-		if armed.CompareAndSwap(true, false) {
-			close(entered)
-			<-release
-		}
-		return nil
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = bs.Close() })
-	putTestNode(t, bs, 1, 10, nil)
-	if h, err := bs.ChangeLogHighLSN(); err != nil || h != 1 {
-		t.Fatalf("highest LSN %d (%v) with record 1 in the buffer, want 1", h, err)
-	}
-	armed.Store(true)
-	flushed := make(chan error, 1)
-	go func() { flushed <- bs.Flush() }()
-	<-entered
-	high := make(chan uint64, 1)
-	go func() {
-		h, err := bs.ChangeLogHighLSN()
+// The highest LSN a store holds counts a buffered record, a committed one, and
+// after a reopen the ones it holds on disk.
+func TestChangeLogHighLSN_CountsBufferedCommittedAndReopened(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Store {
+		bs, err := New(Config{Dir: dir, ChangeLog: true, FlushInterval: time.Hour})
 		if err != nil {
-			t.Error(err)
+			t.Fatal(err)
 		}
-		high <- h
-	}()
-	select {
-	case h := <-high:
-		close(release)
-		t.Fatalf("highest LSN %d while the flush of record 1 is in flight, want it after the flush", h)
-	case <-time.After(20 * time.Millisecond):
+		return bs
 	}
-	close(release)
-	if err := <-flushed; err != nil {
+	high := func(bs *Store, want uint64, when string) {
+		t.Helper()
+		if h, err := bs.ChangeLogHighLSN(); err != nil || h != want {
+			t.Fatalf("highest LSN %s: %d (%v), want %d", when, h, err, want)
+		}
+	}
+	bs := open()
+	high(bs, 0, "of a new store")
+	putTestNode(t, bs, 1, 10, nil)
+	high(bs, 1, "with record 1 in the buffer")
+	if err := bs.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if h := <-high; h != 1 {
-		t.Fatalf("highest LSN %d, want 1", h)
+	putTestNode(t, bs, 2, 10, nil)
+	high(bs, 2, "with record 1 committed and 2 buffered")
+	if err := bs.Close(); err != nil {
+		t.Fatal(err)
 	}
+	bs = open()
+	defer func() { _ = bs.Close() }()
+	high(bs, 2, "after a reopen")
 }
 
 // A change feed page's iterator carries the change log's prefix, so badger
