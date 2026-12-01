@@ -250,7 +250,16 @@ never stops a holder of a pin) left open are each shown by a run or closed.
 - A write to a moving shard waits for the copy: 300 committed transactions on a day whose shard moves all the time
   take about 57 s, 50 to 54 ms without the mover, before and after the gate's fix
   (`go test -tags measure -run TestMeasureCommitsBesideMover ./pkg/graph/`).
-- Readers that hold a shard's pins without a gap keep a move out until its bound; the idle tick tries again.
+- Readers that hold a shard's pins without a gap keep a move out until its bound; the idle tick tries again. Under
+  load made in the test process (2 cores, spinning goroutines, writers fsyncing), 20 moves beside a reader with no gap
+  took 174 s, several refusals each; none was refused for ever.
+- The gate of 4.107.27, on a loaded host, was red in `TestTieredDeletedHistoryReadBesideMover/two_days` (a move refused
+  after its 2 s bound, which the test counted as a failure) and `TestTieredSoakBesideMovers/seed=2` (a transaction
+  waited 5 s behind moves slowed by fsync). The same load made in the test process reproduces both; the stack showed
+  the mover in an fsync and everything else waiting on it, not a deadlock. The missing-folder messages came after
+  the test gave up and removed its folder (first one 17 ms after the failure line; one names the volume's `events`
+  folder, which the store never removes). The tests now try a refused move again and bound a step by 20 times the
+  longest finished move (at least 5 s): green under that load, a waiter, mover or endless refusal still fails.
 - The class table runs its events before or after a unit. Columns where a background actor runs during the unit
   (the mover, the store's own tick, a handle closed in between, a standalone writer, a history reader) are written
   and not run (local evidence of RHO-1015).

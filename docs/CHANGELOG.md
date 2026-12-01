@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The tiered hang tests no longer fail on a loaded host** — a move refused after its bound is tried again, and a
+  step may wait 20 times the longest finished move (at least 5 s); the store's code is unchanged.
+
 ## [4.107.27] - 2026-12-01
 
 ### Fixed

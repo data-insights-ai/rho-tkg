@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,8 +23,12 @@ import (
 // Callers of a tiered store beside a shard's mover, its writable upgrade or its idle close: each actor
 // must keep finishing its steps, else the run fails with every goroutine printed.
 
-// pwStall is how long an actor may go without finishing a step.
+// pwStall is the least time an actor may go without finishing a step.
 const pwStall = 5 * time.Second
+
+// pwMoves is how many of the longest finished moves an actor's step may wait for: a write waits for the
+// move of each day it touches, at most ten operations and a rollback over every day.
+const pwMoves = 20
 
 // pwActor is one goroutine of a run. An actor with n > 0 is a unit stream and the run ends when every
 // unit stream has done its n steps; an actor with n == 0 runs beside them until then.
@@ -33,10 +38,12 @@ type pwActor struct {
 	step func(i int) error
 	// errs counts a step's error as a failure; a mover's refusal is not one.
 	errs bool
+	// mover marks an actor whose steps are the moves the others may wait for; their longest sets the bound.
+	mover bool
 }
 
-// pwRun runs the actors and fails when one of them finishes no step for pwStall. A stalled run leaves its
-// goroutines and its store behind, so the caller closes the store only when pwRun returns true.
+// pwRun runs the actors and fails when one finishes no step for pwMoves longest moves, at least pwStall.
+// A stalled run leaves its goroutines and store behind; the caller closes the store only on true.
 func pwRun(t *testing.T, actors []pwActor) bool {
 	t.Helper()
 	stop := make(chan struct{})
@@ -47,6 +54,7 @@ func pwRun(t *testing.T, actors []pwActor) bool {
 		err   atomic.Value
 	}
 	sts := make([]*state, len(actors))
+	var longest atomic.Int64
 	var units, sides sync.WaitGroup
 	for k, a := range actors {
 		st := &state{}
@@ -68,7 +76,18 @@ func pwRun(t *testing.T, actors []pwActor) bool {
 					default:
 					}
 				}
-				if err := a.step(i); err != nil && a.errs && st.err.Load() == nil {
+				start := time.Now()
+				err := a.step(i)
+				for took, l := int64(time.Since(start)), longest.Load(); a.mover && took > l; l = longest.Load() {
+					if longest.CompareAndSwap(l, took) {
+						break
+					}
+				}
+				if errors.Is(err, errPwAgain) {
+					i--
+					continue
+				}
+				if err != nil && a.errs && st.err.Load() == nil {
 					st.err.Store(fmt.Errorf("%s step %d: %w", a.name, i, err))
 				}
 				st.steps.Add(1)
@@ -92,13 +111,15 @@ func pwRun(t *testing.T, actors []pwActor) bool {
 			return true
 		case <-tick.C:
 		}
+		bound := max(pwStall, pwMoves*time.Duration(longest.Load()))
 		for k, st := range sts {
-			if st.ended.Load() || time.Since(time.Unix(0, st.last.Load())) <= pwStall {
+			if st.ended.Load() || time.Since(time.Unix(0, st.last.Load())) <= bound {
 				continue
 			}
 			buf := make([]byte, 8<<20)
 			buf = buf[:runtime.Stack(buf, true)]
-			t.Fatalf("%s finished no step for %v after %d steps\n%s", actors[k].name, pwStall, st.steps.Load(), buf)
+			t.Fatalf("%s finished no step for %v (longest move %v) after %d steps\n%s", actors[k].name, bound,
+				time.Duration(longest.Load()), st.steps.Load(), buf)
 		}
 	}
 }
@@ -218,15 +239,24 @@ func (w *pwWorld) reader(id types.NodeID, want []string) func(int) error {
 }
 
 // mover moves the shard name to the cold volume and back, all the time; with n > 0 it is a unit stream
-// of n moves, each of which must complete.
+// of n moves, each of which must complete, a move refused for held pins tried again.
 func (w *pwWorld) mover(name string, n int) pwActor {
 	vols := []string{"cold", "hot"}
-	return pwActor{name: "mover of " + name, n: n, errs: n > 0, step: func(i int) error {
+	return pwActor{name: "mover of " + name, n: n, errs: n > 0, mover: true, step: func(i int) error {
 		err := w.ts.MoveShard(ftCtx, name, vols[i%2])
 		time.Sleep(time.Millisecond)
+		if n > 0 && err != nil && strings.Contains(err.Error(), pwRefused) {
+			return errPwAgain
+		}
 		return err
 	}}
 }
+
+// errPwAgain is a step's answer that it is tried again: the step is not finished, its time is a move's.
+var errPwAgain = errors.New("tried again")
+
+// pwRefused is the text of a move refused because the shard's pins were held past its wait's bound.
+const pwRefused = "pins were held past the wait's bound"
 
 // nodeCount is the number of live nodes.
 func (w *pwWorld) nodeCount(t *testing.T) int {
@@ -373,7 +403,7 @@ func TestTieredSoakBesideMovers(t *testing.T) {
 			txRng, aloneRng := rand.New(rand.NewSource(seed)), rand.New(rand.NewSource(seed+1000))
 			var rolled atomic.Int64
 			ok := pwRun(t, []pwActor{
-				{name: "mover of every day", step: func(i int) error {
+				{name: "mover of every day", mover: true, step: func(i int) error {
 					names := w.shardNames()
 					err := w.ts.MoveShard(ftCtx, names[i%len(names)], vols[i/len(names)%2])
 					time.Sleep(time.Millisecond)
