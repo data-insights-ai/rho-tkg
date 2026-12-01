@@ -352,8 +352,8 @@ In ai-soc: `TestStoreLayoutMatchesTheAgreedTable` asserts the store's configurat
 - owner: the coordinating session
 - depends: -
 - blocks: -
-- links: branch `changelog-drop-read`, merged into `dev`; its caller: ai-soc-MVP's reasoner (`sigma-new/reasoner.go`
-  `Follow`, branch `mvp-new-rho`), which drops what it has evaluated: the 12-day cut takes 1,588 MB instead of 2,526
+- links: branch `changelog-drop-read`, merged into `dev`; its caller: a consumer's rule evaluation, which follows the
+  feed and drops what it has evaluated: a production-sized dataset of 12 days takes 1,588 MB instead of 2,526
 
 #### Goal
 
