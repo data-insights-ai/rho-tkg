@@ -225,6 +225,53 @@ relationship of the type, read the column; asserts exactly the new relationship.
 
 - ai-soc does not call Clear in production.
 
+### RHO-1015 A cold shard closed by the idle sweep inside a transaction keeps the transaction's change records
+
+- area: RHO
+- kind: fix
+- provides: CORRECT
+- state: idea
+- release: next
+- owner: -
+- depends: -
+- blocks: a consumer of the tiered change feed (`Replication().Watch`, `ExportSince`) under a positive `IdleTimeout`
+- links: -
+
+#### Goal
+
+A consumer of the change feed gets every committed mutation. On a tiered store with the change log and a positive
+`IdleTimeout`, a transaction that writes into a cold day and commits more than `IdleTimeout` later loses the change
+records of those writes: the rows are committed, the feed has no record of them.
+
+#### Current state
+
+- Reproduced on dev (983279f9 and this item's base) and on v4.107.25, with no test hook: a tiered store with
+  `MintAtValidFrom`, `RelsByMint`, `ChangeLog`, cold days closed, `IdleTimeout` 5 ms; ten transactions each create a
+  relationship on a cold day, wait 50 ms, create a node and commit. The feed from 0 holds 14 records for 25 committed
+  mutations; all ten relationship rows are there. With `IdleTimeout` 0 it holds 25.
+- A graph transaction on tiered uses the store-wide change-log scope (`internal/core/tx.go:257`,
+  `store/tiered/tieredstore_changelog.go:708-773`): each shard's records wait unminted in `scopeLog` on its badger
+  handle (`store/badger/badgerstore_changelog.go:443-532`) until `CommitLogScope`.
+- `closeIdleShards` (`store/tiered/tieredstore_lifecycle.go:894-921`) closes a cold shard idle longer than the
+  timeout with no pin, whether a scope is open or not; the close flushes the pending rows and drops the handle's
+  `scopeLog`. `CommitLogScope` then visits the open shards only (`forEachScopeShard`, `:793`). The two other closes
+  of a cold handle skip a shard while a scope is open: `closeEmptyDemotedShardsLocked` (`:864`) and the handle
+  sweep (`handle_sweep.go:797-800`).
+
+#### Design
+
+- Not designed. The idle close leaves a shard alone while the store's scope is open, as the other two closes do,
+  or the scope's records move with the handle; which one keeps the open-handle bound is the design's question.
+
+#### Test
+
+The case above as a test in `pkg/graph`, results only: the feed from 0 holds one record per committed mutation, with
+a positive `IdleTimeout` and a transaction that outlives it; red on dev.
+
+#### Open points
+
+- How long ai-soc's transactions on the tiered store run against its `IdleTimeout` is not traced.
+
 ### RHO-38 A catalog rollback restores only what its own operation changed
 
 - area: RHO
