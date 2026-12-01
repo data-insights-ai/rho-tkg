@@ -1158,3 +1158,75 @@ func TestAdjacentByValidStart_RefusalsAlikeOnEveryStore(t *testing.T) {
 		}
 	}
 }
+
+// On a tiered store with the option, Archive of a node with a relationship on
+// the reference shard is refused before any effect: no archive shard is made
+// and the node and its relationships read as before. A node whose
+// relationships all lie on mint shards is archived and its door answers as
+// before.
+func TestAdjacentByValidStart_ArchiveRefusedBeforeAnyEffect(t *testing.T) {
+	ts, err := tiered.New(tiered.Config{DataDir: t.TempDir(), RefLabels: []string{"File", "Proc"},
+		ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC, ColdAfter: 48 * time.Hour,
+		MintAtValidFrom: true, RelsByMint: true, RefTypes: []string{"OWNS"}, AdjacencyByValidStart: true, MemTableSize: 8 << 20,
+		Clock: func() time.Time { return byStartClock }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := graphpkg.New(graphpkg.Config{SnowflakeNodeID: 1, UntimedValidStart: graphpkg.UntimedUnbounded, Store: ts})
+	if err != nil {
+		t.Fatal(errors.Join(err, ts.Close()))
+	}
+	defer func() { _ = g.Close() }()
+	w := byStartOn(t, g, nil, nil)
+	var away types.NodeID
+	w.tx(t, func(tx *graphpkg.GraphTx) error {
+		n, err := tx.AddNode([]string{"File"}, nil)
+		if err != nil {
+			return err
+		}
+		away = n.ID()
+		for _, e := range []struct {
+			typ      string
+			from, to types.NodeID
+		}{{"OWNS", w.hub, w.peer}, {"LOAD", w.hub, w.peer}, {"LOAD", away, w.peer}} {
+			if _, err := tx.AddRelationshipByID(e.typ, e.from, e.to, map[string]any{"tkg_valid_from": int64(byStartDay(1, 1)), "n": int64(1)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	all := byStartRanges[0]
+	answers := func(node types.NodeID, typs ...string) []string {
+		t.Helper()
+		var out []string
+		for _, typ := range typs {
+			hub := w.hub
+			w.hub = node
+			want := w.oracle(t, typ, false, all, false)
+			got, _ := w.read(t, typ, false, all, false, 0)
+			w.hub = hub
+			if len(want) != 1 || !slices.Equal(got, want) {
+				t.Errorf("node %d %s: door %v, adjacency %v, want one row in both", node, typ, got, want)
+			}
+			out = append(out, got...)
+		}
+		return out
+	}
+	before := answers(w.hub, "OWNS", "LOAD")
+	if err := g.Tier().Archive(w.hub); !errors.Is(err, graphpkg.ErrAdjacencyByValidStartUnsupported) {
+		t.Errorf("Archive of a node with a relationship on the reference shard to another node: %v, want ErrAdjacencyByValidStartUnsupported", err)
+	}
+	if ts.HasArchiveShardForTest() {
+		t.Error("the refused Archive made the archive shard")
+	}
+	if after := answers(w.hub, "OWNS", "LOAD"); !slices.Equal(after, before) {
+		t.Errorf("after the refused Archive: %v, want %v", after, before)
+	}
+	before = answers(away, "LOAD")
+	if err := g.Tier().Archive(away); err != nil {
+		t.Fatalf("Archive of a node whose relationships lie on mint shards: %v", err)
+	}
+	if after := answers(away, "LOAD"); !slices.Equal(after, before) {
+		t.Errorf("after the Archive of the node: %v, want %v", after, before)
+	}
+}

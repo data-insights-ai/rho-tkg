@@ -61,7 +61,17 @@ func (ts *Store) ArchiveNode(nid types.NodeID) error {
 		return err
 	}
 
-	// 3. Open and pin refArchive. Relationship placement planning below needs
+	// 3. Collect all unique rel IDs touching the node. A store that keeps the
+	// by-start entries refuses their move before any effect: it is a split
+	// write, which its shards refuse.
+	outIDs := ref.OutgoingRelIDs(id)
+	inIDs := ref.IncomingRelIDs(id, 0)
+	relIDs := mergeUniqueRelIDs(outIDs, inIDs)
+	if ts.adjByStart && len(relIDs) > 0 {
+		return fmt.Errorf("graph: archive: %w: the node has relationships on the reference shard", storecontract.ErrAdjacencyByValidStartUnsupported)
+	}
+
+	// 4. Open and pin refArchive. Relationship placement planning below needs
 	// the target archive handle.
 	if err := ts.ensureRefArchive(); err != nil {
 		return err
@@ -75,10 +85,6 @@ func (ts *Store) ArchiveNode(nid types.NodeID) error {
 		return fmt.Errorf("graph: archive: refArchive unexpectedly nil after ensureRefArchive")
 	}
 
-	// 4. Collect all unique rel IDs touching the node.
-	outIDs := ref.OutgoingRelIDs(id)
-	inIDs := ref.IncomingRelIDs(id, 0)
-	relIDs := mergeUniqueRelIDs(outIDs, inIDs)
 	moves, releaseMoves, err := ts.planRelationshipPlacementMoves(types.NodeID(id), relIDs, ref, archive)
 	if err != nil {
 		return err

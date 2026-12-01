@@ -952,8 +952,8 @@ memory store, and a production-sized dataset (12 days, about 270 million lines) 
   one shard open each. A single create needs no tiered refusal: the shards refuse both halves of a split write
   before any side effect (step 1). A gather releases its shard before `fn`,
   so a read that takes many rows of one closed day opens it once per gather (1, 2, 4, ... 256 rows) unless the
-  meter holds shards. Not traced: `ArchiveNode` of a node with an edge on the reference shard moves it as a split
-  write, which the shards refuse.
+  meter holds shards. `ArchiveNode` of a node with an edge on the reference shard would move it as a split write,
+  which the shards refuse: it is refused before any effect; a node whose edges all lie on mint shards moves alone.
 - **Cost budget.** RAM: the 1 MiB table. Disk: one key of 28 B per (direction, node, type, day, shard). Writes:
   one index transaction per new entry, as one unique-key claim costs (`owner_index.go:226-242`); if a run shows
   it in the profile, the entries of one flush go as one batch before the rows (`syncOwnerIndexBeforeRows`).
