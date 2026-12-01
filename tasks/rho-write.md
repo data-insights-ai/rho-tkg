@@ -317,6 +317,73 @@ The change feed is the graph's own account of its changes. The promise:
 - The sharded pull takes its bound after the flush; a retention drop of a day removes records a slow reader has not
   read. Both read from code, not shown red.
 
+### RHO-1016 A wait for a tiered shard's pins never stops a holder of a pin
+
+- area: RHO
+- kind: fix
+- provides: CORRECT
+- state: designed; build next
+- release: next
+- owner: the coordinating session
+- depends: -
+- blocks: RHO-1015 (its random run hangs on tiered); every caller of a tiered store that moves shards, or that reads
+  a deleted entity's history beside a writer on a cold day
+- links: the prototypes and the hang workload in `tasks/evidence/RHO-1016/design/` (local)
+
+#### Goal
+
+A caller of a tiered store never waits for ever. Whoever waits for a shard's pins does not, while it waits, stop a
+holder of a pin on that shard.
+
+#### Current state
+
+- Released (v4.107.25) hangs, with no transaction and no change log needed. A pin is a caller's count on a shard
+  that keeps its handle open; a gate makes new pins on the shard wait. Three places close a shard's gate first and
+  then wait for its pins: the mover (`store/tiered/shard_move.go`, its first wait and its second, for the read-only
+  handle), a writer that makes a read-only handle writable (`tieredstore_lifecycle.go`), and the handle sweep (its
+  wait ends after 1 s). Many doors ask for a second pin on a shard they already hold: the history walk pins the
+  caller's own shard before it compares (`tieredstore_read_history.go`), and the relationship doors pin an
+  endpoint's shard and then the relationship's day. A holder that asks again waits for the gate; the gate's owner
+  waits for the holder.
+- Measured, one process per run, a run fails when no unit finishes for 5 s:
+  - a transaction creates a node and rolls back beside a shard that moves to and fro: 10 of 10 runs hang on
+    v4.107.25, also with the change log off; the same for a created relationship;
+  - a plain read of a deleted node's history beside the mover: 5 of 5;
+  - with no move at all: a reader of a deleted node's history and a standalone writer on the same cold day, the
+    handle closed in between: 5 of 5.
+- A repair at the callers does not close it: with the history walk skipping the caller's shard before it pins it,
+  two readers on two days with two movers still hang 5 of 5.
+
+#### Design
+
+- A gate closes only on a shard without pins: the check and the closing are one step under the shard's lock, as the
+  idle close and the cap pass already skip a pinned shard.
+- A mover that finds pins waits with the gate open and gives up after a bound; the idle tick tries again, as it does
+  after a failed move.
+- After the copy, readers keep the source's read-only handle until none holds it; only then is it withdrawn.
+- A writer that needs a writable handle waits for the readers with the gate open; the swap runs under the shard's
+  lock.
+- The handle sweep follows the same rule.
+- Beside it, as a saving and not as the fix: the history walk skips the caller's shard before it pins it, and a
+  relationship door asks for an endpoint's shard only when it differs from the one it holds.
+
+#### Test
+
+- Each test fails when no unit finishes for 5 s, with every goroutine printed, and compares the result where there
+  is one. Red first on the base: the rollback of a created node and of a created relationship beside a mover on
+  the unit's day; a read of a deleted node's history beside it; two such readers on two days with a mover each; a
+  reader of a deleted node's history beside a standalone writer on the same cold day with no move.
+- A soak: transactions with rollbacks, standalone writes and a follower pulling, while every cold day moves all the
+  time; the follower, a replica from 0 and the reopened store equal the primary.
+- Over the tiered suite, no goroutine asks for a waiting pin on a shard it holds (the store's checkout hook).
+- A mover is not starved: beside a steady reader a move still completes within a bound.
+- The store's own move tests and the tiered suite stay green, also under the race detector.
+
+#### Open points
+
+- `Clear` waits for pins under the shard's lock without a bound; it sets no gate.
+- A write to a moving shard waits for the copy: 300 commits take about 15 s beside a mover, 0.6 s without.
+
 ### RHO-38 A catalog rollback restores only what its own operation changed
 
 - area: RHO

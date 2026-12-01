@@ -85,6 +85,7 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-36 | The flush pass over every open writable shard has a bounded cost | idea | 5.20 | - | [rho-write](rho-write.md) |
 | RHO-37 | badger's Clear invalidates every cached relationship column | parked: not on ai-soc's path, not reproduced | later | - | [rho-write](rho-write.md) |
 | RHO-1015 | Every change writes its change record with its row, so a reader of the feed arrives at the same graph | building | next | the coordinating session | [rho-write](rho-write.md) |
+| RHO-1016 | A wait for a tiered shard's pins never stops a holder of a pin | designed; build next; released rho hangs when a holder of a shard asks for it again beside a move or a writer | next | the coordinating session | [rho-write](rho-write.md) |
 | RHO-38 | A catalog rollback restores only what its own operation changed | parked: waits for a failing test or a consumer's request | later | - | [rho-write](rho-write.md) |
 | RHO-39 | A second `WaitApplied` on a failed asynchronous token returns the failure | parked: no consumer uses asynchronous sessions | later | - | [rho-write](rho-write.md) |
 | RHO-40 | A node property that is an append-only list is appended without rewriting the list | parked: needs ai-soc's specification and the maintainer's word | later | - | [rho-write](rho-write.md) |
