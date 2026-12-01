@@ -1033,3 +1033,87 @@ func TestAdjacentByValidStart_TieredResetListsTheDaysAgain(t *testing.T) {
 		t.Errorf("a read of the day written only before the reset opened %d shards, want none", opens)
 	}
 }
+
+// A relationship whose ID lies in no shard's window is held on the hot shard
+// of its create: one minted while the store's clock is months behind, and one
+// imported under an ID ten days before the first window. After a rotation
+// moves the hot shard on, a replace through either store door that moves the
+// start to a later day keeps it in the door's answer.
+func TestAdjacentByValidStart_MovedStartOfARowHeldAwayFromItsID(t *testing.T) {
+	for _, imported := range []bool{false, true} {
+		t.Run(fmt.Sprintf("imported=%v", imported), func(t *testing.T) {
+			now := byStartBase
+			if imported {
+				now = time.Now()
+			}
+			ts, err := tiered.New(tiered.Config{DataDir: t.TempDir(), RefLabels: []string{"File", "Proc"},
+				ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC,
+				RelsByMint: true, AdjacencyByValidStart: true, MemTableSize: 8 << 20,
+				Clock: func() time.Time { return now }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, err := graphpkg.New(graphpkg.Config{SnowflakeNodeID: 1, UntimedValidStart: graphpkg.UntimedUnbounded, Store: ts})
+			if err != nil {
+				t.Fatal(errors.Join(err, ts.Close()))
+			}
+			defer func() { _ = g.Close() }()
+			w := byStartOn(t, g, func() {}, nil)
+			ctx := context.Background()
+			start := now.Add(-10 * 24 * time.Hour).UnixMilli()
+			var id types.RelID
+			w.tx(t, func(tx *graphpkg.GraphTx) error {
+				r, err := tx.AddRelationshipByID("LOAD", w.peer, w.hub, map[string]any{"tkg_valid_from": start, "n": int64(1)})
+				id = r.ID()
+				return err
+			})
+			if imported {
+				shift := 0
+				for (id + types.RelID(1)<<shift).MintInstant() == id.MintInstant() {
+					shift++
+				}
+				old := id - types.RelID(int64(10*24*time.Hour/time.Millisecond))<<shift
+				peer, err := g.Nodes().Get(ctx, w.peer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				hub, err := g.Nodes().Get(ctx, w.hub)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := g.Rels().Import(ctx, old, "LOAD", peer, hub, map[string]any{"tkg_valid_from": start, "n": int64(2)}); err != nil {
+					t.Fatal(err)
+				}
+				id = old
+			}
+			now = now.Add(26 * time.Hour)
+			if err := ts.CheckRotationForTest(); err != nil {
+				t.Fatal(err)
+			}
+			check := func(what string) {
+				t.Helper()
+				for _, incoming := range []bool{true, false} {
+					node := w.hub
+					if !incoming {
+						w.hub = w.peer
+					}
+					want := w.oracle(t, "LOAD", incoming, byStartRanges[0], false)
+					got, _ := w.read(t, "LOAD", incoming, byStartRanges[0], false, 0)
+					w.hub = node
+					if len(want) == 0 || !slices.Equal(got, want) {
+						t.Errorf("%s, incoming=%v: door %v, want the adjacency %v", what, incoming, got, want)
+					}
+				}
+			}
+			w.tx(t, func(tx *graphpkg.GraphTx) error {
+				_, err := tx.UpdateRelationship(id, map[string]any{"tkg_valid_from": start + int64(3*24*time.Hour/time.Millisecond)})
+				return err
+			})
+			check("moved through ReplaceRelWithHistory")
+			if _, err := g.Rels().UpdateInPlace(ctx, id, map[string]any{"tkg_valid_from": start + int64(5*24*time.Hour/time.Millisecond)}); err != nil {
+				t.Fatal(err)
+			}
+			check("moved through ReplaceRelationship")
+		})
+	}
+}

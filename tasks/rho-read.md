@@ -914,8 +914,10 @@ memory store, and a production-sized dataset (12 days, about 270 million lines) 
   under a day before all days. It is written before the edge, by a plain set, for an edge placed on an event
   shard: in `putRelationshipLocked` before `PutRelationshipCoLocated` (`tieredstore_write_rel.go:197-210`; the
   restore and the batch door come through it, `:58-68`, `:628-631`), in the create that returns the endpoint
-  hashes (`:318`), and in the two replace doors when the start's day changed (`:361`,
-  `tieredstore_write_history.go:63`). It is never deleted with an
+  hashes (`:318`), and in the two replace doors (`:361`, `tieredstore_write_history.go:63`). Built: an entry names
+  the shard that holds the row: a create's is the shard it writes to, a replace's the shard its routing found the
+  row on (`shardForRelReplace`), never the shard of the ID's window, which a rotation moves for an ID no window
+  holds (`TestAdjacentByValidStart_MovedStartOfARowHeldAwayFromItsID`). It is never deleted with an
   edge: an entry no edge backs costs the read one shard visit, and no entry is ever missing, the contract of the
   unique-key claims. `clearOwnerIndex` drops it; an entry of a dropped shard is passed over by the catalog. A
   fixed table of the entries last written (1 MiB) spares the repeat.

@@ -193,20 +193,14 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 	return nil
 }
 
-// writeDayEntriesOfReplace is writeDayEntries for a replace of the row id on
-// holder: only when holder is the event shard of the ID's window.
-func (ts *Store) writeDayEntriesOfReplace(r *types.Relationship, holder *BadgerStore) error {
-	if !ts.adjByStart || holder == ts.refShard || holder == ts.refArchive.Load() {
+// writeDayEntriesOfReplace is writeDayEntries for a replace of r's row on
+// holder, the event shard that holds it (nil: the reference shard or the
+// archive, which list no day).
+func (ts *Store) writeDayEntriesOfReplace(r *types.Relationship, holder *EventShard, store *BadgerStore) error {
+	if holder == nil {
 		return nil
 	}
-	es := ts.timestampToEventShardEntry(r.ID().SnowflakeID())
-	es.shardMu.Lock()
-	held := es.store == holder
-	es.shardMu.Unlock()
-	if !held {
-		return nil // a row on its endpoints' own shard: no entry
-	}
-	return ts.writeDayEntries(r, es, holder)
+	return ts.writeDayEntries(r, holder, store)
 }
 
 // ForEachAdjacentRelByValidStart is store.AdjacencyByValidStartCapability:

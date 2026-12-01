@@ -189,8 +189,9 @@ func (ts *Store) shardForRelIDReadCharged(id types.RelID, opens *storecontract.R
 // entity row), err (corrupt but indexed row, which still occupies the ID), or
 // neither (no shard holds the row).
 type relRowProbe struct {
-	live bool
-	err  error
+	live  bool
+	err   error
+	shard *EventShard // the event shard probed; nil for the reference shard and the archive
 }
 
 // probeRelRow probes store for id's entity row. A plain probe reads current-row
@@ -261,6 +262,7 @@ func (ts *Store) routeRelShardFor(id types.RelID, mode routeMode, opens *storeco
 		return nil, nil, false, relRowProbe{}, err
 	}
 	if p, ok := probeRelRow(candidate, id, opens); ok {
+		p.shard = candidateEntry
 		return routedRelProbe(candidate, candidateRelease, false, p)
 	}
 
@@ -295,6 +297,7 @@ func (ts *Store) routeRelShardFor(id types.RelID, mode routeMode, opens *storeco
 		}
 		if p, ok := probeRelRow(s, id, opens); ok {
 			candidateRelease()
+			p.shard = es
 			return routedRelProbe(s, release, false, p)
 		}
 		release()
@@ -453,6 +456,14 @@ func (ts *Store) shardForRelIDExisting(id types.RelID) (store *BadgerStore, chec
 func (ts *Store) shardForRelIDExistingWithArchive(id types.RelID) (store *BadgerStore, checkin func(), isArchive bool, err error) {
 	store, checkin, isArchive, _, err = ts.routeRelShardFor(id, routeExisting, nil)
 	return store, checkin, isArchive, err
+}
+
+// shardForRelReplace is shardForRelIDExisting also returning the event shard
+// that holds the row (nil: the reference shard or the archive), which a
+// replace names in its day entries.
+func (ts *Store) shardForRelReplace(id types.RelID) (store *BadgerStore, holder *EventShard, checkin func(), err error) {
+	store, checkin, _, found, err := ts.routeRelShardFor(id, routeExisting, nil)
+	return store, found.shard, checkin, err
 }
 
 // shardForNodeIDChecked resolves the storage shard for a node ID and

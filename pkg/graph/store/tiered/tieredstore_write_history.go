@@ -76,7 +76,7 @@ func (ts *Store) ReplaceRelWithHistory(current *types.Relationship, prevVersion 
 	// refArchive probe baked into shardForRelIDChecked. Pin the resolved
 	// owner for the duration of the atomic replace+history write so a cold
 	// owner cannot be closed out by closeIdleShards mid-write.
-	shard, checkin, err := ts.shardForRelIDExisting(current.ID())
+	shard, holder, checkin, err := ts.shardForRelReplace(current.ID())
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func (ts *Store) ReplaceRelWithHistory(current *types.Relationship, prevVersion 
 	if err := storecontract.ValidateRelationshipLiveVersion(old, prevVersion); err != nil {
 		return err
 	}
-	if err := ts.writeDayEntriesOfReplace(current, shard); err != nil {
+	if err := ts.writeDayEntriesOfReplace(current, holder, shard); err != nil {
 		return err
 	}
 	return shard.ReplaceRelWithHistory(current, prevVersion, prevState)

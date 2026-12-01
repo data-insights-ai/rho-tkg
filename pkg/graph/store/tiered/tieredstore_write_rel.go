@@ -371,12 +371,12 @@ func (ts *Store) ReplaceRelationship(r *types.Relationship) error {
 	if err := storecontract.ValidateRelationshipWrite(r); err != nil {
 		return err
 	}
-	shard, checkin, err := ts.shardForRelIDExisting(r.ID())
+	shard, holder, checkin, err := ts.shardForRelReplace(r.ID())
 	if err != nil {
 		return err
 	}
 	defer checkin()
-	if err := ts.writeDayEntriesOfReplace(r, shard); err != nil {
+	if err := ts.writeDayEntriesOfReplace(r, holder, shard); err != nil {
 		return err
 	}
 	return shard.ReplaceRelationship(r)
