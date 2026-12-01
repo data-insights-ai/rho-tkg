@@ -143,10 +143,7 @@ func (w *ftWorld) flush() error {
 }
 
 func (w *ftWorld) shardNames() []string {
-	names := make([]string, 0)
-	for name := range w.ts.EventShardsForTest() {
-		names = append(names, name)
-	}
+	names := w.ts.EventShardNamesForTest()
 	slices.Sort(names)
 	return names
 }

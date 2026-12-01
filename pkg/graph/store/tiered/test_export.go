@@ -67,6 +67,17 @@ func (ts *Store) HotShardForTest() *EventShard { return ts.hotShard }
 // EventShardsForTest returns the event-shard map. Caller must hold MuForTest.
 func (ts *Store) EventShardsForTest() map[string]*EventShard { return ts.eventShards }
 
+// EventShardNamesForTest returns the event shards' names, read under the store's lock.
+func (ts *Store) EventShardNamesForTest() []string {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
+	names := make([]string, 0, len(ts.eventShards))
+	for name := range ts.eventShards {
+		names = append(names, name)
+	}
+	return names
+}
+
 // CatalogForTest returns the shard catalog.
 func (ts *Store) CatalogForTest() *ShardCatalog { return ts.catalog }
 
