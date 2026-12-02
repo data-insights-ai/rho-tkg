@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.28] - 2026-12-02
+
 ### Changed
 
 - **A tiered store that closes leaves no read change-log record on a shard that never sealed (RHO-1022)** — at

@@ -42,8 +42,6 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-10 | Where the the extra storage goes: the split by layer | parked: waits for the maintainer's word and a free test host | later | - | [rho-memory](rho-memory.md) |
 | RHO-11 | ai-soc's store layout is agreed: encoding per label and the tier of each kind of node | designed | later | - | [rho-memory](rho-memory.md) |
 | RHO-1014 | A consumer drops the part of the memory store's change log it has read | review | next | the coordinating session | [rho-memory](rho-memory.md) |
-| RHO-1018 | A consumer drops the part of a disk store's change log it has read | review | next | the coordinating session | [rho-memory](rho-memory.md) |
-| RHO-1022 | A tiered store that closes leaves no read change-log record on a shard that never sealed | building | next | the coordinating session | [rho-memory](rho-memory.md) |
 | RHO-12 | Code without a caller is removed from rho | parked: paused | later | - | [rho-proc](rho-proc.md) |
 | PROC-57 | `testtier.Slow` is the only way a rho test skips | parked: paused 19 Nov, necessary work first | later | - | [rho-proc](rho-proc.md) |
 | PROC-58 | The commit-order wait test does not spin when many goroutines exist | idea | 5.20 | - | [rho-proc](rho-proc.md) |
@@ -67,7 +65,7 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-21 | A read that pinned its view before Close returns `ErrStoreClosed` | idea | 5.18 | - | [rho-read](rho-read.md) |
 | RHO-22 | A bounded correction in a cold process plans without listing the whole chain | designed | 5.13.4 | - | [rho-read](rho-read.md) |
 | RHO-1011 | A windowed probe of a past window reads only the rows that meet it, not every later row of the value | idea | next | - | [rho-read](rho-read.md) |
-| RHO-1020 | A read that reaches back to a node's relationships on an old day opens that day once | merged-unreleased | next | the coordinating session | [rho-read](rho-read.md) |
+| RHO-1020 | What the read of a node's relationships on an old day leaves open | parked: each point waits for a consumer's need | later | - | [rho-read](rho-read.md) |
 | RHO-23 | A chain longer than the head entry's cap is still read in part | parked: paused 19 Nov, necessary work first | later | - | [rho-read](rho-read.md) |
 | RHO-24 | An untyped adjacency read of a reference node lists only the shards that hold its edges | parked: paused 19 Nov, necessary work first | later | - | [rho-read](rho-read.md) |
 | RHO-25 | The reads a write door makes run under a meter | parked: waits for a design after RHO-4 | later | - | [rho-read](rho-read.md) |
@@ -87,8 +85,6 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-36 | The flush pass over every open writable shard has a bounded cost | idea | 5.20 | - | [rho-write](rho-write.md) |
 | RHO-37 | badger's Clear invalidates every cached relationship column | parked: not on ai-soc's path, not reproduced | later | - | [rho-write](rho-write.md) |
 | RHO-1017 | What the change feed's and the gate's fixes left open on the tiered store | parked: each point waits for a failing run or a consumer's request | later | - | [rho-write](rho-write.md) |
-| RHO-1019 | A write on the tiered store does not pay an index transaction per entry, and a flush is not an access | review | next | the coordinating session | [rho-write](rho-write.md) |
-| RHO-1021 | A commit on a store whose feed head flushes by itself folds over the shards once | review | next | the coordinating session | [rho-write](rho-write.md) |
 | RHO-38 | A catalog rollback restores only what its own operation changed | parked: waits for a failing test or a consumer's request | later | - | [rho-write](rho-write.md) |
 | RHO-39 | A second `WaitApplied` on a failed asynchronous token returns the failure | parked: no consumer uses asynchronous sessions | later | - | [rho-write](rho-write.md) |
 | RHO-40 | A node property that is an append-only list is appended without rewriting the list | parked: needs ai-soc's specification and the maintainer's word | later | - | [rho-write](rho-write.md) |
