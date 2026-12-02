@@ -1259,6 +1259,9 @@ that read opens the old day once and not again, the rows can lie on their day an
   trusted costs the shard, as without it, and the day is named again. No write door is changed.
 - A node with more than 64 relationships of the type on a day is marked as not named and read from its rows.
 - Nothing is listed in a config: only a day a read reaches is named.
+- `tiered.Config.ColdDayRefTypes`: a relationship of a listed type whose day is cold at the write stays on the
+  reference shard (`relMintPlacement`), so a consumer's late relationships of old starts do not write to old days
+  and overtake their marks; other types' late relationships go to their day as before.
 - On a store that holds a node's relationships with the node (memory, badger) the door reads the rows.
   `ShardAccessStats` counts `NamedDays` and `NamedDayReads`.
 

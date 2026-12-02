@@ -243,3 +243,58 @@ func TestAdjacentEnds_MemoryStoreReadsTheRows(t *testing.T) {
 		}
 	}
 }
+
+// A relationship of a type the store keeps off cold days, written for a day that is cold, lies on the reference
+// shard: the write opens no closed day, and the node's read gives it in the order of its start among the
+// relationships on days. A relationship of another type for the same day is written to that day.
+func TestColdDayRefTypes_LateRelationshipStaysOffItsColdDay(t *testing.T) {
+	testtier.Slow(t)
+	ts, err := tiered.New(tiered.Config{DataDir: t.TempDir(), RefLabels: []string{"File", "Proc"},
+		ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC, ColdAfter: 48 * time.Hour,
+		MintAtValidFrom: true, RelsByMint: true, AdjacencyByValidStart: true, ColdDayRefTypes: []string{"CHILD"}, MemTableSize: 8 << 20,
+		Clock: func() time.Time { return byStartClock }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := graphpkg.New(graphpkg.Config{SnowflakeNodeID: 1, UntimedValidStart: graphpkg.UntimedUnbounded, AllowReset: true, Store: ts})
+	if err != nil {
+		t.Fatal(errors.Join(err, ts.Close()))
+	}
+	t.Cleanup(func() { _ = g.Close() })
+	w := byStartOn(t, g, func() { byStartSeal(ts) }, func() { byStartSeal(ts) })
+	e := &endsWorld{byStartWorld: w, ts: ts}
+	add := func(typ string, day, hour int) {
+		t.Helper()
+		w.tx(t, func(tx *graphpkg.GraphTx) error {
+			_, err := tx.AddRelationshipByID(typ, w.peer, w.hub, map[string]any{"tkg_valid_from": int64(byStartDay(day, hour))})
+			return err
+		})
+	}
+	add("LOAD", 2, 1)
+	w.seal()
+	before := ts.ShardAccessStats()
+	add("CHILD", 2, 3)
+	add("CHILD", 5, 3)
+	after := ts.ShardAccessStats()
+	if opens := after.ColdOpens - before.ColdOpens; opens != 0 || ts.RelsByMintFallbacks() != 2 {
+		t.Errorf("two late CHILD relationships: %d closed days opened, %d placed on the reference shard; want 0 and 2", opens, ts.RelsByMintFallbacks())
+	}
+	add("LOAD", 2, 5)
+	if opens := ts.ShardAccessStats().ColdOpens - after.ColdOpens; opens == 0 {
+		t.Error("a late LOAD relationship opened no closed day: it was not written to its day")
+	}
+	want := fmt.Sprintf("[%d %d]", byStartDay(2, 3), byStartDay(5, 3))
+	var got []types.Instant
+	if err := g.Rels().ForEachAdjacentEnd(context.Background(), w.hub, "CHILD", true, endsAll, false, func(a storepkg.AdjacentEnd) bool {
+		got = append(got, a.Start)
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got) != want {
+		t.Errorf("the node's CHILD relationships start at %v, want %s", got, want)
+	}
+	if rows := e.rows(t, endsAll, false); len(got) != 2 || rows == "[]" {
+		t.Errorf("the row read gives %s", rows)
+	}
+}

@@ -71,6 +71,13 @@ type Config struct {
 	// probe over every shard with rows, as for any type. Other
 	// types, and every type with an event endpoint, place as before.
 	RefTypes []string
+	// ColdDayRefTypes are relationship types that go by mint like any other,
+	// except when the event shard of their mint instant is cold at the write:
+	// then the relationship is placed on the reference shard, as a RefTypes
+	// one is, and counted by RelsByMintFallbacks. With MintAtValidFrom a late
+	// relationship of any other type is written to its cold day, which
+	// reopens for it.
+	ColdDayRefTypes []string
 	// ShardWindow is the time window for event shards. Default: 1 week.
 	ShardWindow time.Duration
 	// ShardWindowLocation is the zone whose calendar days a daily or weekly
@@ -556,6 +563,7 @@ type Store struct {
 	clock            func() time.Time    // Config.Clock, time.Now when nil (ADR-0013)
 	calendar         bool                // Config.MintAtValidFrom: calendar windows, rotation by the clock
 	refTypes         map[string]struct{} // Config.RefTypes; read-only after New
+	coldDayRefTypes  map[string]struct{} // Config.ColdDayRefTypes; read-only after New
 	vtMu             sync.Mutex          // guards vtWindows
 	vtWindows        map[int64]*vtWindow // valid-time mint cursors by window start (ms)
 	vtLeaseSaves     atomic.Int64        // durable valid-time lease writes (VTLEASE gate)
@@ -797,6 +805,13 @@ func New(cfg Config) (*Store, error) {
 		}
 		refTypes[name] = struct{}{}
 	}
+	coldDayRefTypes := make(map[string]struct{}, len(cfg.ColdDayRefTypes))
+	for i, name := range cfg.ColdDayRefTypes {
+		if strings.TrimSpace(name) == "" {
+			return nil, fmt.Errorf("graph: Config.ColdDayRefTypes[%d] must not be empty", i)
+		}
+		coldDayRefTypes[name] = struct{}{}
+	}
 
 	window := cfg.ShardWindow
 	if window == 0 {
@@ -855,6 +870,7 @@ func New(cfg Config) (*Store, error) {
 		calendar:              cfg.MintAtValidFrom,
 		nameSession:           newNameSession(),
 		refTypes:              refTypes,
+		coldDayRefTypes:       coldDayRefTypes,
 		vdPlan:                vdPlan,
 		eventShards:           make(map[string]*EventShard),
 		ontology:              NewOntologyMapping(cfg.RefLabels),

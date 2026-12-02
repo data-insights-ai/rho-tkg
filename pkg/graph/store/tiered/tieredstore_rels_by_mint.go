@@ -98,6 +98,19 @@ func (ts *Store) refTyped(r *types.Relationship) bool {
 	return ts.IsReferenceType(reg.Resolve(r.TypeToken().Value()))
 }
 
+// coldDayRefTyped reports whether r's type is listed in Config.ColdDayRefTypes.
+func (ts *Store) coldDayRefTyped(r *types.Relationship) bool {
+	if len(ts.coldDayRefTypes) == 0 {
+		return false
+	}
+	reg := ts.relTypeNames.Load()
+	if reg == nil {
+		return false
+	}
+	_, ok := ts.coldDayRefTypes[reg.Resolve(r.TypeToken().Value())]
+	return ok
+}
+
 // relMintPlacement returns the event shard a new rel r with endpoints on
 // start and end is written to, or ok=false for the legacy placement. A cold
 // mint shard is ok=false, counted when count is set (the write, not its
@@ -107,7 +120,8 @@ func (ts *Store) relMintPlacement(r *types.Relationship, start, end *BadgerStore
 		return nil, false
 	}
 	es = ts.timestampToEventShardEntry(r.ID().SnowflakeID())
-	if es.currentTier() == TierCold && !ts.calendar { // valid-time days take their late rels: the write reopens the shard
+	// Valid-time days take their late rels, the write reopens the shard; a Config.ColdDayRefTypes type does not.
+	if es.currentTier() == TierCold && (!ts.calendar || ts.coldDayRefTyped(r)) {
 		if count {
 			ts.relsByMint.fallbacks.Add(1)
 		}
