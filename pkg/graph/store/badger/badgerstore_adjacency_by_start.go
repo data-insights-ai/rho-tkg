@@ -139,8 +139,7 @@ type AdjacentByStartRow struct {
 // AdjacentByStartPos is the position of the last entry a gather visited; the
 // next gather starts after it.
 type AdjacentByStartPos struct {
-	Start types.Instant
-	ID    types.RelID
+	storecontract.ValidStartPos
 	// walked is the last buffered entry the read walked: its deletes up to it
 	// are counted, the next gather counts only those after it.
 	walked string
@@ -193,8 +192,9 @@ func (bs *Store) ForEachAdjacentRelByValidStart(nid types.NodeID, typeToken uint
 // GatherAdjacentByValidStart is one gather of ForEachAdjacentRelByValidStart
 // without the node test (a day shard holds edges of nodes that live
 // elsewhere): at most limit live entries of the node's relationships of the
-// type with a start in starts, after the position after (nil: from the
-// range's start), ascending or descending, their live rows appended to dst.
+// type with a start in starts, after starts.After and after the position after
+// (each nil: from the range's start), ascending or descending, their live rows
+// appended to dst.
 // Each entry visited counts one candidate in t, a buffered delete once per
 // read as the buffer's walk reaches it, and each row read from badger its
 // stored bytes before the decode. next is the
@@ -236,14 +236,27 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 	prefix := storepkg.AdjByStartPrefix(incoming, nid.SnowflakeID(), typeToken)
 	lo := storepkg.AdjByStartBound(prefix, starts.From, false)
 	hi := storepkg.AdjByStartBound(prefix, starts.To, true)
+	places := [2]*storecontract.ValidStartPos{starts.After, nil}
 	if after != nil {
-		k := storepkg.AdjByStartKey(incoming, nid.SnowflakeID(), typeToken, after.Start, after.ID.SnowflakeID())
+		places[1] = &after.ValidStartPos
+	}
+	for _, p := range places {
+		if p == nil {
+			continue
+		}
+		// The range narrows to the keys after the place in the read's order.
+		k := storepkg.AdjByStartKey(incoming, nid.SnowflakeID(), typeToken, p.Start, p.Rel.SnowflakeID())
+		next := keyAfter(k)
 		if descending {
-			if hi = keyBefore(k); hi == nil || !bytes.HasPrefix(hi, prefix) {
-				return dst, nil, nil
-			}
-		} else if lo = keyAfter(k); lo == nil || !bytes.HasPrefix(lo, prefix) {
+			next = keyBefore(k)
+		}
+		if next == nil || !bytes.HasPrefix(next, prefix) {
 			return dst, nil, nil
+		}
+		if descending && bytes.Compare(next, hi) < 0 {
+			hi = next
+		} else if !descending && bytes.Compare(next, lo) > 0 {
+			lo = next
 		}
 	}
 	if bytes.Compare(lo, hi) > 0 {
@@ -328,7 +341,7 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 		return dst, nil, nil
 	}
 	last := []byte(taken[len(taken)-1].key)
-	return dst, &AdjacentByStartPos{Start: storepkg.AdjByStartOfKey(last), ID: types.RelID(storepkg.ParseRelIDFromAdjKey(last)), walked: walked}, nil
+	return dst, &AdjacentByStartPos{ValidStartPos: storecontract.ValidStartPos{Start: storepkg.AdjByStartOfKey(last), Rel: types.RelID(storepkg.ParseRelIDFromAdjKey(last))}, walked: walked}, nil
 }
 
 // adjByStartRowsLocked appends to dst the live row of each taken entry whose

@@ -223,8 +223,20 @@ func (ts *Store) ForEachAdjacentRelByValidStart(nid types.NodeID, typeToken uint
 	return rd.each(starts, func(row badger.AdjacentByStartRow) bool { return fn(row.Rel) })
 }
 
-// each hands fn the read's rows that start in starts, in its order.
+// each hands fn the read's rows that start in starts, in its order, after
+// starts.After when it is set.
 func (rd *byStartRead) each(starts storecontract.ValidStartRange, fn func(badger.AdjacentByStartRow) bool) error {
+	if p := starts.After; p != nil {
+		// No day before the place's holds a row after it.
+		if rd.desc {
+			starts.To = min(starts.To, p.Start)
+		} else {
+			starts.From = max(starts.From, p.Start)
+		}
+		if starts.From > starts.To {
+			return nil
+		}
+	}
 	own := &byStartSource{starts: starts}
 	days := &byStartDays{starts: starts, prefix: dayEntryPrefix(rd.incoming, rd.nid.SnowflakeID(), rd.tok)}
 	for {
@@ -400,7 +412,7 @@ func (d *byStartDays) nextDay(rd *byStartRead) (bool, error) {
 			continue
 		}
 		lo, hi := rd.ts.daySpan(e[0])
-		src := &byStartSource{es: es, starts: storecontract.ValidStartRange{From: max(lo, d.starts.From), To: min(hi, d.starts.To)}}
+		src := &byStartSource{es: es, starts: storecontract.ValidStartRange{From: max(lo, d.starts.From), To: min(hi, d.starts.To), After: d.starts.After}}
 		if rd.named != nil && es.currentTier() == TierCold {
 			if err := rd.namedSource(d.prefix, e[0], e[1], es, src); err != nil {
 				return false, err

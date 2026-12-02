@@ -2,6 +2,7 @@ package tiered
 
 import (
 	"bytes"
+	"cmp"
 	crand "crypto/rand"
 	"encoding/binary"
 	"fmt"
@@ -303,13 +304,18 @@ func (rd *byStartRead) namedSource(prefix []byte, day, shard int64, es *EventSha
 	return nil
 }
 
-// load gives src the entries of its day that start in its range, in the
-// read's order, as its only rows.
+// load gives src the entries of its day that start in its range and come
+// after its place, in the read's order, as its only rows.
 func (rd *byStartRead) load(src *byStartSource, ends []storecontract.AdjacentEnd) {
 	src.rows, src.done = src.rows[:0], true
 	for _, e := range ends {
 		if e.Start < src.starts.From || e.Start > src.starts.To {
 			continue
+		}
+		if p := src.starts.After; p != nil {
+			if c := cmp.Or(cmp.Compare(e.Start, p.Start), cmp.Compare(e.Rel, p.Rel)); c == 0 || (c < 0) != rd.desc {
+				continue // at or before the place
+			}
 		}
 		start, end := rd.nid, e.Other
 		if rd.incoming {

@@ -237,7 +237,8 @@ func (s *adjOrder) all() iter.Seq[types.RelID] { return s.ids(0) }
 
 // scan appends to dst at most limit entries of typ whose start lies in starts,
 // in the order of (start, ID), descending when asked, beginning past after
-// when it is not nil. It visits the entries it appends and no other.
+// when it is not nil and lies inside the range. It visits the entries it
+// appends and no other.
 func (s *adjOrder) scan(typ uint16, starts storecontract.ValidStartRange, descending bool, after *adjEntry, limit int, dst []adjEntry) []adjEntry {
 	if s == nil || limit <= 0 {
 		return dst
@@ -246,7 +247,7 @@ func (s *adjOrder) scan(typ uint16, starts storecontract.ValidStartRange, descen
 	lo.start, hi.start = starts.From, starts.To
 	if !descending {
 		ci, pos := s.seek(lo, false)
-		if after != nil {
+		if after != nil && after.compare(lo) >= 0 {
 			ci, pos = s.seek(*after, true)
 		}
 		for ; ci < len(s.chunks); ci, pos = ci+1, 0 {
@@ -262,7 +263,7 @@ func (s *adjOrder) scan(typ uint16, starts storecontract.ValidStartRange, descen
 	}
 	// Descending: from the last entry at or before hi (or before after), down to lo.
 	ci, pos := s.seek(hi, true)
-	if after != nil {
+	if after != nil && after.compare(hi) <= 0 {
 		ci, pos = s.seek(*after, false)
 	}
 	for {

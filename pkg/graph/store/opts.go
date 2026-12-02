@@ -209,9 +209,18 @@ func (o QueryOpts) ValidStartRange() (ValidStartRange, bool) {
 }
 
 // ValidStartRange is a closed range of valid starts [From, To], both ends
-// included (QueryOpts.ValidStartFrom..ValidStartTo).
+// included (QueryOpts.ValidStartFrom..ValidStartTo). After, when not nil, is a
+// place in a read by valid start: the read hands out only what comes after it.
 type ValidStartRange struct {
 	From, To types.Instant
+	After    *ValidStartPos
+}
+
+// ValidStartPos is a relationship's place in the order of (start, ID): its
+// start on the store's valid axis and its ID.
+type ValidStartPos struct {
+	Start types.Instant
+	Rel   types.RelID
 }
 
 // Contains reports whether start lies in r.

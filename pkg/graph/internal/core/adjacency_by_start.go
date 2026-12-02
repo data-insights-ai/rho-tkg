@@ -12,8 +12,10 @@ import (
 // ForEachAdjacentByValidStart hands fn the node's live relationships of one
 // type whose start on the store's valid axis lies in the closed range starts,
 // in the order of (start, ID), descending when asked; fn returning false ends
-// the read. The rows are the live adjacency's (Outgoing / Incoming), with no
-// version filter. The store reads them from an index ordered by start
+// the read. With starts.After set the read hands out only the relationships
+// after that place in its order, also when its relationship is gone, at the
+// same cost wherever the place lies. The rows are the live adjacency's
+// (Outgoing / Incoming), with no version filter. The store reads them from an index ordered by start
 // (store.AdjacencyByValidStartCapability): under ctx's read budget each entry
 // it visits counts as one candidate under the door name
 // "ForEachAdjacentByValidStart", and it visits fewer than twice the rows fn

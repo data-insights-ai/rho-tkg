@@ -1266,3 +1266,49 @@ Per point, when it is taken up.
 #### Open points
 
 - None beyond the list above.
+
+### RHO-1023 A read of a node's relationships by valid start goes on after a given relationship, so a consumer reads a large node in bounded pages
+
+- area: RHO
+- kind: feature
+- provides: MEM, PERF
+- state: review
+- release: next
+- owner: -
+- depends: RHO-1013
+- blocks: a consumer's walk of everything below a folder in bounded steps
+- links: branch `rho-adjacent-after`; `pkg/graph/adjacent_by_valid_start_test.go`
+
+#### Goal
+
+A consumer walks a node's relationships of one type a fixed number at a time, its place kept in the graph. A
+folder's child relationships carry no valid time: they share one start and differ only by ID.
+
+#### Current state
+
+- On `dev` both doors take a range of starts only: the next page of k rows is read from the node's first
+  relationship again, at a cost that grows with the page's position (600 candidates for a page of 10 at the end of
+  600 relationships, 15 at the start). Inside the stores the position exists: the memory store's scan and badger's
+  gather go on after a (start, ID), and the tiered store pages with badger's.
+- On branch `rho-adjacent-after` the doors take the place (Design) on every store: a page of 10 counts 15 candidates
+  at the start and the middle of 600 relationships; it waits for review and a consumer's caller.
+
+#### Design
+
+- `store.ValidStartRange` takes `After *store.ValidStartPos`, the (start, ID) of the last relationship the caller
+  took: the read hands out the relationships after it in its order, within the range. Nil reads as before. Both
+  forms and every store carry the range already, so the field is the one way; badger's gather position is that
+  type with its buffer walk beside it.
+- Memory and badger seek to the position; the tiered store narrows the range of starts to the position's start, so
+  the days before it are not visited, and each shard and each named day goes on after it.
+- A position whose relationship is gone is a place in the order, not an entry: the read goes on after it.
+
+#### Test
+
+`pkg/graph/adjacent_by_valid_start_test.go`: pages through the position equal the full read (untimed, repeated
+starts, both orders, both forms, every store); a page's candidates at the last third at most 1.2 times the first's;
+a position deleted between pages; on tiered, paging across closed days.
+
+#### Open points
+
+- None.

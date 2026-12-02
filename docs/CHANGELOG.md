@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A read by valid start goes on after a given relationship (RHO-1023)** — `store.ValidStartRange.After` takes the
+  (start, ID) of the last relationship a page took; `Rels().ForEachAdjacentByValidStart` and `ForEachAdjacentEnd`
+  then hand out only what follows it, at a cost that does not depend on the place, on memory, badger and tiered.
+
 ## [4.107.28] - 2026-12-02
 
 ### Changed

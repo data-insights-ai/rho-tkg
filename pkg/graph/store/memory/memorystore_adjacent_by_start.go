@@ -28,7 +28,8 @@ func (ms *Store) KeepsAdjacencyByValidStart() bool {
 // ForEachAdjacentRelByValidStart is store.AdjacencyByValidStartCapability: it
 // reads the node's ordered adjacency (adjOrder) in gathers of 1, 2, 4, ...
 // entries, each under the read lock, and hands their rows to fn outside it, so
-// a read fn ends after its first row has visited one entry. A store with
+// a read fn ends after its first row has visited one entry. The first gather
+// seeks to starts.After when it is set. A store with
 // declared segment types is refused: a sealed row is not in the adjacency.
 func (ms *Store) ForEachAdjacentRelByValidStart(nid types.NodeID, typeToken uint16, incoming bool, starts storecontract.ValidStartRange, descending bool, t *storecontract.ReadTally, fn func(*types.Relationship) bool) error {
 	if ms == nil {
@@ -45,6 +46,9 @@ func (ms *Store) ForEachAdjacentRelByValidStart(nid types.NodeID, typeToken uint
 		rows    []*types.Relationship
 		after   *adjEntry
 	)
+	if p := starts.After; p != nil {
+		after = &adjEntry{typ: typeToken, start: p.Start, id: p.Rel}
+	}
 	for page := 1; ; page = min(2*page, adjacentByStartPageMax) {
 		ms.mu.RLock()
 		if err := ms.checkOpenLocked(); err != nil {

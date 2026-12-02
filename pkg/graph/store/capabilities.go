@@ -280,7 +280,9 @@ type AdjacencyValidStartCapability interface {
 // AdjacencyByValidStartCapability is OPTIONAL: a node's live relationships of
 // one type (the rows Outgoing/IncomingRelationships return) whose start on the
 // store's valid axis lies in starts, handed to fn in the order of (start, ID),
-// descending when asked; fn returning false ends the read. The store reads them
+// descending when asked, after starts.After when it is set; fn returning false
+// ends the read. The store seeks to the place, so its cost does not depend on
+// where the place lies. The store reads them
 // from an index ordered by start: it counts in t one candidate per entry it
 // visits, and visits fewer than twice the rows it hands to fn plus two, plus
 // on badger the buffered deletes and the entries whose row is gone. fn runs
