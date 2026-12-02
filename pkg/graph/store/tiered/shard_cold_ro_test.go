@@ -163,6 +163,57 @@ func TestColdUpgradeWaitsForReaders(t *testing.T) {
 	}
 }
 
+// TestColdUpgradeClosesNoPinnedHandle: a reader that pins a cold shard's open handle without waiting for a gate, as
+// a fold over the open shards does, right when a write has closed the gate to replace the read-only handle, reads
+// without an error until it lets go.
+func TestColdUpgradeClosesNoPinnedHandle(t *testing.T) {
+	t.Parallel()
+	ts, n, _, old, tok := coldROFixture(t)
+	es := ts.EventShardsForTest()[old]
+	_, unpin, err := es.checkoutStoreReadOnly(ts)
+	if err != nil {
+		t.Fatalf("the read that opens the handle: %v", err)
+	}
+	pinned, written, read := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	ts.upgradeGatedHook = func() {
+		go func() {
+			store, unpin, open, err := es.checkoutOpenStore(ts, false)
+			close(pinned)
+			defer unpin()
+			for bound := time.Now().Add(2 * time.Second); err == nil && open; {
+				_, err = store.GetNode(n.ID())
+				select {
+				case <-written:
+					open = false
+				default:
+					open = time.Now().Before(bound)
+				}
+			}
+			read <- err
+		}()
+		select {
+		case <-pinned:
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	wrote := make(chan error, 1)
+	go func() { wrote <- ts.ReplaceNode(types.NewNode(n.ID(), tok, nil)) }()
+	time.Sleep(5 * time.Millisecond) // the write finds the pin and waits for it
+	unpin()
+	if err := <-wrote; err != nil {
+		t.Fatalf("the write: %v", err)
+	}
+	close(written)
+	select {
+	case err := <-read:
+		if err != nil {
+			t.Fatalf("the reader that pinned the handle beside the upgrade: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upgrade waited for no reader: its hook did not run")
+	}
+}
+
 // TestColdReadOpensWritableWhenIndexesDiffer pins COLDRO's fallback: a cold
 // shard whose index definitions differ from the anchor's (an index left on
 // the shard alone, or on the anchor alone, as an interrupted DDL leaves one) is

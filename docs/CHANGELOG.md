@@ -20,6 +20,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A writable upgrade of a cold shard closes no handle a reader holds (RHO-1017)** — the upgrade released the shard's
+  lock between closing its gate and closing the read-only handle, and a checkout that waits for no gate (a fold over
+  the open shards, a read of an open shard) pinned the handle there and read "store already closed". The upgrade
+  now keeps the lock from the look that closes the gate to the close.
 - **A tiered write pays no global-index transaction per entry (RHO-1019)** — a unique-key claim and a day entry are
   pending in RAM, read at once, and written as one batch before the rows of the next flush; `ShardAccessStats` gives
   `OwnerIndexBatches` and `OwnerIndexSyncs` (500 steps, 2,000 entries, 50 flushes: 50 batches, 1,500 before).

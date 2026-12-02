@@ -512,6 +512,7 @@ type Store struct {
 	typeScanHook      func(door string)           // test-only: noteTypeScan reports every whole-label/type/history ID scan door (WP-31 "no type scan" proof)
 	demoteHook        func(es *EventShard)        // test-only: a rotation runs it for each shard it demotes, after the tier flips cold and before it counts the shard's handle (R3-1 OVERCAP)
 	flushRowsHook     func()                      // test-only: an event shard's flush runs it with its rows in flight (syncOwnerIndexBeforeRows)
+	upgradeGatedHook  func()                      // test-only: a writable upgrade runs it with its gate closed, before it closes the read-only handle
 	drainSpinsForTest atomic.Int64                // test-only: lowers coldShardDrainSpinLimit for this store (drainSpinLimit); 0 = the constant
 	archiveActiveReqs atomic.Int64                // refcount for refArchive — Close spin-waits on this before archive.Close()
 	eventShards       map[string]*EventShard      // name -> event shard

@@ -195,18 +195,25 @@ func (es *EventShard) openColdReadOnlyLocked(ts *Store, tally *storecontract.Rea
 // directory lock the read-only handle shares, so a replacement runs once the
 // handle's readers are gone (the caller's own pins, own, and a meter's hold,
 // which has no read in flight, excepted): it waits for them with the gate
-// open, and closes the gate once they are gone. Caller holds es.shardMu, again
-// on return.
+// open, and closes the gate once they are gone. It keeps es.shardMu from the
+// look that closed the gate to the close of the handle, so a checkout that
+// waits for no gate pins the old handle before that look or the new one after
+// it. Caller holds es.shardMu, again on return.
 func (es *EventShard) openColdWritableLocked(ts *Store, own int64) error {
 	if es.store == nil {
 		return es.openColdLocked(ts)
 	}
 	if es.activeReqs.Load()-es.holdPins.Load() > own {
 		gate := newGateWait(own, false, false)
-		es.shardMu.Unlock()
-		_ = es.awaitGate(gate, nil)
-		es.shardMu.Lock()
+		for !es.tryGateLocked(gate) {
+			es.shardMu.Unlock()
+			time.Sleep(gatePoll)
+			es.shardMu.Lock()
+		}
 		defer es.openGateLocked(gate.done)
+		if h := ts.upgradeGatedHook; h != nil {
+			h()
+		}
 		if es.store == nil { // the idle sweep closed it meanwhile
 			return es.openColdLocked(ts)
 		}
