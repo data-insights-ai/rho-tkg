@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.29] - 2026-12-02
+
 ### Added
 
 - **A read by valid start goes on after a given relationship (RHO-1023)** — `store.ValidStartRange.After` takes the
