@@ -139,7 +139,8 @@ type AdjacentByStartRow struct {
 // AdjacentByStartPos is the position of the last entry a gather visited; the
 // next gather starts after it.
 type AdjacentByStartPos struct {
-	storecontract.ValidStartPos
+	Start types.Instant
+	ID    types.RelID
 	// walked is the last buffered entry the read walked: its deletes up to it
 	// are counted, the next gather counts only those after it.
 	walked string
@@ -238,7 +239,7 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 	hi := storepkg.AdjByStartBound(prefix, starts.To, true)
 	places := [2]*storecontract.ValidStartPos{starts.After, nil}
 	if after != nil {
-		places[1] = &after.ValidStartPos
+		places[1] = &storecontract.ValidStartPos{Start: after.Start, Rel: after.ID}
 	}
 	for _, p := range places {
 		if p == nil {
@@ -341,7 +342,7 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 		return dst, nil, nil
 	}
 	last := []byte(taken[len(taken)-1].key)
-	return dst, &AdjacentByStartPos{ValidStartPos: storecontract.ValidStartPos{Start: storepkg.AdjByStartOfKey(last), Rel: types.RelID(storepkg.ParseRelIDFromAdjKey(last))}, walked: walked}, nil
+	return dst, &AdjacentByStartPos{Start: storepkg.AdjByStartOfKey(last), ID: types.RelID(storepkg.ParseRelIDFromAdjKey(last)), walked: walked}, nil
 }
 
 // adjByStartRowsLocked appends to dst the live row of each taken entry whose
