@@ -425,9 +425,9 @@ func (ts *Store) changeLogFloor() (uint64, error) {
 	return ref.ChangeLogFloor()
 }
 
-// dropReadLogLocked drops the whole log of a writable shard about to seal when
-// the store's floor covers every record it holds. Caller holds es.shardMu.
-func (es *EventShard) dropReadLogLocked(ts *Store, store *BadgerStore) {
+// dropReadLog drops the whole log of a writable shard about to seal or close
+// when the store's floor covers every record it holds.
+func (ts *Store) dropReadLog(name string, store *BadgerStore) {
 	if !ts.logEnabled || ts.refShard == nil || store.ReadOnlyStore() {
 		return
 	}
@@ -436,7 +436,7 @@ func (es *EventShard) dropReadLogLocked(ts *Store, store *BadgerStore) {
 		return
 	}
 	if _, err := store.DropChangeLogAtOrBelow(floor); err != nil {
-		slog.Warn("graph: drop a sealing shard's read change log; kept", "shard", es.name, "err", err)
+		slog.Warn("graph: drop a shard's read change log; kept", "shard", name, "err", err)
 	}
 }
 

@@ -319,7 +319,7 @@ func (es *EventShard) sealCountsLocked(ts *Store, store *BadgerStore, walk func(
 	}
 	hull := storeRelHull(store)
 	if store == es.store && !es.storeRO {
-		es.dropReadLogLocked(ts, store)
+		ts.dropReadLog(es.name, store)
 	}
 	var logLSN *uint64
 	if lsn, err := store.ChangeLogHighLSN(); err == nil {

@@ -311,3 +311,38 @@ func TestTieredDroppedLogFollowsTheUnreadPart(t *testing.T) {
 		t.Fatalf("change-log keys held: %d after 20 days, %d after 2; want at most 1.2 times", long, short)
 	}
 }
+
+// A close drops the read log of the reference shard and of a day the consumer
+// passed that never sealed; a day holding records above the floor keeps them.
+func TestTieredCloseLeavesNoReadLogOnShardsThatNeverSealed(t *testing.T) {
+	dir := t.TempDir()
+	ts, caseTok, signalTok := dayStore(t, dir)
+	putDay(t, ts, caseTok, signalTok, 2, 3)
+	passed := ts.HotShardForTest()
+	forceRotation(t, ts)
+	floor := readAll(t, ts, 0)
+	if err := ts.DropChangesThrough(floor); err != nil {
+		t.Fatalf("DropChangesThrough(%d): %v", floor, err)
+	}
+	putDay(t, ts, caseTok, signalTok, 0, 2)
+	unread := ts.HotShardForTest()
+	above, err := ts.ChangeFeed(floor, 0)
+	if err != nil || len(above) != 2 {
+		t.Fatalf("ChangeFeed(%d) = %d records, %v; want 2", floor, len(above), err)
+	}
+	if err := ts.Close(); err != nil {
+		t.Fatal(err)
+	}
+	keys := logKeysOnDisk(t, dir, true)
+	if keys["reference"] != 0 || keys[passed.path] != 0 || keys[unread.path] != 2 {
+		t.Fatalf("change-log keys after the close: reference %d, passed day %d, unread day %d; want 0, 0, 2 (all: %v)",
+			keys["reference"], keys[passed.path], keys[unread.path], keys)
+	}
+	ts, _, _ = dayStore(t, dir)
+	defer func() { _ = ts.Close() }()
+	got, err := ts.ChangeFeed(floor, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameFeed(t, got, above, "the feed above the floor after a reopen")
+}

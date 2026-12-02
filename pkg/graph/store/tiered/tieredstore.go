@@ -1692,6 +1692,8 @@ func (ts *Store) Close() error {
 			if es.store != nil {
 				if !ts.inMemory && es.currentTier() == TierCold && es.activeReqs.Load() == 0 {
 					sealedAny = es.snapshotCountsLocked(ts) || sealedAny
+				} else if !es.storeRO {
+					ts.dropReadLog(es.name, es.store) // a shard that does not seal drops its read log here
 				}
 				store, writable := es.store, !es.storeRO
 				err := store.Close()
@@ -1735,6 +1737,7 @@ func (ts *Store) Close() error {
 			if err := ts.saveExactVTLeases(); err != nil { // VTLEASE: a reopen forfeits no ID
 				closeErr = errors.Join(closeErr, fmt.Errorf("graph: save exact valid-time leases on close: %w", err))
 			}
+			ts.dropReadLog("reference", ts.refShard)
 			if err := ts.refShard.Close(); err != nil {
 				closeErr = errors.Join(closeErr, fmt.Errorf("graph: close ref shard: %w", err))
 			}

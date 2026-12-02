@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **A tiered store that closes leaves no read change-log record on a shard that never sealed (RHO-1022)** — at
+  `Close` the reference shard and every open writable day that does not seal drop their log keyspace when all their
+  records lie at or below the consumer's floor, as a sealing day does, instead of keeping the deleted records.
+
 - **A commit on the tiered and the sharded store folds over the shards once (RHO-1021)** — a transaction's commit
   and a batch's end flushed the store and then read the feed's head, which flushes again; such a store declares
   `store.FeedFlushCapability` and the head read is the only flush. The contract is unchanged.

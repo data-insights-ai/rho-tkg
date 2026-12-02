@@ -294,7 +294,8 @@ Each rule says what rho does; an open gap is a `tasks/index.md` item, a closed o
     rho's group commit writes one request per group, which is right, unless the flush is split (rule 1): each part is
     a request of its own.
 11. **Store-wide operations pause writes, not reads.** `DropPrefix` / `DropAll` refuse concurrent writes; rho calls
-    only `DropPrefix`: in `Clear`, and on tiered's owner index (`DropUniqueOwnerIndex`, its clear; `owner_index.go:198`, `:366`), under its own locks, while cache-miss reads still run
+    only `DropPrefix`: in `Clear`, on tiered's owner index (`DropUniqueOwnerIndex`, its clear; `owner_index.go:198`, `:366`), and on a
+    shard's read change log at its seal or the store's close (`DropChangeLogAtOrBelow`, under the shard's flush and index locks), under its own locks, while cache-miss reads still run
     (`badgerstore_node.go:132-143`). `DropAll` would delete the value-log files under such a read, whose value then
     comes back empty; `DropPrefix` leaves them to the value-log GC (DROPALL, v4.78.1).
 12. **A walk with its own end bound sees every version.** Without `AllVersions` an iterator skips older versions and
@@ -397,7 +398,7 @@ rho does not use; everything rho uses is cited or measured. "rho" says where rho
 | `StreamDB(outOptions)` | Copies a snapshot of every key into a new DB at `outOptions.Dir`: `OpenManaged` + `StreamWriter.Prepare` + `NewStreamAt(MaxUint64)` + `Flush` (`db.go:1996-2024`). The copy is compacted SSTables and no WAL; values at or above `ValueThreshold` go to a value log (`stream_writer.go:205-208`). | - (section 9) |
 | `Flatten(workers)` | Compacts all tables onto one level (after a restore). | - |
 | `DropAll()` | Deletes every table and value-log file; blocks writes (`ErrBlockedWrites`); **concurrent reads may panic** (doc comment). | - (`Clear` of a never-logged store until v4.78.1; DROPALL) |
-| `DropPrefix(prefixes...)` | Flushes memtables skipping the prefixes, compacts them away; blocks writes meanwhile. | `Clear` paths, tiered's owner index |
+| `DropPrefix(prefixes...)` | Flushes memtables skipping the prefixes, compacts them away; blocks writes meanwhile. | `Clear` paths, tiered's owner index, a shard's read change log (seal, close) |
 | `BufferToKVList`, `KVToBuffer` | Convert between `z.Buffer` and `pb.KVList` (Stream framing). | - |
 
 ### 8.5 Other services

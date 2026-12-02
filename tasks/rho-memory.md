@@ -419,7 +419,7 @@ unread records. The owner ordered it on 1 Dec 2026 as the first of three steps o
 
 - Built on branch `rho-1018-drop`; waits for review and merge. `badger.Store` and `tiered.Store` implement
   `store.ChangeLogDropCapability` (`store/badger/badgerstore_changelog_drop.go`; `store/tiered/tieredstore_changelog.go`
-  `DropChangesThrough`, `ChangeLogFloor`, `dropReadLogLocked`); `sharded` refuses
+  `DropChangesThrough`, `ChangeLogFloor`, `dropReadLog`); `sharded` refuses
   (`TestReplicationDropRefusedOnShardedStore`).
 - Badger: the floor is `ChangeLogFloorKey` in meta, the first entry of the batch that deletes the records at or below
   the drop; a feed page reads it in its own transaction and refuses a start below it. The first drop of an open deletes
@@ -472,3 +472,41 @@ unread records. The owner ordered it on 1 Dec 2026 as the first of three steps o
   and when, is measured on the 12-day example before the item closes.
 - Whether a record needs its row at all for a consumer that reads the current state by ID is a second, larger
   question (the replica needs it); not this item.
+
+### RHO-1022 A tiered store that closes leaves no read change-log record on a shard that never sealed
+
+- area: RHO
+- kind: fix
+- provides: MEM, STABLE
+- state: building
+- release: next
+- owner: the coordinating session
+- depends: RHO-1018
+- blocks: -
+- links: branch `rho-log-drop-at-close`
+
+#### Goal
+
+A consumer's drop deletes the read records by key (RHO-1018); the records and their delete marks stay in the files
+until badger compacts them. A day that seals after the consumer passed it drops its whole log, but the reference
+shard never seals and neither do the last days of a run. Counted on ai-soc's program: the 12-day example's
+reference shard keeps 13.98 MB of them, its two unsealed days 6.25 and 18.90 MB; on the one-day example the
+reference shard's files are 72 or 133 MB after the same run, as a compaction during the close happened to run or not.
+
+#### Design
+
+- At `Close`, a writable store whose consumer has dropped through a floor removes, on the reference shard and on every
+  open, writable event shard that does not seal in that close, the whole change-log keyspace when every record the
+  shard holds lies at or below the floor: the door the sealing day uses (`DropChangeLogAtOrBelow`). The event shards
+  go in their close loop, before each one's own close; the reference shard last, before its close.
+- A shard that holds a record above the floor keeps its log: the prefix drop cannot be bounded by an LSN, and the
+  feed from the floor on stays complete after a reopen. A floor of 0, a read-only store or one without a change
+  log: nothing. No option.
+
+#### Test
+
+- `TestTieredCloseLeavesNoReadLogOnShardsThatNeverSealed`: after a consumer dropped through a floor, a close and a
+  reopen, the feed from the floor gives exactly the records above it, and the reference shard and the day the
+  consumer passed hold no change-log key, not even a deleted one.
+- In ai-soc's program: BA medium twice and the 12-day example once give the same findings; the dead change-log bytes
+  of the reference shard and the last two days, and the reference shard's file size, before and after.
