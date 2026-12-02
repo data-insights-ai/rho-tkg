@@ -374,6 +374,12 @@ make release         # patch release (RH only)
 `make race` and the tag's CI set `RHO_GATE=1` to include tests marked `testtier.Slow`.
 With that variable unset, `make dev`, `make check`, `make test-one` and plain `go test -short` skip those tests.
 
+If `TestChangeFeedRandom` goes red on the tiered store: run it with `-v` and keep the whole output, the line after
+`--- FAIL` says which check failed. An early stop with "store already closed" in the follower's pull was a writer
+that reopened a cold day and closed the handle under a reader (`openColdWritableLocked`,
+`pkg/graph/store/tiered/tieredstore_lifecycle.go`; its test is `TestColdUpgradeClosesNoPinnedHandle`). The history
+is in `tasks/rho-write.md`, RHO-1017.
+
 Dry-run, kind: `go run ./scripts/release …`. See AGENTS.md § Commands.
 
 Release checklist: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) § Gates and release. Commands and agent entry:
