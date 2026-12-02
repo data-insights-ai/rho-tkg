@@ -1240,12 +1240,12 @@ type adjacentEndOps interface {
 	ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(storepkg.AdjacentEnd) bool) error
 }
 
-// ForEachAdjacentEnd hands fn nodeID's relationships of one type whose valid
-// start lies in the closed range starts, each as its ID, its start and the
-// node at its other end, in the order of (start, ID), descending when asked;
-// fn returning false ends the read. The store answers from the edge entries
-// it keeps for the type and reads no row; a type it names in no entry is
-// refused (ErrAdjacentEndsUnsupported). See core.RelOps.ForEachAdjacentEnd.
+// ForEachAdjacentEnd is ForEachAdjacentByValidStart with each relationship
+// handed to fn as its ID, its start, the node at its other end and whether it
+// is closed, without its row. On a tiered store a past day the read has
+// reached before is answered without opening it, until something writes to
+// that day. A store without the door is refused (ErrAdjacentEndsUnsupported).
+// See core.RelOps.ForEachAdjacentEnd.
 func (a *API) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(storepkg.AdjacentEnd) bool) error {
 	ops, err := a.ready()
 	if err != nil {

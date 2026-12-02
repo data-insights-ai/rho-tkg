@@ -61,13 +61,13 @@ func (r *RelOps) ForEachAdjacentByValidStart(ctx context.Context, nodeID types.N
 	return ordered.ForEachAdjacentRelByValidStart(nodeID, tok, incoming, starts, descending, storepkg.ReadMeterFrom(ctx).Tally(door), fn)
 }
 
-// ForEachAdjacentEnd hands fn the node's relationships of one type whose
-// start lies in the closed range starts, each as its ID, its start and the
-// node at its other end, in the order of (start, ID), descending when asked;
-// fn returning false ends the read. The store answers from the edge entries
-// it keeps for the type (store.AdjacentEndsCapability) and reads no row:
-// under ctx's read budget each entry counts as one candidate under the door
-// name "ForEachAdjacentEnd". A type the store names in no entry is refused
+// ForEachAdjacentEnd is ForEachAdjacentByValidStart with each relationship
+// handed to fn as its ID, its start, the node at its other end and whether it
+// is closed (store.AdjacentEnd), in the same order. A store that keeps the
+// relationships of a past day apart from the node answers a day it has named
+// without opening it (store.AdjacentEndsCapability). Under ctx's read budget
+// each entry visited counts as one candidate under the door name
+// "ForEachAdjacentEnd". A store without the door is refused
 // (ErrAdjacentEndsUnsupported); an unknown type answers nothing. fn may read
 // the graph; it must not write to it.
 func (r *RelOps) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(storepkg.AdjacentEnd) bool) error {
@@ -92,7 +92,7 @@ func (r *RelOps) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, ty
 		return fmt.Errorf("%w: valid start from %d > to %d", storepkg.ErrInvalidTimeRange, starts.From, starts.To)
 	}
 	ends, ok := c.store.(storepkg.AdjacentEndsCapability)
-	if !ok {
+	if !ok || !ends.KeepsAdjacentEnds() {
 		return storepkg.ErrAdjacentEndsUnsupported
 	}
 	var (
@@ -106,9 +106,6 @@ func (r *RelOps) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, ty
 		return c.validateRequestedNodesExist([]types.NodeID{nodeID})
 	}); err != nil || !known {
 		return err
-	}
-	if !ends.KeepsAdjacentEnds(tok) {
-		return storepkg.ErrAdjacentEndsUnsupported
 	}
 	return ends.ForEachAdjacentEnd(nodeID, tok, incoming, starts, descending, storepkg.ReadMeterFrom(ctx).Tally(door), fn)
 }

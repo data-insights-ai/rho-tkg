@@ -224,7 +224,7 @@ func (idx *ownerIndex) writeEntries(e *ownerEntries) error {
 	}
 	for _, list := range e.ends {
 		for _, end := range list {
-			if err := wb.Set(end.key[:], end.other[:]); err != nil {
+			if err := wb.Set(end.key[:], end.value[:]); err != nil {
 				return err
 			}
 		}

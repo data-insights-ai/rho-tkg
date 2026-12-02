@@ -297,24 +297,27 @@ type AdjacencyByValidStartCapability interface {
 	ForEachAdjacentRelByValidStart(nodeID types.NodeID, typeToken uint16, incoming bool, starts ValidStartRange, descending bool, t *ReadTally, fn func(*types.Relationship) bool) error
 }
 
-// AdjacentEnd is one relationship at a node as an edge entry names it: its ID,
-// its start on the store's valid axis and the node at its other end.
+// AdjacentEnd is one relationship at a node without its row: its ID, its
+// start on the store's valid axis, the node at its other end, and whether its
+// transaction time has ended or it is deleted.
 type AdjacentEnd struct {
-	Rel   types.RelID
-	Start types.Instant
-	Other types.NodeID
+	Rel    types.RelID
+	Start  types.Instant
+	Other  types.NodeID
+	Closed bool
 }
 
-// AdjacentEndsCapability is OPTIONAL: a node's relationships of one type
-// whose start lies in starts, each as its ID, start and other end, handed to
-// fn in the order of (start, ID), descending when asked; fn returning false
-// ends the read. The store answers from entries it keeps beside the rows of
-// the types it was told to name (tiered.Config.EdgeEntryTypes) and reads no
-// row and opens no shard for it: it counts in t one candidate per entry.
-// KeepsAdjacentEnds reports whether the type is named; the graph refuses the
-// door (ErrAdjacentEndsUnsupported) for any other type.
+// AdjacentEndsCapability is OPTIONAL: the read of
+// AdjacencyByValidStartCapability with each relationship handed to fn as its
+// AdjacentEnd, in the same order and under the same count of candidates. A
+// store that keeps the relationships of a past day apart from the node
+// (tiered: a cold day shard) names them beside the node the first time the
+// read reaches that day, and answers the next reads from those entries
+// without opening the day, as long as nothing has written to it.
+// KeepsAdjacentEnds reports whether the store has the door; the graph refuses
+// it (ErrAdjacentEndsUnsupported) on a store without the capability.
 type AdjacentEndsCapability interface {
-	KeepsAdjacentEnds(typeToken uint16) bool
+	KeepsAdjacentEnds() bool
 	ForEachAdjacentEnd(nodeID types.NodeID, typeToken uint16, incoming bool, starts ValidStartRange, descending bool, t *ReadTally, fn func(AdjacentEnd) bool) error
 }
 

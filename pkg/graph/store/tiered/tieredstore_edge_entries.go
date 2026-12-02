@@ -2,6 +2,7 @@ package tiered
 
 import (
 	"bytes"
+	crand "crypto/rand"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -11,29 +12,56 @@ import (
 	badgerv4 "github.com/dgraph-io/badger/v4"
 
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/badger"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
-// Edge entries (Config.EdgeEntryTypes).
+// Named days (ForEachAdjacentEnd).
 //
-// A relationship of a listed type that gets a day entry for an endpoint is
-// also named for that endpoint in the global index, under keyspace 'X':
-// (direction, node, type, start, ID) -> the node at its other end. The entry
-// is put with the day entry, before the row. A read of a node's relationships
-// of a listed type by start is answered from the entries alone: it opens no
-// shard.
+// A day entry says on which day and shard a node has relationships of a
+// type; the read opens that shard for the rows. When ForEachAdjacentEnd
+// reaches a cold shard through a day entry, it names the node's relationships
+// of that day in the global index, keyspace 'X': (direction, node, type,
+// start, ID) -> the other end, and marks the day entry with the naming. The
+// next read takes the entries and opens no shard.
+//
+// A mark is trusted while nothing can have changed the rows it was made
+// from: it holds this open's number (nameSession) and the shard's writeEpoch,
+// which every writable checkout of the cold shard and every change of its
+// tier raises before a row can change. The naming reads the rows from the
+// shard's read-only handle and holds its pin until the mark is put, and a
+// writer waits for that pin, so a mark is never made from rows a writer
+// changed meanwhile. A mark that is not trusted costs the read the shard, as
+// without it, and the day is named again. The entries of a naming carry its
+// number, so those an earlier naming left are passed over.
 
 var _ storecontract.AdjacentEndsCapability = (*Store)(nil)
 
 const (
 	edgeEntryTag  = 'X'
 	edgeEntrySize = dayEntryPrefixLen + 16 // start, ID: 28 B
+	// edgeEntryValueSize is the other end, the flags, the open's number and
+	// the naming's number.
+	edgeEntryValueSize = 8 + 1 + 8 + 8
+	dayMarkSize        = 8 + 8 + 8 + 4 // the open's number, the shard's writeEpoch, the naming's number, the entries
+	// namedDayMax is the most relationships of one node, type and day a
+	// naming takes; a day with more is marked as not named.
+	namedDayMax     = 64
+	dayMarkTooMany  = math.MaxUint32
+	edgeEntryClosed = 1 // flag: the relationship's transaction time has ended or it is deleted
 )
 
-// edgeEnd is a pending edge entry: its key and the other end.
+// newNameSession is a store open's number.
+func newNameSession() uint64 {
+	var b [8]byte
+	_, _ = crand.Read(b[:])
+	return binary.BigEndian.Uint64(b[:])
+}
+
+// edgeEnd is a pending edge entry.
 type edgeEnd struct {
 	key   [edgeEntrySize]byte
-	other [8]byte
+	value [edgeEntryValueSize]byte
 }
 
 func edgeEntryPrefix(incoming bool, node snowflake.ID, relType uint16) []byte {
@@ -48,29 +76,28 @@ func edgeEntryKey(prefix []byte, start int64, rel uint64) []byte {
 	return binary.BigEndian.AppendUint64(b, rel)
 }
 
-// parseEdgeEntry returns the relationship an edge entry names.
-func parseEdgeEntry(k, v []byte) (storecontract.AdjacentEnd, error) {
-	if len(k) != edgeEntrySize || len(v) != 8 {
-		return storecontract.AdjacentEnd{}, fmt.Errorf("graph: global index: malformed edge entry %x: %w", k, storecontract.ErrCorruptWire)
+// parseEdgeEntry returns the relationship an edge entry names and the open
+// and naming that wrote it.
+func parseEdgeEntry(k, v []byte) (end storecontract.AdjacentEnd, session, gen uint64, err error) {
+	if len(k) != edgeEntrySize || len(v) != edgeEntryValueSize {
+		return end, 0, 0, fmt.Errorf("graph: global index: malformed edge entry %x: %w", k, storecontract.ErrCorruptWire)
 	}
 	return storecontract.AdjacentEnd{
-		Rel:   types.RelID(binary.BigEndian.Uint64(k[dayEntryPrefixLen+8:])),
-		Start: types.Instant(unorderedInt64(binary.BigEndian.Uint64(k[dayEntryPrefixLen:]))),
-		Other: types.NodeID(binary.BigEndian.Uint64(v)),
-	}, nil
+		Rel:    types.RelID(binary.BigEndian.Uint64(k[dayEntryPrefixLen+8:])),
+		Start:  types.Instant(unorderedInt64(binary.BigEndian.Uint64(k[dayEntryPrefixLen:]))),
+		Other:  types.NodeID(binary.BigEndian.Uint64(v)),
+		Closed: v[8]&edgeEntryClosed != 0,
+	}, binary.BigEndian.Uint64(v[9:]), binary.BigEndian.Uint64(v[17:]), nil
 }
 
-// edgeEntryTyped reports whether relationships of the type get edge entries.
-func (ts *Store) edgeEntryTyped(typeToken uint16) bool {
-	if len(ts.edgeEntryTypes) == 0 {
-		return false
+// adjacentEndOf is a row as ForEachAdjacentEnd hands it out.
+func adjacentEndOf(row badger.AdjacentByStartRow, incoming bool) storecontract.AdjacentEnd {
+	other := row.Rel.EndNodeID()
+	if incoming {
+		other = row.Rel.StartNodeID()
 	}
-	reg := ts.relTypeNames.Load()
-	if reg == nil {
-		return false
-	}
-	_, ok := ts.edgeEntryTypes[reg.Resolve(typeToken)]
-	return ok
+	_, txTo, deleted := row.Rel.TxStamps()
+	return storecontract.AdjacentEnd{Rel: row.Rel.ID(), Start: row.Start, Other: other, Closed: txTo != 0 || deleted != 0}
 }
 
 func (e *ownerEntries) putEnd(end edgeEnd) {
@@ -81,22 +108,15 @@ func (e *ownerEntries) putEnd(end edgeEnd) {
 	list := e.ends[p]
 	i, found := slices.BinarySearchFunc(list, end, func(a, b edgeEnd) int { return bytes.Compare(a.key[:], b.key[:]) })
 	if found {
+		list[i] = end
 		return
 	}
 	e.ends[p] = slices.Insert(list, i, end)
 	e.n++
 }
 
-// putEnds makes the edge entries pending.
-func (p *ownerPending) putEnds(ends []edgeEnd) {
-	p.mu.Lock()
-	for _, end := range ends {
-		p.cur.putEnd(end)
-	}
-	p.mu.Unlock()
-}
-
-// ends returns the pending edge entries under prefix in key order.
+// ends returns the pending edge entries under prefix in key order, the
+// newest of a key.
 func (p *ownerPending) ends(prefix []byte) []edgeEnd {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -106,26 +126,80 @@ func (p *ownerPending) ends(prefix []byte) []edgeEnd {
 			out = append(out, e.ends[string(prefix)]...)
 		}
 	}
-	slices.SortFunc(out, func(a, b edgeEnd) int { return bytes.Compare(a.key[:], b.key[:]) })
+	slices.SortStableFunc(out, func(a, b edgeEnd) int { return bytes.Compare(a.key[:], b.key[:]) })
 	return slices.CompactFunc(out, func(a, b edgeEnd) bool { return a.key == b.key })
 }
 
-// KeepsAdjacentEnds is store.AdjacentEndsCapability: whether relationships of
-// the type are named in edge entries.
-func (ts *Store) KeepsAdjacentEnds(typeToken uint16) bool {
-	return ts.adjByStart && ts.edgeEntryTyped(typeToken)
+// putNaming makes a naming pending: its entries and the mark on its day entry.
+func (p *ownerPending) putNaming(ends []edgeEnd, dayKey, mark []byte) {
+	p.mu.Lock()
+	for _, end := range ends {
+		p.cur.putEnd(end)
+	}
+	p.cur.putClaim(string(dayKey), mark)
+	p.mu.Unlock()
 }
 
-// ForEachAdjacentEnd is store.AdjacentEndsCapability: the node's edge entries
-// of the type whose start lies in starts, read from the global index in pages
-// of 2, 4, ... at most dayEntryPageMax, each entry one candidate. fn runs
-// outside the index's read.
+// size is the number of pending entries not yet in a batch.
+func (p *ownerPending) size() int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.cur.n
+}
+
+// dayMark is the mark on a day entry.
+type dayMark struct {
+	session, epoch, gen uint64
+	n                   uint32
+}
+
+func (m dayMark) bytes() []byte {
+	b := binary.BigEndian.AppendUint64(make([]byte, 0, dayMarkSize), m.session)
+	b = binary.BigEndian.AppendUint64(b, m.epoch)
+	b = binary.BigEndian.AppendUint64(b, m.gen)
+	return binary.BigEndian.AppendUint32(b, m.n)
+}
+
+// dayMarkOf reads the mark of the day entry key, the pending one first; ok
+// false when the entry carries none.
+func (idx *ownerIndex) dayMarkOf(key []byte) (m dayMark, ok bool, err error) {
+	v, pending := idx.pend.claim(key)
+	if !pending {
+		err = idx.db.View(func(txn *badgerv4.Txn) error {
+			item, err := txn.Get(key)
+			if err != nil {
+				return err
+			}
+			v, err = item.ValueCopy(nil)
+			return err
+		})
+		if err != nil && err != badgerv4.ErrKeyNotFound { //nolint:errorlint // badger returns the sentinel itself
+			return m, false, fmt.Errorf("graph: read a day entry's mark: %w", err)
+		}
+	}
+	if len(v) != dayMarkSize {
+		return m, false, nil
+	}
+	return dayMark{binary.BigEndian.Uint64(v), binary.BigEndian.Uint64(v[8:]), binary.BigEndian.Uint64(v[16:]), binary.BigEndian.Uint32(v[24:])}, true, nil
+}
+
+// KeepsAdjacentEnds is store.AdjacentEndsCapability: the door needs the day
+// entries.
+func (ts *Store) KeepsAdjacentEnds() bool { return ts.adjByStart }
+
+// ForEachAdjacentEnd is store.AdjacentEndsCapability: the read of
+// ForEachAdjacentRelByValidStart, each row as its ID, start and other end,
+// with a cold shard's day taken from its edge entries when it is named, and
+// named when it is not.
 func (ts *Store) ForEachAdjacentEnd(nid types.NodeID, typeToken uint16, incoming bool, starts storecontract.ValidStartRange, descending bool, t *storecontract.ReadTally, fn func(storecontract.AdjacentEnd) bool) error {
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
-	if !ts.KeepsAdjacentEnds(typeToken) {
+	if !ts.adjByStart {
 		return storecontract.ErrAdjacentEndsUnsupported
+	}
+	if typeToken == 0 {
+		return fmt.Errorf("%w: a relationship type is required", storecontract.ErrAdjacentEndsUnsupported)
 	}
 	if err := storecontract.ValidateNodeID(nid); err != nil {
 		return err
@@ -133,111 +207,180 @@ func (ts *Store) ForEachAdjacentEnd(nid types.NodeID, typeToken uint16, incoming
 	if starts.From > starts.To {
 		return nil
 	}
+	rd := &byStartRead{ts: ts, nid: nid, tok: typeToken, incoming: incoming, desc: descending, t: t, named: map[types.RelID]storecontract.AdjacentEnd{}}
+	return rd.each(starts, func(row badger.AdjacentByStartRow) bool {
+		if end, ok := rd.named[row.Rel.ID()]; ok {
+			return fn(end)
+		}
+		return fn(adjacentEndOf(row, incoming))
+	})
+}
+
+// namedSource makes src, the source of the day entry (day, shard) on the cold
+// shard es, answer from the day's edge entries: those of a trusted mark, or
+// those it writes now from the shard's rows. It leaves src as it is when the
+// day cannot be named: the shard's handle is writable, or the node has more
+// than namedDayMax relationships there.
+func (rd *byStartRead) namedSource(prefix []byte, day, shard int64, es *EventShard, src *byStartSource) error {
+	ts := rd.ts
 	ts.ownerIdxMu.Lock()
 	idx := ts.ownerIdx
 	ts.ownerIdxMu.Unlock()
 	if idx == nil {
-		return nil // no relationship was ever held away from its endpoints
+		return nil
 	}
-	prefix := edgeEntryPrefix(incoming, nid.SnowflakeID(), typeToken)
-	var after []byte
-	for page := 2; ; page = min(2*page, dayEntryPageMax) {
-		ends, more, err := idx.readEnds(prefix, starts, descending, after, page, t)
+	dayKey := dayEntryKey(prefix, day, shard)
+	lo, hi := ts.daySpan(day)
+	span := storecontract.ValidStartRange{From: lo, To: hi}
+	edgePrefix := edgeEntryPrefix(rd.incoming, rd.nid.SnowflakeID(), rd.tok)
+	if err := rd.t.Candidates(1); err != nil {
+		return err
+	}
+	mark, ok, err := idx.dayMarkOf(dayKey)
+	if err != nil {
+		return err
+	}
+	if ok && mark.session == ts.nameSession && mark.epoch == es.writeEpoch.Load() {
+		if mark.n == dayMarkTooMany {
+			return nil
+		}
+		ends, err := idx.namedEnds(edgePrefix, span, ts.nameSession, mark.gen, rd.t)
 		if err != nil {
 			return err
 		}
-		for _, e := range ends {
-			if !fn(e) {
-				return nil
-			}
-		}
-		if !more {
+		if len(ends) == int(mark.n) {
+			rd.load(src, ends)
 			return nil
 		}
-		last := ends[len(ends)-1]
-		after = edgeEntryKey(prefix, int64(last.Start), uint64(last.Rel)) // #nosec G115 -- an ID's bits round-trip
+	}
+	store, release, err := es.checkoutBudgeted(ts, rd.t)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if store == nil {
+		return nil
+	}
+	es.shardMu.Lock()
+	readOnly, epoch := es.store == store && es.storeRO && es.currentTier() == TierCold, es.writeEpoch.Load()
+	es.shardMu.Unlock()
+	if !readOnly {
+		return nil
+	}
+	rows, more, err := store.GatherAdjacentByValidStart(rd.nid, rd.tok, rd.incoming, span, false, nil, namedDayMax+1, rd.t, nil)
+	if err != nil {
+		return err
+	}
+	if h := ts.nameGatheredHook; h != nil {
+		h()
+	}
+	m := dayMark{session: ts.nameSession, epoch: epoch, gen: ts.nameGen.Add(1), n: dayMarkTooMany}
+	if more != nil || len(rows) > namedDayMax {
+		idx.pend.putNaming(nil, dayKey, m.bytes())
+		return nil
+	}
+	m.n = uint32(len(rows)) // #nosec G115 -- at most namedDayMax
+	pending := make([]edgeEnd, len(rows))
+	ends := make([]storecontract.AdjacentEnd, len(rows))
+	for i, row := range rows {
+		ends[i] = adjacentEndOf(row, rd.incoming)
+		copy(pending[i].key[:], edgeEntryKey(edgePrefix, int64(row.Start), uint64(row.Rel.ID()))) // #nosec G115 -- an ID's bits round-trip
+		v := pending[i].value[:0]
+		v = binary.BigEndian.AppendUint64(v, uint64(ends[i].Other)) // #nosec G115 -- an ID's bits round-trip
+		if ends[i].Closed {
+			v = append(v, edgeEntryClosed)
+		} else {
+			v = append(v, 0)
+		}
+		v = binary.BigEndian.AppendUint64(v, m.session)
+		binary.BigEndian.AppendUint64(v, m.gen)
+	}
+	idx.pend.putNaming(pending, dayKey, m.bytes())
+	if idx.pend.size() >= dayEntrySlots {
+		if err := ts.writePending(idx); err != nil {
+			return err
+		}
+	}
+	rd.load(src, ends)
+	return nil
+}
+
+// load gives src the entries of its day that start in its range, in the
+// read's order, as its only rows.
+func (rd *byStartRead) load(src *byStartSource, ends []storecontract.AdjacentEnd) {
+	src.rows, src.done = src.rows[:0], true
+	for _, e := range ends {
+		if e.Start < src.starts.From || e.Start > src.starts.To {
+			continue
+		}
+		start, end := rd.nid, e.Other
+		if rd.incoming {
+			start, end = e.Other, rd.nid
+		}
+		rd.named[e.Rel] = e
+		src.rows = append(src.rows, badger.AdjacentByStartRow{Start: e.Start, Rel: types.NewRelationship(e.Rel, rd.tok, start, end)})
+	}
+	if rd.desc {
+		slices.Reverse(src.rows)
 	}
 }
 
-// readEnds takes the next page of edge entries under prefix after the entry
-// after (nil: from the range's first), the pending entries merged in key
-// order with the store's; more reports a full page.
-func (idx *ownerIndex) readEnds(prefix []byte, starts storecontract.ValidStartRange, desc bool, after []byte, page int, t *storecontract.ReadTally) (out []storecontract.AdjacentEnd, more bool, err error) {
-	lo, hi := edgeEntryKey(prefix, int64(starts.From), 0), edgeEntryKey(prefix, int64(starts.To), math.MaxUint64)
-	seek := after
-	if seek == nil {
-		seek = lo
-		if desc {
-			seek = hi
+// namedEnds returns the edge entries under prefix that start in span and
+// were written by the naming gen of the open session, in key order, the
+// pending entries merged with the store's; each entry visited is one
+// candidate.
+func (idx *ownerIndex) namedEnds(prefix []byte, span storecontract.ValidStartRange, session, gen uint64, t *storecontract.ReadTally) ([]storecontract.AdjacentEnd, error) {
+	lo, hi := edgeEntryKey(prefix, int64(span.From), 0), edgeEntryKey(prefix, int64(span.To), math.MaxUint64)
+	var out []storecontract.AdjacentEnd
+	take := func(k, v []byte) error {
+		if err := t.Candidates(1); err != nil {
+			return err
 		}
+		end, s, g, err := parseEdgeEntry(k, v)
+		if err == nil && s == session && g == gen {
+			out = append(out, end)
+		}
+		return err
 	}
-	// ahead reports whether key a comes before key b in the read's order.
-	ahead := func(a, b []byte) bool { return (bytes.Compare(a, b) < 0) != desc }
 	pend := idx.pend.ends(prefix)
-	if desc {
-		slices.Reverse(pend)
-	}
-	for len(pend) > 0 && (after != nil && !ahead(after, pend[0].key[:]) || after == nil && ahead(pend[0].key[:], seek)) {
+	for len(pend) > 0 && bytes.Compare(pend[0].key[:], lo) < 0 {
 		pend = pend[1:]
 	}
-	// take adds the entry to the page; false when the page is full or the
-	// entry lies past the range.
-	take := func(k, v []byte) (bool, error) {
-		if bytes.Compare(k, lo) < 0 || bytes.Compare(k, hi) > 0 {
-			return false, nil
-		}
-		if len(out) == page {
-			more = true
-			return false, nil
-		}
-		if err := t.Candidates(1); err != nil {
-			return false, err
-		}
-		end, err := parseEdgeEntry(k, v)
-		if err != nil {
-			return false, err
-		}
-		out = append(out, end)
-		return true, nil
-	}
-	err = idx.db.View(func(txn *badgerv4.Txn) error {
+	err := idx.db.View(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
 		opts.Prefix = prefix
-		opts.Reverse = desc
 		it := txn.NewIterator(opts)
 		defer it.Close()
-		for it.Seek(seek); ; it.Next() {
+		for it.Seek(lo); ; it.Next() {
 			var k, v []byte
-			if it.Valid() && bytes.HasPrefix(it.Item().Key(), prefix) {
+			if it.Valid() && bytes.Compare(it.Item().Key(), hi) <= 0 {
 				k = it.Item().Key()
-				if after != nil && bytes.Equal(k, after) {
-					continue
-				}
 				var err error
 				if v, err = it.Item().ValueCopy(nil); err != nil {
 					return err
 				}
 			}
-			for len(pend) > 0 && (k == nil || !ahead(k, pend[0].key[:])) {
+			for len(pend) > 0 && bytes.Compare(pend[0].key[:], hi) <= 0 && (k == nil || bytes.Compare(pend[0].key[:], k) <= 0) {
 				p := pend[0]
 				pend = pend[1:]
 				if k != nil && bytes.Equal(p.key[:], k) {
-					continue // the store holds it too
+					v = p.value[:] // the pending entry is the newer one
+					continue
 				}
-				if ok, err := take(p.key[:], p.other[:]); err != nil || !ok {
+				if err := take(p.key[:], p.value[:]); err != nil {
 					return err
 				}
 			}
 			if k == nil {
 				return nil
 			}
-			if ok, err := take(k, v); err != nil || !ok {
+			if err := take(k, v); err != nil {
 				return err
 			}
 		}
 	})
 	if err != nil {
-		return nil, false, fmt.Errorf("graph: read the edge entries of a node: %w", err)
+		return nil, fmt.Errorf("graph: read the edge entries of a node: %w", err)
 	}
-	return out, more, nil
+	return out, nil
 }

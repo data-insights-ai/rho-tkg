@@ -150,30 +150,21 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 	if !ts.adjByStart {
 		return nil
 	}
-	start := ts.validAxis.Get().RelStart(r)
-	day := ts.dayOf(start)
+	day := ts.dayOf(ts.validAxis.Get().RelStart(r))
 	shard := es.timeStart.UnixMilli()
-	named := ts.edgeEntryTyped(r.TypeToken().Value())
 	var keys [][]byte
-	var ends []edgeEnd
 	for _, leg := range [2]struct {
-		incoming    bool
-		node, other snowflake.ID
-	}{{false, r.StartNodeID().SnowflakeID(), r.EndNodeID().SnowflakeID()}, {true, r.EndNodeID().SnowflakeID(), r.StartNodeID().SnowflakeID()}} {
+		incoming bool
+		node     snowflake.ID
+	}{{false, r.StartNodeID().SnowflakeID()}, {true, r.EndNodeID().SnowflakeID()}} {
 		if holder.HasNodeID(leg.node) {
 			continue
 		}
 		if k := dayEntryKey(dayEntryPrefix(leg.incoming, leg.node, r.TypeToken().Value()), day, shard); !ts.dayEntries.has(k) {
 			keys = append(keys, k)
 		}
-		if named {
-			var end edgeEnd
-			copy(end.key[:], edgeEntryKey(edgeEntryPrefix(leg.incoming, leg.node, r.TypeToken().Value()), int64(start), uint64(r.ID()))) // #nosec G115 -- an ID's bits round-trip
-			binary.BigEndian.PutUint64(end.other[:], uint64(leg.other))                                                                  // #nosec G115 -- an ID's bits round-trip
-			ends = append(ends, end)
-		}
 	}
-	if len(keys) == 0 && len(ends) == 0 {
+	if len(keys) == 0 {
 		return nil
 	}
 	ts.ownerIdxMu.Lock()
@@ -188,7 +179,6 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 		}
 	}
 	idx.pend.putDays(keys) // written and synced before the rows (syncOwnerIndexBeforeRows)
-	idx.pend.putEnds(ends)
 	for _, k := range keys {
 		ts.dayEntries.add(k)
 	}
@@ -230,8 +220,13 @@ func (ts *Store) ForEachAdjacentRelByValidStart(nid types.NodeID, typeToken uint
 		return nil
 	}
 	rd := &byStartRead{ts: ts, nid: nid, tok: typeToken, incoming: incoming, desc: descending, t: t}
+	return rd.each(starts, func(row badger.AdjacentByStartRow) bool { return fn(row.Rel) })
+}
+
+// each hands fn the read's rows that start in starts, in its order.
+func (rd *byStartRead) each(starts storecontract.ValidStartRange, fn func(badger.AdjacentByStartRow) bool) error {
 	own := &byStartSource{starts: starts}
-	days := &byStartDays{starts: starts, prefix: dayEntryPrefix(incoming, nid.SnowflakeID(), typeToken)}
+	days := &byStartDays{starts: starts, prefix: dayEntryPrefix(rd.incoming, rd.nid.SnowflakeID(), rd.tok)}
 	for {
 		a, err := own.head(rd)
 		if err != nil {
@@ -248,8 +243,7 @@ func (ts *Store) ForEachAdjacentRelByValidStart(nid types.NodeID, typeToken uint
 		case a == nil || b != nil && rd.before(b.row(), a.row()):
 			src = b
 		}
-		r := src.pop()
-		if !fn(r.Rel) {
+		if !fn(src.pop()) {
 			return nil
 		}
 	}
@@ -263,6 +257,9 @@ type byStartRead struct {
 	incoming bool
 	desc     bool
 	t        *storecontract.ReadTally
+	// named is set by ForEachAdjacentEnd: the entries of the current day that
+	// were taken from the index, by relationship.
+	named map[types.RelID]storecontract.AdjacentEnd
 }
 
 // before reports whether row a comes before row b in the read's order.
@@ -382,6 +379,7 @@ func (d *byStartDays) head(rd *byStartRead) (*byStartSource, error) {
 // next call. An entry whose shard is no longer in the catalog is passed over.
 func (d *byStartDays) nextDay(rd *byStartRead) (bool, error) {
 	d.cur = d.cur[:0]
+	clear(rd.named)
 	for {
 		if len(d.pending) == 0 {
 			if d.end {
@@ -402,7 +400,13 @@ func (d *byStartDays) nextDay(rd *byStartRead) (bool, error) {
 			continue
 		}
 		lo, hi := rd.ts.daySpan(e[0])
-		d.cur = append(d.cur, &byStartSource{es: es, starts: storecontract.ValidStartRange{From: max(lo, d.starts.From), To: min(hi, d.starts.To)}})
+		src := &byStartSource{es: es, starts: storecontract.ValidStartRange{From: max(lo, d.starts.From), To: min(hi, d.starts.To)}}
+		if rd.named != nil && es.currentTier() == TierCold {
+			if err := rd.namedSource(d.prefix, e[0], e[1], es, src); err != nil {
+				return false, err
+			}
+		}
+		d.cur = append(d.cur, src)
 		d.day = e[0]
 	}
 }

@@ -232,6 +232,7 @@ func (es *EventShard) openColdWritableLocked(ts *Store, own int64) error {
 // or upgrade if needed, wake a no-rows mark, and schedule growth of a small
 // handle. own is the caller's pin count. Caller holds es.shardMu.
 func (es *EventShard) writableColdLocked(ts *Store, own int64, opens *storecontract.ReadTally) (bool, error) {
+	es.writeEpoch.Add(1) // before the handle can write: a day named from this shard is no longer trusted
 	opened := es.store == nil || es.storeRO
 	if opened {
 		if opens == nil {

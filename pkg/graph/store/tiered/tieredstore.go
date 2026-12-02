@@ -71,12 +71,6 @@ type Config struct {
 	// probe over every shard with rows, as for any type. Other
 	// types, and every type with an event endpoint, place as before.
 	RefTypes []string
-	// EdgeEntryTypes are relationship types whose relationships, where they
-	// get a day entry (AdjacencyByValidStart), are also named in the global
-	// index with their start, ID and other end, so a node's relationships of
-	// such a type are read by start without opening a shard
-	// (store.AdjacentEndsCapability).
-	EdgeEntryTypes []string
 	// ShardWindow is the time window for event shards. Default: 1 week.
 	ShardWindow time.Duration
 	// ShardWindowLocation is the zone whose calendar days a daily or weekly
@@ -385,6 +379,7 @@ type EventShard struct {
 	moveReadReady     chan struct{}    // shardMu-protected: closed once the copy's read-only handle is open; nil outside the copy or when it did not open
 	storeRO           bool             // shardMu-protected: store is a read-only handle (COLDRO): a writer upgrades it first
 	coldOpens         atomic.Int64     // lazy opens of the closed cold shard since New (ShardInfo.ColdOpens)
+	writeEpoch        atomic.Uint64    // counts the writable cold checkouts and the tier changes: a named day is good for one value (tieredstore_edge_entries.go)
 	moveFailedAt      atomic.Int64     // when the idle sweep's last move of the shard failed (unix ns; 0 = never): it retries the others first
 	coldCounted       bool             // shardMu-protected: this shard's open store is counted in Store.openColdShards; a cold shard's store left uncounted is a transient read handle, which check-in closes and the cap pass skips (openColdReadOnlyLocked)
 	hotArena          bool             // shardMu-protected: store was opened at MemTableSize as a hot handle; the handle sweep reopens it at WarmMemTableSize once warm (handle_sweep.go)
@@ -454,6 +449,7 @@ func (es *EventShard) initTier(t ShardTier) {
 func (es *EventShard) setTier(t ShardTier) {
 	es.tier = t
 	es.tierCode.Store(eventShardTierCode(t))
+	es.writeEpoch.Add(1)
 }
 
 func (es *EventShard) currentTier() ShardTier {
@@ -535,10 +531,13 @@ type Store struct {
 	vectorIdxFile     string // path to vector_indexes.msgpack
 	dataDir           string
 	closing           atomic.Bool
-	ownerIdxMu        sync.Mutex   // guards ownerIdx
-	ownerIdx          *ownerIndex  // the owner index (owner_index.go); nil until it exists
-	ownerIdxSyncs     atomic.Int64 // owner-index syncs before rows (ShardAccessStats)
-	ownerIdxBatches   atomic.Int64 // owner-index write batches of pending entries (ShardAccessStats)
+	ownerIdxMu        sync.Mutex    // guards ownerIdx
+	ownerIdx          *ownerIndex   // the owner index (owner_index.go); nil until it exists
+	ownerIdxSyncs     atomic.Int64  // owner-index syncs before rows (ShardAccessStats)
+	ownerIdxBatches   atomic.Int64  // owner-index write batches of pending entries (ShardAccessStats)
+	nameSession       uint64        // this open's number: a day named by another open is not trusted (tieredstore_edge_entries.go)
+	nameGen           atomic.Uint64 // numbers the namings of this open
+	nameGatheredHook  func()        // test-only: a naming runs it with its rows gathered, before it writes the entries
 	// set when Close begins: a running move stops (shard_move.go)
 	// moveFault is a test hook: a crash after a move step (setMoveFault).
 	moveFault        atomic.Pointer[func(step string) error]
@@ -551,7 +550,6 @@ type Store struct {
 	clock            func() time.Time    // Config.Clock, time.Now when nil (ADR-0013)
 	calendar         bool                // Config.MintAtValidFrom: calendar windows, rotation by the clock
 	refTypes         map[string]struct{} // Config.RefTypes; read-only after New
-	edgeEntryTypes   map[string]struct{} // Config.EdgeEntryTypes; read-only after New
 	vtMu             sync.Mutex          // guards vtWindows
 	vtWindows        map[int64]*vtWindow // valid-time mint cursors by window start (ms)
 	vtLeaseSaves     atomic.Int64        // durable valid-time lease writes (VTLEASE gate)
@@ -793,13 +791,6 @@ func New(cfg Config) (*Store, error) {
 		}
 		refTypes[name] = struct{}{}
 	}
-	edgeEntryTypes := make(map[string]struct{}, len(cfg.EdgeEntryTypes))
-	for i, name := range cfg.EdgeEntryTypes {
-		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("graph: Config.EdgeEntryTypes[%d] must not be empty", i)
-		}
-		edgeEntryTypes[name] = struct{}{}
-	}
 
 	window := cfg.ShardWindow
 	if window == 0 {
@@ -856,8 +847,8 @@ func New(cfg Config) (*Store, error) {
 		clock:                 clock,
 		readOnly:              cfg.ReadOnly,
 		calendar:              cfg.MintAtValidFrom,
+		nameSession:           newNameSession(),
 		refTypes:              refTypes,
-		edgeEntryTypes:        edgeEntryTypes,
 		vdPlan:                vdPlan,
 		eventShards:           make(map[string]*EventShard),
 		ontology:              NewOntologyMapping(cfg.RefLabels),

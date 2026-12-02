@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"testing"
 	"time"
 
@@ -16,100 +15,205 @@ import (
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
-// A node's relationships of a type the store names in edge entries, read from the entries: for relationships
-// on closed days, 1 and 16 days back, the read opens no shard and names the relationships, starts and other
-// ends the row read gives, which opens the days; a type without entries is refused.
-func TestAdjacentEnds_NameTheRowsAndOpenNoClosedDay(t *testing.T) {
+// endsWorld is a hub with parents on closed days: CHILD relationships into it 2, 2 and 17 days after the
+// fixture's first day.
+type endsWorld struct {
+	*byStartWorld
+	ts      *tiered.Store
+	parents [3]types.NodeID
+	rels    [3]types.RelID
+}
+
+func endsOpen(t *testing.T) *endsWorld {
+	t.Helper()
 	testtier.Slow(t)
-	ts, err := tiered.New(tiered.Config{DataDir: t.TempDir(), RefLabels: []string{"File", "Proc"},
-		ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC, ColdAfter: 48 * time.Hour,
-		MintAtValidFrom: true, RelsByMint: true, AdjacencyByValidStart: true, EdgeEntryTypes: []string{"CHILD"}, MemTableSize: 8 << 20,
-		Clock: func() time.Time { return byStartClock }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	g, err := graphpkg.New(graphpkg.Config{SnowflakeNodeID: 1, UntimedValidStart: graphpkg.UntimedUnbounded, AllowReset: true, Store: ts})
-	if err != nil {
-		t.Fatal(errors.Join(err, ts.Close()))
-	}
-	t.Cleanup(func() { _ = g.Close() })
-	w := byStartOn(t, g, func() { byStartSeal(ts) }, func() { byStartSeal(ts) })
-	var parents [3]types.NodeID
+	w, ts := byStartTieredWorld(t)
+	e := &endsWorld{byStartWorld: w, ts: ts}
 	w.tx(t, func(tx *graphpkg.GraphTx) error {
 		for i, d := range []int{2, 2, 17} {
 			p, err := tx.AddNode([]string{"Proc"}, nil)
 			if err != nil {
 				return err
 			}
-			parents[i] = p.ID()
-			for _, typ := range []string{"CHILD", "LOAD"} {
-				if _, err := tx.AddRelationshipByID(typ, p.ID(), w.hub, map[string]any{"tkg_valid_from": int64(byStartDay(d, 3+i))}); err != nil {
-					return err
-				}
+			r, err := tx.AddRelationshipByID("CHILD", p.ID(), w.hub, map[string]any{"tkg_valid_from": int64(byStartDay(d, 3+i))})
+			if err != nil {
+				return err
 			}
+			e.parents[i], e.rels[i] = p.ID(), r.ID()
 		}
 		return nil
 	})
-	type row struct {
-		rel   types.RelID
-		start types.Instant
-		other types.NodeID
+	return e
+}
+
+var endsAll = storepkg.ValidStartRange{From: math.MinInt64, To: math.MaxInt64}
+
+// rows reads the hub's CHILD relationships from their rows, each as the door of the entries would name it.
+func (e *endsWorld) rows(t *testing.T, starts storepkg.ValidStartRange, desc bool) string {
+	t.Helper()
+	var out []string
+	if err := e.g.Rels().ForEachAdjacentByValidStart(context.Background(), e.hub, "CHILD", true, starts, desc, func(r *types.Relationship) bool {
+		_, txTo, deleted := r.TxStamps()
+		out = append(out, fmt.Sprintf("%d@%d<-%d closed=%v", r.ID(), r.EffectiveValidFrom(), r.StartNodeID(), txTo != 0 || deleted != 0))
+		return true
+	}); err != nil {
+		t.Fatal(err)
 	}
-	say := func(rows []row) string {
-		var s []string
-		for _, r := range rows {
-			s = append(s, fmt.Sprintf("%d@%d<-%d", r.rel, r.start, r.other))
-		}
-		return fmt.Sprint(s)
+	return fmt.Sprint(out)
+}
+
+// ends reads them through ForEachAdjacentEnd with every cold day closed before, and returns the closed days
+// the read opened.
+func (e *endsWorld) ends(t *testing.T, starts storepkg.ValidStartRange, desc bool) (string, uint64) {
+	t.Helper()
+	e.seal()
+	before := e.ts.ShardAccessStats().ColdOpens
+	var out []string
+	if err := e.g.Rels().ForEachAdjacentEnd(context.Background(), e.hub, "CHILD", true, starts, desc, func(a storepkg.AdjacentEnd) bool {
+		out = append(out, fmt.Sprintf("%d@%d<-%d closed=%v", a.Rel, a.Start, a.Other, a.Closed))
+		return true
+	}); err != nil {
+		t.Fatal(err)
 	}
+	return fmt.Sprint(out), e.ts.ShardAccessStats().ColdOpens - before
+}
+
+// A read of a node's relationships on closed days through ForEachAdjacentEnd opens the days the first time and
+// none the second time, and names each time the relationships, starts, other ends and order the row read
+// gives: every start, the latest first, up to a day, from a day.
+func TestAdjacentEnds_SecondReadOpensNoClosedDay(t *testing.T) {
+	e := endsOpen(t)
 	for _, c := range []struct {
 		name   string
 		starts storepkg.ValidStartRange
 		desc   bool
-		want   []types.NodeID
 	}{
-		{"every start", storepkg.ValidStartRange{From: math.MinInt64, To: math.MaxInt64}, false, parents[:]},
-		{"the latest first", storepkg.ValidStartRange{From: math.MinInt64, To: math.MaxInt64}, true, []types.NodeID{parents[2], parents[1], parents[0]}},
-		{"up to day 10", storepkg.ValidStartRange{From: math.MinInt64, To: byStartDay(10, 0)}, true, []types.NodeID{parents[1], parents[0]}},
-		{"from day 10", storepkg.ValidStartRange{From: byStartDay(10, 0), To: math.MaxInt64}, false, parents[2:]},
+		{"every start", endsAll, false},
+		{"the latest first", endsAll, true},
+		{"up to day 10", storepkg.ValidStartRange{From: math.MinInt64, To: byStartDay(10, 0)}, true},
+		{"from day 10", storepkg.ValidStartRange{From: byStartDay(10, 0), To: math.MaxInt64}, false},
 	} {
-		w.seal()
-		before := ts.ShardAccessStats().ColdOpens
-		var byRow []row
-		if err := g.Rels().ForEachAdjacentByValidStart(context.Background(), w.hub, "CHILD", true, c.starts, c.desc, func(r *types.Relationship) bool {
-			byRow = append(byRow, row{r.ID(), types.Instant(r.EffectiveValidFrom()), r.StartNodeID()})
-			return true
-		}); err != nil {
-			t.Fatal(err)
-		}
-		rowOpens := ts.ShardAccessStats().ColdOpens - before
-		w.seal()
-		before = ts.ShardAccessStats().ColdOpens
-		ctx, meter := storepkg.WithReadBudget(context.Background(), storepkg.ReadBudget{})
-		var byEntry []row
-		if err := g.Rels().ForEachAdjacentEnd(ctx, w.hub, "CHILD", true, c.starts, c.desc, func(e storepkg.AdjacentEnd) bool {
-			byEntry = append(byEntry, row{e.Rel, e.Start, e.Other})
-			return true
-		}); err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		entryOpens := ts.ShardAccessStats().ColdOpens - before
-		var others []types.NodeID
-		for _, r := range byEntry {
-			others = append(others, r.other)
-		}
-		if !slices.Equal(others, c.want) || say(byEntry) != say(byRow) {
-			t.Errorf("%s: the entries name %s, the rows %s", c.name, say(byEntry), say(byRow))
-		}
-		if entryOpens != 0 || rowOpens == 0 || meter.Work().ShardOpens != 0 {
-			t.Errorf("%s: the read of the entries opened %d shards (meter %d), the read of the rows %d; want 0 and some", c.name, entryOpens, meter.Work().ShardOpens, rowOpens)
-		}
-		if got := meter.Work().Candidates; got > uint64(len(c.want))+1 {
-			t.Errorf("%s: %d candidates for %d entries", c.name, got, len(c.want))
+		want := e.rows(t, c.starts, c.desc)
+		for i := range 2 {
+			got, opens := e.ends(t, c.starts, c.desc)
+			if got != want {
+				t.Errorf("%s, read %d: the door names %s, the rows %s", c.name, i+1, got, want)
+			}
+			if c.name == "every start" && i == 0 && opens == 0 {
+				t.Errorf("%s: the first read opened no closed day; the fixture's days are not closed", c.name)
+			}
+			if (c.name != "every start" || i == 1) && opens != 0 {
+				t.Errorf("%s, read %d: opened %d closed days, want 0", c.name, i+1, opens)
+			}
 		}
 	}
-	err = g.Rels().ForEachAdjacentEnd(context.Background(), w.hub, "LOAD", true, storepkg.ValidStartRange{From: math.MinInt64, To: math.MaxInt64}, false, func(storepkg.AdjacentEnd) bool { return true })
-	if !errors.Is(err, storepkg.ErrAdjacentEndsUnsupported) {
-		t.Errorf("a type without edge entries: %v, want ErrAdjacentEndsUnsupported", err)
+}
+
+// After a write to a day the door has named (a relationship of the node deleted, a late one added, one of
+// another node added) the door names what the row read gives, and the read after that opens no closed day.
+func TestAdjacentEnds_WriteToANamedDayIsSeen(t *testing.T) {
+	e := endsOpen(t)
+	if _, opens := e.ends(t, endsAll, false); opens == 0 {
+		t.Fatal("the first read opened no closed day")
+	}
+	steps := []struct {
+		name  string
+		write func(tx *graphpkg.GraphTx) error
+	}{
+		{"a relationship of the day deleted", func(tx *graphpkg.GraphTx) error { return tx.DeleteRelationship(e.rels[0]) }},
+		{"a late relationship added to the day", func(tx *graphpkg.GraphTx) error {
+			_, err := tx.AddRelationshipByID("CHILD", e.parents[2], e.hub, map[string]any{"tkg_valid_from": int64(byStartDay(2, 9))})
+			return err
+		}},
+		{"a relationship of another node added to the day", func(tx *graphpkg.GraphTx) error {
+			_, err := tx.AddRelationshipByID("CHILD", e.parents[0], e.parents[1], map[string]any{"tkg_valid_from": int64(byStartDay(2, 10))})
+			return err
+		}},
+	}
+	for _, s := range steps {
+		e.tx(t, s.write)
+		want := e.rows(t, endsAll, false)
+		if got, _ := e.ends(t, endsAll, false); got != want {
+			t.Errorf("%s: the door names %s, the rows %s", s.name, got, want)
+		}
+		if got, opens := e.ends(t, endsAll, false); got != want || opens != 0 {
+			t.Errorf("%s, the read after: the door names %s (opened %d closed days), the rows %s", s.name, got, opens, want)
+		}
+	}
+}
+
+// A write that arrives while a read is naming the day it writes to: the read after it names what the rows
+// give, not what the naming saw.
+func TestAdjacentEnds_WriteBesideANamingIsSeen(t *testing.T) {
+	e := endsOpen(t)
+	wrote := make(chan error, 1)
+	started := false
+	tiered.SetNameGatheredHookForTest(e.ts, func() {
+		if started {
+			return
+		}
+		started = true
+		go func() {
+			wrote <- e.g.Tx().RunContext(context.Background(), func(tx *graphpkg.GraphTx) error { return tx.DeleteRelationship(e.rels[1]) })
+		}()
+		time.Sleep(50 * time.Millisecond) // the write is on its way to the day while the naming holds its rows
+	})
+	if _, opens := e.ends(t, endsAll, false); opens == 0 {
+		t.Fatal("the first read opened no closed day")
+	}
+	if !started {
+		t.Fatal("the read named no day")
+	}
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	tiered.SetNameGatheredHookForTest(e.ts, nil)
+	want := e.rows(t, endsAll, false)
+	if got, _ := e.ends(t, endsAll, false); got != want {
+		t.Errorf("after a write beside the naming the door names %s, the rows %s", got, want)
+	}
+}
+
+// A day named by an earlier open of the store is read from its rows again: the door names what the rows give.
+func TestAdjacentEnds_ReopenedStoreNamesAgain(t *testing.T) {
+	testtier.Slow(t)
+	dir := t.TempDir()
+	open := func() (*graphpkg.Graph, *tiered.Store) {
+		ts, err := byStartTiered(dir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := graphpkg.New(graphpkg.Config{SnowflakeNodeID: 1, UntimedValidStart: graphpkg.UntimedUnbounded, AllowReset: true, Store: ts})
+		if err != nil {
+			t.Fatal(errors.Join(err, ts.Close()))
+		}
+		return g, ts
+	}
+	g, ts := open()
+	e := &endsWorld{byStartWorld: byStartOn(t, g, func() { byStartSeal(ts) }, func() { byStartSeal(ts) }), ts: ts}
+	e.tx(t, func(tx *graphpkg.GraphTx) error {
+		p, err := tx.AddNode([]string{"Proc"}, nil)
+		if err != nil {
+			return err
+		}
+		_, err = tx.AddRelationshipByID("CHILD", p.ID(), e.hub, map[string]any{"tkg_valid_from": int64(byStartDay(2, 3))})
+		return err
+	})
+	want := e.rows(t, endsAll, false)
+	if got, _ := e.ends(t, endsAll, false); got != want {
+		t.Fatalf("before the reopen the door names %s, the rows %s", got, want)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	g, ts = open()
+	defer func() { _ = g.Close() }()
+	e.g, e.ts = g, ts
+	e.seal = func() { byStartSeal(ts) }
+	if got, opens := e.ends(t, endsAll, false); got != want || opens == 0 {
+		t.Errorf("after the reopen the door names %s (opened %d closed days), the rows %s; want the rows and an open", got, opens, want)
+	}
+	if got, opens := e.ends(t, endsAll, false); got != want || opens != 0 {
+		t.Errorf("the read after that names %s (opened %d closed days), the rows %s; want the rows and no open", got, opens, want)
 	}
 }

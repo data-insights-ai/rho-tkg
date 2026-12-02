@@ -1226,53 +1226,57 @@ answers equal to the in-RAM index's.
 
 - What bounds the walk at the window's end: a start bound in the key, or a stop once ends pass a bound.
 
-### RHO-1020 A node's relationships of a listed type are read by start from the global index, without opening their day
+### RHO-1020 A read that reaches back to a node's relationships on an old day opens that day once
 
 - area: RHO
 - kind: feature
 - provides: MEM, PERF
-- state: building: writing and reading built on branch `rho-edge-index`; take-back and crash repair open
+- state: building: built and tested on branch `rho-edge-index`; no consumer calls it, open points below
 - release: next
 - owner: the coordinating session
 - depends: -
 - blocks: -
-- links: branch `rho-edge-index`, `TestAdjacentEnds_NameTheRowsAndOpenNoClosedDay`
+- links: branch `rho-edge-index`, `pkg/graph/adjacent_ends_test.go`
 
 #### Goal
 
-A consumer keeps a relationship type on the reference shard only because it reads, long after the day, which node
-is at the other end (a program's parent, the file it runs). With the relationship named in the global index, the
-read opens no closed day and the rows lie on their day and close with it.
+A consumer keeps a relationship type on the reference shard only because, for the few nodes that stay active for
+days, it reads long after the day which node is at the other end (a program's parent, the file it runs). When
+that read opens the old day once and not again, the rows can lie on their day and close with it.
 
 #### Current state
 
-- A day entry (`tieredstore_adjacency_by_start.go`) says on which days a node has relationships of a type, key only,
-  28 B, never deleted: a stale one costs a visit, never a wrong answer.
-- Built on the branch: for a type in `tiered.Config.EdgeEntryTypes`, each endpoint that gets a day entry also gets an
-  edge entry, keyspace 'X': (direction, node, type, start, ID) -> the other end, 36 B, pending and written with the
-  day entries before the row. `Rels().ForEachAdjacentEnd` (`store.AdjacentEndsCapability`) reads them in the order
-  of (start, ID), one candidate an entry, and opens no shard; a type without entries is refused
-  (`ErrAdjacentEndsUnsupported`).
-- The test: relationships 1 and 16 days back on closed days; the entries name the relationships, starts and other
-  ends the row read gives; the entry read opens 0 shards, the row read at least one.
+- A day entry (`tieredstore_adjacency_by_start.go`) says on which days and shards a node has relationships of a
+  type, key only, 28 B, never deleted: a stale one costs a visit, never a wrong answer.
+- Built on the branch (`tieredstore_edge_entries.go`): `Rels().ForEachAdjacentEnd` is the by-start read with each
+  relationship as its ID, start, other end and closed flag (`store.AdjacentEnd`), no row. When it reaches a cold
+  shard through a day entry it names the node's relationships of that day in the global index, keyspace 'X':
+  (direction, node, type, start, ID) -> other end, 53 B, and writes a mark into the day entry's value. The next
+  read takes the entries and opens no shard.
+- A mark is trusted for one open of the store and one value of the shard's write counter, which every writable
+  checkout of the cold shard and every tier change raises before a row can change. The naming reads the rows from
+  the read-only handle and holds its pin until the mark is put; a writer waits for that pin. A mark that is not
+  trusted costs the shard, as without it, and the day is named again. No write door is changed.
+- A node with more than 64 relationships of the type on a day is marked as not named and read from its rows.
+- Nothing is listed in a config: only a day a read reaches is named.
 
 #### Design
 
-- An edge entry answers by itself, so unlike a day entry it must be exact: it goes when its relationship is deleted
-  or taken back, moves when the start moves, and a crash leaves none without its row and no row without it.
+- The entries are a memory of rows, never the truth: a missing or untrusted mark falls back to the rows.
 
 #### Test
 
-`TestAdjacentEnds_NameTheRowsAndOpenNoClosedDay` (`pkg/graph/adjacent_ends_test.go`), red without the entry write.
+`pkg/graph/adjacent_ends_test.go`: the second read of closed days opens none and names what the rows give; a write
+to a named day (delete, late relationship, another node's) is seen; a write that arrives during a naming is seen;
+a reopened store names again. Each red once: without the naming all four, without the write counter the two write
+tests, with another open's marks trusted the reopen test.
 
 #### Open points
 
-- A deleted or retracted relationship keeps its entry, and a replace that moves the start adds a second one.
-- A crash between the index's sync and the row's flush leaves an entry without a row; nothing repairs it at open.
-- A relationship of a listed type that gets no day entry (an endpoint on the holder's shard, the reference shard as
-  the fallback of a cold mint shard) has no edge entry, so the read misses it.
-- A store opened with a list that differs from the one it was written with has entries for some relationships only;
-  no marker refuses it.
+- The entries of an earlier naming of a day stay in the index (passed over by their number); nothing removes them.
+- After a reopen every day is named again at its first read: one open of the day per node and type.
+- A day whose shard has a writable handle open (after a late write, until its idle close) is not named.
+- The row read (`ForEachAdjacentByValidStart`) does not use the entries: it hands out rows.
 - The memory and badger stores do not have the door.
-- No consumer calls it yet.
-
+- No consumer calls it yet; the effect on a consumer's store (which types leave the reference shard, how many
+  closed days a run opens) is not measured.

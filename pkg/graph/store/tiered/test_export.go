@@ -425,3 +425,6 @@ var historyMetaCopies atomic.Pointer[historyMetaCopyCounts]
 
 // SealsForTest is the number of shard count seals since New.
 func (ts *Store) SealsForTest() int64 { return ts.seals.Load() }
+
+// SetNameGatheredHookForTest sets the hook a naming runs with its rows gathered (nil clears it).
+func SetNameGatheredHookForTest(ts *Store, hook func()) { ts.nameGatheredHook = hook }
