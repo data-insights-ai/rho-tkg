@@ -1234,6 +1234,30 @@ func (a *API) ForEachAdjacentByValidStart(ctx context.Context, nodeID types.Node
 	return b.ForEachAdjacentByValidStart(ctx, nodeID, typeName, incoming, starts, descending, fn)
 }
 
+// adjacentEndOps is the read of a node's relationships from their edge
+// entries; the graph's own Ops implement it.
+type adjacentEndOps interface {
+	ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(storepkg.AdjacentEnd) bool) error
+}
+
+// ForEachAdjacentEnd hands fn nodeID's relationships of one type whose valid
+// start lies in the closed range starts, each as its ID, its start and the
+// node at its other end, in the order of (start, ID), descending when asked;
+// fn returning false ends the read. The store answers from the edge entries
+// it keeps for the type and reads no row; a type it names in no entry is
+// refused (ErrAdjacentEndsUnsupported). See core.RelOps.ForEachAdjacentEnd.
+func (a *API) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(storepkg.AdjacentEnd) bool) error {
+	ops, err := a.ready()
+	if err != nil {
+		return err
+	}
+	b, ok := ops.(adjacentEndOps)
+	if !ok {
+		return storepkg.ErrAdjacentEndsUnsupported
+	}
+	return b.ForEachAdjacentEnd(ctx, nodeID, typeName, incoming, starts, descending, fn)
+}
+
 // budgetedAdjacencyOps is the read-budget form of the adjacency doors; the
 // graph's own Ops implement it.
 type budgetedAdjacencyOps interface {

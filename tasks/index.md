@@ -66,6 +66,7 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-21 | A read that pinned its view before Close returns `ErrStoreClosed` | idea | 5.18 | - | [rho-read](rho-read.md) |
 | RHO-22 | A bounded correction in a cold process plans without listing the whole chain | designed | 5.13.4 | - | [rho-read](rho-read.md) |
 | RHO-1011 | A windowed probe of a past window reads only the rows that meet it, not every later row of the value | idea | next | - | [rho-read](rho-read.md) |
+| RHO-1020 | A node's relationships of a listed type are read by start from the global index, without opening their day | building: writing and reading built on branch `rho-edge-index`; take-back and crash repair open | next | the coordinating session | [rho-read](rho-read.md) |
 | RHO-23 | A chain longer than the head entry's cap is still read in part | parked: paused 19 Nov, necessary work first | later | - | [rho-read](rho-read.md) |
 | RHO-24 | An untyped adjacency read of a reference node lists only the shards that hold its edges | parked: paused 19 Nov, necessary work first | later | - | [rho-read](rho-read.md) |
 | RHO-25 | The reads a write door makes run under a meter | parked: waits for a design after RHO-4 | later | - | [rho-read](rho-read.md) |

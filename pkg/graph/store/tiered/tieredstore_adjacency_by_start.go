@@ -150,21 +150,30 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 	if !ts.adjByStart {
 		return nil
 	}
-	day := ts.dayOf(ts.validAxis.Get().RelStart(r))
+	start := ts.validAxis.Get().RelStart(r)
+	day := ts.dayOf(start)
 	shard := es.timeStart.UnixMilli()
+	named := ts.edgeEntryTyped(r.TypeToken().Value())
 	var keys [][]byte
+	var ends []edgeEnd
 	for _, leg := range [2]struct {
-		incoming bool
-		node     snowflake.ID
-	}{{false, r.StartNodeID().SnowflakeID()}, {true, r.EndNodeID().SnowflakeID()}} {
+		incoming    bool
+		node, other snowflake.ID
+	}{{false, r.StartNodeID().SnowflakeID(), r.EndNodeID().SnowflakeID()}, {true, r.EndNodeID().SnowflakeID(), r.StartNodeID().SnowflakeID()}} {
 		if holder.HasNodeID(leg.node) {
 			continue
 		}
 		if k := dayEntryKey(dayEntryPrefix(leg.incoming, leg.node, r.TypeToken().Value()), day, shard); !ts.dayEntries.has(k) {
 			keys = append(keys, k)
 		}
+		if named {
+			var end edgeEnd
+			copy(end.key[:], edgeEntryKey(edgeEntryPrefix(leg.incoming, leg.node, r.TypeToken().Value()), int64(start), uint64(r.ID()))) // #nosec G115 -- an ID's bits round-trip
+			binary.BigEndian.PutUint64(end.other[:], uint64(leg.other))                                                                  // #nosec G115 -- an ID's bits round-trip
+			ends = append(ends, end)
+		}
 	}
-	if len(keys) == 0 {
+	if len(keys) == 0 && len(ends) == 0 {
 		return nil
 	}
 	ts.ownerIdxMu.Lock()
@@ -179,6 +188,7 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 		}
 	}
 	idx.pend.putDays(keys) // written and synced before the rows (syncOwnerIndexBeforeRows)
+	idx.pend.putEnds(ends)
 	for _, k := range keys {
 		ts.dayEntries.add(k)
 	}

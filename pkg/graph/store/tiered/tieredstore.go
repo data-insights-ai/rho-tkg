@@ -71,6 +71,12 @@ type Config struct {
 	// probe over every shard with rows, as for any type. Other
 	// types, and every type with an event endpoint, place as before.
 	RefTypes []string
+	// EdgeEntryTypes are relationship types whose relationships, where they
+	// get a day entry (AdjacencyByValidStart), are also named in the global
+	// index with their start, ID and other end, so a node's relationships of
+	// such a type are read by start without opening a shard
+	// (store.AdjacentEndsCapability).
+	EdgeEntryTypes []string
 	// ShardWindow is the time window for event shards. Default: 1 week.
 	ShardWindow time.Duration
 	// ShardWindowLocation is the zone whose calendar days a daily or weekly
@@ -545,6 +551,7 @@ type Store struct {
 	clock            func() time.Time    // Config.Clock, time.Now when nil (ADR-0013)
 	calendar         bool                // Config.MintAtValidFrom: calendar windows, rotation by the clock
 	refTypes         map[string]struct{} // Config.RefTypes; read-only after New
+	edgeEntryTypes   map[string]struct{} // Config.EdgeEntryTypes; read-only after New
 	vtMu             sync.Mutex          // guards vtWindows
 	vtWindows        map[int64]*vtWindow // valid-time mint cursors by window start (ms)
 	vtLeaseSaves     atomic.Int64        // durable valid-time lease writes (VTLEASE gate)
@@ -786,6 +793,13 @@ func New(cfg Config) (*Store, error) {
 		}
 		refTypes[name] = struct{}{}
 	}
+	edgeEntryTypes := make(map[string]struct{}, len(cfg.EdgeEntryTypes))
+	for i, name := range cfg.EdgeEntryTypes {
+		if strings.TrimSpace(name) == "" {
+			return nil, fmt.Errorf("graph: Config.EdgeEntryTypes[%d] must not be empty", i)
+		}
+		edgeEntryTypes[name] = struct{}{}
+	}
 
 	window := cfg.ShardWindow
 	if window == 0 {
@@ -843,6 +857,7 @@ func New(cfg Config) (*Store, error) {
 		readOnly:              cfg.ReadOnly,
 		calendar:              cfg.MintAtValidFrom,
 		refTypes:              refTypes,
+		edgeEntryTypes:        edgeEntryTypes,
 		vdPlan:                vdPlan,
 		eventShards:           make(map[string]*EventShard),
 		ontology:              NewOntologyMapping(cfg.RefLabels),

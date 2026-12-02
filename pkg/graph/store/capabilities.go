@@ -297,6 +297,27 @@ type AdjacencyByValidStartCapability interface {
 	ForEachAdjacentRelByValidStart(nodeID types.NodeID, typeToken uint16, incoming bool, starts ValidStartRange, descending bool, t *ReadTally, fn func(*types.Relationship) bool) error
 }
 
+// AdjacentEnd is one relationship at a node as an edge entry names it: its ID,
+// its start on the store's valid axis and the node at its other end.
+type AdjacentEnd struct {
+	Rel   types.RelID
+	Start types.Instant
+	Other types.NodeID
+}
+
+// AdjacentEndsCapability is OPTIONAL: a node's relationships of one type
+// whose start lies in starts, each as its ID, start and other end, handed to
+// fn in the order of (start, ID), descending when asked; fn returning false
+// ends the read. The store answers from entries it keeps beside the rows of
+// the types it was told to name (tiered.Config.EdgeEntryTypes) and reads no
+// row and opens no shard for it: it counts in t one candidate per entry.
+// KeepsAdjacentEnds reports whether the type is named; the graph refuses the
+// door (ErrAdjacentEndsUnsupported) for any other type.
+type AdjacentEndsCapability interface {
+	KeepsAdjacentEnds(typeToken uint16) bool
+	ForEachAdjacentEnd(nodeID types.NodeID, typeToken uint16, incoming bool, starts ValidStartRange, descending bool, t *ReadTally, fn func(AdjacentEnd) bool) error
+}
+
 // DegreeCapability is OPTIONAL: a node's type-filtered relationship count from
 // the adjacency index, without materializing. Equals the length of the matching
 // AdjacencyCapability result except for transient crash-induced orphan index

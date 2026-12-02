@@ -33,7 +33,8 @@ import (
 // Keys: 'D' label key -> "" (a declaration); 'R' label key -> "" (seeded
 // from the rows that existed at the declaration: lookups may trust it);
 // 'U' label len(key) key value -> the owner's ID (8 bytes, big-endian);
-// 'W' the days of a node (tieredstore_adjacency_by_start.go).
+// 'W' the days of a node (tieredstore_adjacency_by_start.go); 'X' the edge
+// entries of a node (tieredstore_edge_entries.go).
 const ownerIndexDir = "index"
 
 // ErrUniqueOwnerIndexNotDeclared is returned for a claim on a (label, key)
@@ -72,6 +73,7 @@ type ownerPending struct {
 type ownerEntries struct {
 	claims map[string][]byte
 	days   map[string][][dayEntrySize - dayEntryPrefixLen]byte
+	ends   map[string][]edgeEnd // edge entries by their prefix, in key order
 	n      int
 }
 
@@ -112,6 +114,11 @@ func (e *ownerEntries) mergeOlder(older *ownerEntries) {
 	for p, list := range older.days {
 		for _, sfx := range list {
 			e.putDay(append([]byte(p), sfx[:]...))
+		}
+	}
+	for _, list := range older.ends {
+		for _, end := range list {
+			e.putEnd(end)
 		}
 	}
 }
@@ -211,6 +218,13 @@ func (idx *ownerIndex) writeEntries(e *ownerEntries) error {
 	for p, list := range e.days {
 		for _, sfx := range list {
 			if err := wb.Set(append([]byte(p), sfx[:]...), nil); err != nil {
+				return err
+			}
+		}
+	}
+	for _, list := range e.ends {
+		for _, end := range list {
+			if err := wb.Set(end.key[:], end.other[:]); err != nil {
 				return err
 			}
 		}
@@ -554,7 +568,7 @@ func (ts *Store) clearOwnerIndex() error {
 	if err := ts.writePending(idx); err != nil {
 		return err
 	}
-	if err := idx.db.DropPrefix([]byte{'U'}, []byte{'R'}, []byte{'D'}, []byte{dayEntryTag}); err != nil {
+	if err := idx.db.DropPrefix([]byte{'U'}, []byte{'R'}, []byte{'D'}, []byte{dayEntryTag}, []byte{edgeEntryTag}); err != nil {
 		return fmt.Errorf("graph: clear owner index: %w", err)
 	}
 	ts.dayEntries.reset()
