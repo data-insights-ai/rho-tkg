@@ -262,6 +262,7 @@ type Core struct {
 	changeFeed       storepkg.ChangeFeedCapability
 	changeLogDrop    storepkg.ChangeLogDropCapability // nil when the backend's log cannot be dropped (sharded)
 	changeLogEnabled bool                             // store's change-log actually on (records emitted)
+	feedFlushes      bool                             // the feed's LastCommittedLSN flushes the store (tiered, sharded)
 	// Metadata facet (ADR-0003) — durable arbitrary-KV + atomic history
 	// compaction. Both are bare optional capabilities: the store is fixed after
 	// New, so a nil handle means the store declines the capability.
@@ -2338,6 +2339,7 @@ func New(config Config) (*Core, error) {
 	c.relCreateUndo = relCreateUndoCapability(store)
 	c.changeFeed = changeFeedCapability(store)
 	c.changeLogDrop = changeLogDropCapability(store, c.changeFeed)
+	c.feedFlushes = c.changeFeed != nil && nativeCapability[storepkg.FeedFlushCapability](store, "LastCommittedLSNFlushes") != nil
 	c.changeLogEnabled = changeLogStatusEnabled(store)
 	c.labelTxMembers = labelTxMembershipCapability(store)
 	c.relTypeTxMembers = relTypeTxMembershipCapability(store)

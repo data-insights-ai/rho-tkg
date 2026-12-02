@@ -408,12 +408,15 @@ type storeFlusher interface{ Flush() error }
 
 // flushUnitLocked ends a transaction or batch: with the change log on it flushes the store, so the unit's
 // records are in the feed, and answers the feed's highest LSN; 0 with the log off. Caller holds c.mu.Lock.
+// A feed whose head read flushes the store is the unit's only flush.
 func (c *Core) flushUnitLocked() (uint64, error) {
 	if !c.changeLogEnabled {
 		return 0, nil
 	}
-	if err := c.flushStoreLocked(); err != nil {
-		return 0, err
+	if !c.feedFlushes {
+		if err := c.flushStoreLocked(); err != nil {
+			return 0, err
+		}
 	}
 	if c.changeFeed == nil {
 		return 0, nil

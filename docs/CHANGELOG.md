@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **A commit on the tiered and the sharded store folds over the shards once (RHO-1021)** — a transaction's commit
+  and a batch's end flushed the store and then read the feed's head, which flushes again; such a store declares
+  `store.FeedFlushCapability` and the head read is the only flush. The contract is unchanged.
+
 - **The patch gate runs the short tests only (PROC-56)** — `make check` no longer sets `RHO_GATE=1`: build, lint and
   `go test -short ./...` take 5 s warm, where the test step alone took about 330 s. The Slow tests run after the tag,
   in `make race` and the tag's CI.

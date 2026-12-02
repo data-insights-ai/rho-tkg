@@ -2,9 +2,11 @@ package graph_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/data-insights-ai/rho-tkg/v4/internal/testtier"
 	graphpkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph"
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/tiered"
 )
 
 // TestTxRunWithLSN: RunWithLSN returns the feed's highest LSN at the commit, a
@@ -99,5 +101,54 @@ func TestBatchCommittedLSN(t *testing.T) {
 	head, _ := g.Replication().LastCommittedLSN()
 	if res.CommittedLSN > head {
 		t.Fatalf("batch commit LSN %d exceeds durable head %d", res.CommittedLSN, head)
+	}
+}
+
+// TestCommitFoldsTheShardsOnce: a commit on the tiered store checks out the reference shard once,
+// and the feed holds the transaction's records up to its CommittedLSN.
+func TestCommitFoldsTheShardsOnce(t *testing.T) {
+	t.Parallel()
+	ts, err := tiered.New(tiered.Config{DataDir: t.TempDir(), RefLabels: []string{"File"},
+		ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC, FlushInterval: 1<<63 - 1, ChangeLog: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := graphpkg.New(graphpkg.Config{SnowflakeNodeID: 1, Store: ts})
+	if err != nil {
+		_ = ts.Close()
+		t.Fatal(err)
+	}
+	defer g.Close()
+	refAccesses := func() uint64 {
+		t.Helper()
+		st, err := g.Tier().ShardAccessStats()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Reference
+	}
+	tx, err := g.Tx().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.AddNode([]string{"File"}, map[string]any{"n": int64(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.AddNode([]string{"Proc"}, map[string]any{"n": int64(2)}); err != nil {
+		t.Fatal(err)
+	}
+	before := refAccesses()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if got := refAccesses() - before; got != 1 {
+		t.Fatalf("the commit checked out the reference shard %d times, want 1", got)
+	}
+	recs, err := g.Replication().ChangeFeed(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) == 0 || recs[len(recs)-1].LSN != tx.CommittedLSN() {
+		t.Fatalf("feed of %d records, CommittedLSN %d: want the feed to end at the commit's LSN", len(recs), tx.CommittedLSN())
 	}
 }

@@ -82,6 +82,9 @@ func (s *Store) LastCommittedLSN() (uint64, error) {
 	return w, nil
 }
 
+// LastCommittedLSNFlushes declares that LastCommittedLSN flushes the store (store.FeedFlushCapability).
+func (s *Store) LastCommittedLSNFlushes() {}
+
 // ChangeFeed materializes up to limit committed records with LSN > afterLSN, in
 // ascending store-global LSN order. limit <= 0 returns all available.
 func (s *Store) ChangeFeed(afterLSN uint64, limit int) ([]storecontract.ChangeRecord, error) {

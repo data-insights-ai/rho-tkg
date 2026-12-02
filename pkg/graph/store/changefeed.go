@@ -193,6 +193,13 @@ type ChangeFeedCapability interface {
 	LastCommittedLSN() (uint64, error)
 }
 
+// FeedFlushCapability is OPTIONAL. A feed backend whose LastCommittedLSN flushes
+// the whole store before it returns implements it, so a commit flushes only through that read.
+type FeedFlushCapability interface {
+	// LastCommittedLSNFlushes declares that LastCommittedLSN flushes the store.
+	LastCommittedLSNFlushes()
+}
+
 // ChangeLogStatusCapability is OPTIONAL. A backend that exposes
 // ChangeFeedCapability whether or not its change-log is actually recording (the
 // in-tree memory and badger stores always expose the feed methods, returning an

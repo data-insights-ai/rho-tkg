@@ -86,6 +86,7 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-37 | badger's Clear invalidates every cached relationship column | parked: not on ai-soc's path, not reproduced | later | - | [rho-write](rho-write.md) |
 | RHO-1017 | What the change feed's and the gate's fixes left open on the tiered store | parked: each point waits for a failing run or a consumer's request | later | - | [rho-write](rho-write.md) |
 | RHO-1019 | A write on the tiered store does not pay an index transaction per entry, and a flush is not an access | review | next | the coordinating session | [rho-write](rho-write.md) |
+| RHO-1021 | A commit on a store whose feed head flushes by itself folds over the shards once | review | next | the coordinating session | [rho-write](rho-write.md) |
 | RHO-38 | A catalog rollback restores only what its own operation changed | parked: waits for a failing test or a consumer's request | later | - | [rho-write](rho-write.md) |
 | RHO-39 | A second `WaitApplied` on a failed asynchronous token returns the failure | parked: no consumer uses asynchronous sessions | later | - | [rho-write](rho-write.md) |
 | RHO-40 | A node property that is an append-only list is appended without rewriting the list | parked: needs ai-soc's specification and the maintainer's word | later | - | [rho-write](rho-write.md) |

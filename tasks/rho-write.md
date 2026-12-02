@@ -710,3 +710,38 @@ The owner ordered the fix on 1 Dec 2026.
   shard (RHO-36 names the flush of shards without pending rows). ai-soc's program now pulls in batches; whether
   `Watch` itself should pace is left to RHO-36.
 - How large the pending set gets between two flushes is counted in the test, not assumed.
+
+### RHO-1021 A commit on a store whose feed head flushes by itself folds over the shards once
+
+- area: RHO
+- kind: perf
+- provides: PERF
+- state: review
+- release: next
+- owner: the coordinating session
+- depends: -
+- blocks: -
+- links: branch rho-commit-one-flush, `TestCommitFoldsTheShardsOnce`
+
+#### Goal
+
+A transaction's commit and a batch's end (`flushUnitLocked`) flush the store and then read the feed's head with
+`LastCommittedLSN`. On the tiered and the sharded store that read flushes the whole store again, so every commit
+folds over every open shard twice under the core's exclusive lock; the second fold finds nothing to write. A consumer
+that commits one transaction per derived fact pays the idle fold per fact.
+
+#### Design
+
+- A feed backend whose `LastCommittedLSN` flushes the store before it returns declares it
+  (`store.FeedFlushCapability`, beside that method on tiered and sharded); core resolves it once, like the feed.
+- `flushUnitLocked` skips its own flush on such a store and reads the head, which flushes. The contract stays: on
+  return the unit's records are in the feed and `CommittedLSN` is the feed's highest LSN at the unit's end. Badger,
+  whose feed read does not flush, and memory keep their flush.
+- Not in this item: no flush at commit on the tiered store, a flush after the unlock, a change to when the owner
+  index syncs; each changes what a commit guarantees after a crash.
+
+#### Test
+
+`TestCommitFoldsTheShardsOnce` (`pkg/graph`): a tiered store with the change log on; a committed transaction
+checks out the reference shard once at its commit (`ShardAccessStats.Reference`), twice before the change, and its
+records are in the feed up to its `CommittedLSN`. The consumer's benchmark shows the effect on its run times.
