@@ -208,7 +208,7 @@ Sentinels enforcing `tiered.Store`'s reference-vs-event primary-label class boun
 
 | Sentinel | Package | Meaning | Typical Doors |
 |----------|---------|---------|---------------|
-| `ErrNoEntityIdentity` | replication | A well-formed change record names no single entity (the store-global `ChangeMeta` and `ChangeClear` records and the predicate purges `ChangeRangePurge` / `ChangeRelRangePurge`); a CDC consumer handles these out of band | `replication.DecodeChangeIdentity()`, `replication.ChangeOpOf()` |
+| `ErrNoEntityIdentity` | replication | A well-formed change record names no single entity (the store-global `ChangeMeta` and `ChangeClear` records and the predicate purges `ChangeRangePurge` / `ChangeRelRangePurge`); a CDC consumer handles these out of band | `g.Replication().DecodeChangeIdentity()`, `replication.ChangeOpOf()` |
 
 ## Backend-Specific Sentinels
 

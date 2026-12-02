@@ -27,6 +27,7 @@ type Ops interface {
 	RegistrySnapshot() (*store.RegistrySnapshot, error)
 	IDSlotLease() (*store.IDSlotLeaseRecord, error)
 	SetIDSlotLease(rec *store.IDSlotLeaseRecord) error
+	RelTypeName(token uint16) (string, error)
 }
 
 // API is the replication sub-API accessor.

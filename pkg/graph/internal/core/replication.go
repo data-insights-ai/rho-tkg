@@ -193,6 +193,26 @@ func (r *ReplOps) RegistrySnapshot() (*storepkg.RegistrySnapshot, error) {
 	return snap, nil
 }
 
+// RelTypeName resolves a relationship type token of a change-log record to the
+// name Rels().Type gives; a token the registry does not hold fails with
+// ErrCorruptWire.
+func (r *ReplOps) RelTypeName(token uint16) (string, error) {
+	if r == nil || r.c == nil {
+		return "", ErrNilGraph
+	}
+	c := r.c
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if err := c.checkOpen(); err != nil {
+		return "", err
+	}
+	name := c.relTypes.Resolve(token)
+	if name == "" {
+		return "", fmt.Errorf("%w: relationship type token %d is not in the registry", storepkg.ErrCorruptWire, token)
+	}
+	return name, nil
+}
+
 // IDSlotLease returns the durable snowflake-slot lease, or (nil, nil) when none
 // has been recorded. ErrCapabilityNotSupported when the backend cannot persist
 // metadata (a custom store without MetaKVCapability; all in-tree backends —

@@ -1312,3 +1312,49 @@ a position deleted between pages; on tiered, paging across closed days.
 #### Open points
 
 - None.
+
+### RHO-1024 The change feed hands out a relationship record's type, so a consumer drops a type it does not want before it fetches the relationship
+
+- area: RHO
+- kind: feature
+- provides: PERF
+- state: review
+- release: next
+- owner: -
+- depends: -
+- blocks: a consumer's reasoner that dispatches the feed's relationships by type without a fetch by ID
+- links: branch `rho-change-type`; `pkg/graph/replication/change_type_test.go`
+
+#### Goal
+
+A consumer that follows the change log learns each relationship record's type from the record itself and fetches
+only the relationships of types its rules name. On a production-sized example a consumer fetched every
+relationship by ID only to learn its type; about half were of a type no rule names.
+
+#### Current state
+
+- On `dev` the free function `replication.DecodeChangeIdentity` decodes the record's row and returns kind and ID;
+  the row's type token is dropped, and a caller outside the module cannot resolve a token.
+- On branch `rho-change-type` the door is `g.Replication().DecodeChangeIdentity(rec)` (Design) on every store; it
+  waits for review and for the consumers' callers.
+
+#### Design
+
+- One door: the method returns kind, ID and the type name `Rels().Type` gives; it replaces the free function,
+  because only the graph holds the registry that names a token. The record's one decode yields the token; the name
+  is a registry read under the graph's read lock, no allocation.
+- What each tag gives: `docs/api.md` (`DecodeChangeIdentity`). A delete that carries only the ID gives no type;
+  nothing new is logged.
+- Callers to change: sigma-tkgd's mirror watcher and the consumer's reasoner call
+  `g.Replication().DecodeChangeIdentity(rec)` and take the fourth result.
+
+#### Test
+
+`pkg/graph/replication/change_type_test.go`: the type of every relationship record equals `Rels().Type` on memory,
+badger with buffered writes, and tiered with edges on the reference and a day shard and across them; an in-place
+update and a delete; node records without a type; allocations per record with the type at most 1.2 times the row's
+decode alone. `change_identity_test.go`: the sharded store's foreign-incoming records.
+
+#### Open points
+
+- None.

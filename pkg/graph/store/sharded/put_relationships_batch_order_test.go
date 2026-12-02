@@ -5,7 +5,7 @@ import (
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
 	"github.com/data-insights-ai/rho-tkg/v4/internal/testtier"
-	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/replication"
+	storeutil "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/storeutil"
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
@@ -48,14 +48,11 @@ func TestPutRelationshipsBatchSameShard_DeterministicAscendingOrder(t *testing.T
 		if rec.Tag != storecontract.ChangeRelPut {
 			return true
 		}
-		kind, id, err := replication.DecodeChangeIdentity(rec)
+		b, err := storeutil.DecodeRelPut(rec.Payload)
 		if err != nil {
-			t.Fatalf("DecodeChangeIdentity: %v", err)
+			t.Fatalf("DecodeRelPut: %v", err)
 		}
-		if kind != replication.EntityKindRelationship {
-			return true
-		}
-		lsnByRelID[id] = rec.LSN
+		lsnByRelID[snowflake.ID(b.Wire.ID)] = rec.LSN
 		return true
 	}); err != nil {
 		t.Fatalf("ForEachChange: %v", err)

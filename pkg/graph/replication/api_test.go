@@ -97,6 +97,8 @@ func (f *fakeOps) SetIDSlotLease(rec *store.IDSlotLeaseRecord) error {
 	return nil
 }
 
+func (f *fakeOps) RelTypeName(uint16) (string, error) { return "", f.err }
+
 func TestAPI_ForwardsToOps(t *testing.T) {
 	t.Parallel()
 	ops := &fakeOps{

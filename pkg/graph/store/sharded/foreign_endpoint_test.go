@@ -228,7 +228,7 @@ func TestForeignEndCreate_EmitsReplicableRecord(t *testing.T) {
 
 	var relRecords int
 	if err := g.Replication().ForEachChange(lsn0, func(rec storepkg.ChangeRecord) bool {
-		kind, id, derr := replication.DecodeChangeIdentity(rec)
+		kind, id, _, derr := g.Replication().DecodeChangeIdentity(rec)
 		if derr != nil {
 			return true // skip records without an entity identity
 		}

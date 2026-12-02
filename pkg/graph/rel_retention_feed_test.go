@@ -97,7 +97,7 @@ func TestRelRetentionPurgeFeed(t *testing.T) {
 					if _, err := replication.ChangeOpOf(rec); !errors.Is(err, replication.ErrNoEntityIdentity) {
 						t.Errorf("ChangeOpOf(tag 14) err = %v, want ErrNoEntityIdentity", err)
 					}
-					if _, _, err := replication.DecodeChangeIdentity(rec); !errors.Is(err, replication.ErrNoEntityIdentity) {
+					if _, _, _, err := primary.Replication().DecodeChangeIdentity(rec); !errors.Is(err, replication.ErrNoEntityIdentity) {
 						t.Errorf("DecodeChangeIdentity(tag 14) err = %v, want ErrNoEntityIdentity", err)
 					}
 				case store.ChangeRangePurge, store.ChangeRelDelete, store.ChangeRelHistoryTruncate, store.ChangeNodeDelete:
