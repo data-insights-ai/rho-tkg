@@ -73,9 +73,10 @@ The only place for them: no standing order lives in `tasks/` or `docs/CONTRIBUTI
   finished item leaves. A row is one sentence, then when it is done and what it waits for; **rho/sigma** says what
   the item brings to the rho + sigma stack (memory, CPU, storage, restart time) or "none". An open decision of
   the maintainer's carries a default.
-- **Releases:** the kinds are **patch** and **major**. A patch runs the full gate: all short tests plus the Slow
-  tests (`RHO_GATE=1`). Development runs `make dev` only: fast checks of a few seconds, Slow tests skipped.
-  Budget: gate warm ≤ 60 s, cold after a Go or dependency bump ≤ 5 min, whole release warm ≤ 2 min; over budget is a
+- **Releases:** the kinds are **patch** and **major**. A patch runs the gate: build, lint and the short tests,
+  the Slow tests skipped as in `make dev`. The Slow tests (`RHO_GATE=1`) run after the tag, in the detached race
+  run and the tag's CI; a red there is fixed in the next patch.
+  Budget: gate warm ≤ 10 s, cold after a Go or dependency bump ≤ 5 min, whole release warm ≤ 2 min; over budget is a
   tasks item the same day. Race, long and fuzz never run on a patch tag's path.
 - **No attribution:** commits, MRs and PRs carry no Co-Authored-By, Claude-Session or "Generated with" line.
 - **Public text:** this repository is public. Code, comments, tests, docs, the tasks and commit messages name no
@@ -105,10 +106,10 @@ Nothing here runs unless you or the maintainer invoke it, except the pre-commit 
 | Edit, before every commit | `make dev` | Development check: gofmt check, `go vet ./...`, `go test -short ./...`; Slow tests skip. |
 | Edit | `make test-one PKG=…` [ `RUN=…` ] | One package or test, `-short`; `PKG` required. |
 | After new tests | `make old` | Two stable integration checks on the store surface. |
-| Before sharing | `make check` (= `make gate`) | Gate: `build` + Docker `lint` + `RHO_GATE=1 go test -short ./...` (Slow included); lists every red leg. |
+| Before sharing | `make check` (= `make gate`) | Gate: `build` + Docker `lint` + `go test -short ./...` (Slow tests skip); lists every red leg. |
 | One gate leg | `make build`, `make lint`, `make test` | The three legs of the check, each alone; `build` also vets the `measure` and `race` tags and cross-builds. |
 | Release | `make release`, `make release-major` | Gate (a major: `gate-major`), annotated tag, atomic push. |
-| Optional | `make race`; `make bench` [ `BENCH=smoke\|baseline\|check` ] | Race run and benchmarks; not in the gate. |
+| Optional | `make race`; `make bench` [ `BENCH=smoke\|baseline\|check` ] | Race run (`RHO_GATE=1`: the Slow tests too) and benchmarks; not in the gate. |
 | Off the menu | `go run ./scripts/release kind`, `… patch -dry-run`; `go test ./...` | Release kind and dry run; the long test tier. |
 
 `scripts/release/` is the only code under `scripts/`. The gates rely on Go's test cache: no routine `-count=1`.

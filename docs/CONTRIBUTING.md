@@ -58,8 +58,8 @@ Read the Rules digest (code and tests) every session and § Release checklist be
 **Tests**
 
 - New tests run under `-short` in seconds (no test of 1 s or more in the fast run, a package ≲5 s). A test of
-  1 s or more calls `testtier.Slow(t)` first: it skips in `make dev` and runs in `make check` and `make race`
-  (`RHO_GATE=1`). A new test uses no bare `testing.Short()` skip (todo SHORTSCAN). A cap or growth test lowers
+  1 s or more calls `testtier.Slow(t)` first: it skips in `make dev` and `make check` and runs in `make race`
+  and the tag's CI (`RHO_GATE=1`). A new test uses no bare `testing.Short()` skip (todo SHORTSCAN). A cap or growth test lowers
   the cap through a test switch.
 - History-aware code: create state X at t0, mutate after t0, query at t0 and assert X. Assert exact sets
   and negatives. Would the test fail if the code returned the current instead of the historical version?

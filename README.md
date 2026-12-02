@@ -371,8 +371,8 @@ make check           # task done / pre-push (= gate)
 make release         # patch release (RH only)
 ```
 
-`make check`, `make test` and `make race` set `RHO_GATE=1` to include tests marked `testtier.Slow`.
-With that variable unset, `make dev`, `make test-one` and plain `go test -short` skip those tests.
+`make race` and the tag's CI set `RHO_GATE=1` to include tests marked `testtier.Slow`.
+With that variable unset, `make dev`, `make check`, `make test-one` and plain `go test -short` skip those tests.
 
 Dry-run, kind: `go run ./scripts/release …`. See AGENTS.md § Commands.
 

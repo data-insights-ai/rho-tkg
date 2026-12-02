@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The patch gate runs the short tests only (PROC-56)** — `make check` no longer sets `RHO_GATE=1`: build, lint and
+  `go test -short ./...` take 5 s warm, where the test step alone took about 330 s. The Slow tests run after the tag,
+  in `make race` and the tag's CI.
+
 ### Added
 
 - **A consumer drops the part of a disk store's change log it has read (RHO-1018)** — `badger.Store` and `tiered.Store`

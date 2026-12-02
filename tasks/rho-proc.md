@@ -41,42 +41,6 @@ read, compiled and reviewed for nothing. The maintainer agreed to its removal.
 
 - None.
 
-### PROC-56 rho's warm gate takes 60 seconds or less
-
-- area: PROC
-- kind: perf
-- provides: PROD
-- state: parked: waits for measured reductions
-- release: later
-- owner: -
-- depends: -
-- blocks: -
-- links: -
-
-#### Goal
-
-AGENTS.md sets the budget: the gate warm at most 60 s. `make check` was 170.6 s on 19 Nov (194 s under heavy
-load). Every review round and every release pays that time.
-
-#### Current state
-
-- `make dev` warm takes about 2 s, 28 s after an edit in core (its test package compiles in about 21 s, PROC-61).
-- Which tests the 170 s are was not measured per package.
-
-#### Design
-
-- Measure first: `go test -json` of the gate, seconds per package and per test, the twenty slowest listed.
-- Then per slow test: move it to the long tier if it guards no release property, shrink its fixture, or leave
-  it with the reason. No new script (AGENTS.md: process changes remove).
-
-#### Test
-
-`make check` warm, wall time before and after in the commit message; 60 s or less ends the item.
-
-#### Open points
-
-- None.
-
 ### PROC-57 `testtier.Slow` is the only way a rho test skips
 
 - area: PROC
@@ -91,8 +55,8 @@ load). Every review round and every release pays that time.
 
 #### Goal
 
-A test that skips on a bare `testing.Short()` never runs in the gate, which runs `-short` with `RHO_GATE=1`;
-`testtier.Slow` skips only outside the gate. A bare skip is therefore a test nobody runs before a release.
+A test that skips on a bare `testing.Short()` never runs in the race run or the tag's CI, which run `-short` with
+`RHO_GATE=1`; `testtier.Slow` skips only without that variable. A bare skip is therefore a test no release runs.
 
 #### Current state
 

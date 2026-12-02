@@ -21,7 +21,7 @@ import (
 // Config.DurableCommit: a commit door returns only once its group is on disk.
 // The crash harness lives in durable_commit_crash_test.go.
 //
-// Crash children cost about 0.3 s each. The gate (RHO_GATE=1) runs one crash
+// Crash children cost about 0.3 s each. The race run (RHO_GATE=1) runs one crash
 // case per backend: the "tx" door of the three CrashAfterReturnKeepsWholeGroup
 // tests. Every other crash case runs only in the full tier (`go test` without
 // -short: the major gate, or by hand).
@@ -142,7 +142,7 @@ func TestDurableCommit_CrashAfterReturnKeepsWholeGroup_ShardedTwoSlots(t *testin
 	}
 }
 
-// skipCrashUnlessFullTier keeps the gate to one crash child per backend: the
+// skipCrashUnlessFullTier keeps the race run to one crash child per backend: the
 // "tx" door runs under -short (with RHO_GATE=1), every other door only in the
 // full tier.
 func skipCrashUnlessFullTier(t *testing.T, door string) {

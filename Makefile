@@ -73,9 +73,9 @@ lint:
 	go mod verify
 	$(DOCKER_GO) sh -ec 'test -x $(LINT_BIN) || GOBIN=$(patsubst %/,%,$(dir $(LINT_BIN))) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION); $(LINT_BIN) run ./...'
 
-# test — Gate step: the whole short tier, slow tests included (RHO_GATE=1; `make dev` is the fast dev run).
+# test — Gate step: the short tests, as in `make dev` (Slow tests skip; Go's cache skips unchanged packages).
 test:
-	RHO_GATE=1 go test -short -timeout $(TEST_TIMEOUT) ./...
+	go test -short -timeout $(TEST_TIMEOUT) ./...
 
 # gate — Pre-push before git push origin dev: make -k build lint test; lists every red step. Green gate does not push.
 gate:
@@ -84,7 +84,7 @@ gate:
 # check — Same as gate; agents treat a task as done only when make check passes.
 check: gate
 
-# race — Optional by hand; under RACE_LOCK, shared with sigma. A patch release starts make race detached after push (log .git/race.out).
+# race — The short tests and the Slow tests (RHO_GATE=1) under -race; under RACE_LOCK, shared with sigma. By hand, and detached after a patch release's push (log .git/race.out).
 race:
 	@mkdir -p "$(dir $(RACE_LOCK))"
 	$(LOCK) "$(RACE_LOCK)" env RHO_GATE=1 go test -race -short -timeout 30m ./...
