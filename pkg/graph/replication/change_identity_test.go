@@ -74,7 +74,7 @@ func TestDecodeChangeIdentity_RealRecords(t *testing.T) {
 	// family and the entity's true kind.
 	sawNodePut, sawRelPut, sawNodeDelete := false, false, false
 	for _, rec := range feed {
-		kind, id, _, err := g.Replication().DecodeChangeIdentity(rec)
+		kind, id, err := replication.DecodeChangeIdentity(rec)
 		if errors.Is(err, replication.ErrNoEntityIdentity) {
 			continue // control record (meta/clear) — none expected here, tolerated
 		}
@@ -106,14 +106,14 @@ func TestDecodeChangeIdentity_RealRecords(t *testing.T) {
 
 	// The first three records are, in LSN order, the two node creates and the rel
 	// create — an exact spot-check of the put decode.
-	assertIdentity(t, g, feed[0], replication.EntityKindNode, n1.ID().SnowflakeID())
-	assertIdentity(t, g, feed[1], replication.EntityKindNode, n2.ID().SnowflakeID())
-	assertIdentity(t, g, feed[2], replication.EntityKindRelationship, r1.ID().SnowflakeID())
+	assertIdentity(t, feed[0], replication.EntityKindNode, n1.ID().SnowflakeID())
+	assertIdentity(t, feed[1], replication.EntityKindNode, n2.ID().SnowflakeID())
+	assertIdentity(t, feed[2], replication.EntityKindRelationship, r1.ID().SnowflakeID())
 }
 
-func assertIdentity(t *testing.T, g *graphpkg.Graph, rec store.ChangeRecord, wantKind replication.EntityKind, wantID snowflake.ID) {
+func assertIdentity(t *testing.T, rec store.ChangeRecord, wantKind replication.EntityKind, wantID snowflake.ID) {
 	t.Helper()
-	kind, id, _, err := g.Replication().DecodeChangeIdentity(rec)
+	kind, id, err := replication.DecodeChangeIdentity(rec)
 	if err != nil {
 		t.Fatalf("DecodeChangeIdentity(%s): %v", rec.Tag, err)
 	}
@@ -126,7 +126,6 @@ func assertIdentity(t *testing.T, g *graphpkg.Graph, rec store.ChangeRecord, wan
 // at the public boundary), never a panic.
 func TestDecodeChangeIdentity_CorruptFailsClosed(t *testing.T) {
 	t.Parallel()
-	repl := logGraph(t).Replication()
 	garbage := []byte{0xc1, 0xff, 0xff, 0xff, 0xff} // 0xc1 is msgpack "never used"
 	for _, tag := range []store.ChangeTag{
 		store.ChangeNodePut, store.ChangeRelPut,
@@ -135,7 +134,7 @@ func TestDecodeChangeIdentity_CorruptFailsClosed(t *testing.T) {
 		store.ChangeNodeHistoryTruncate, store.ChangeRelHistoryTruncate,
 	} {
 		rec := store.ChangeRecord{LSN: 1, Tag: tag, Payload: garbage}
-		_, _, _, err := repl.DecodeChangeIdentity(rec)
+		_, _, err := replication.DecodeChangeIdentity(rec)
 		if !errors.Is(err, store.ErrCorruptWire) {
 			t.Fatalf("tag %s corrupt err = %v, want ErrCorruptWire", tag, err)
 		}
@@ -145,9 +144,8 @@ func TestDecodeChangeIdentity_CorruptFailsClosed(t *testing.T) {
 // The store-global control tags name no single entity.
 func TestDecodeChangeIdentity_ControlTags(t *testing.T) {
 	t.Parallel()
-	repl := logGraph(t).Replication()
 	for _, tag := range []store.ChangeTag{store.ChangeMeta, store.ChangeClear} {
-		_, _, _, err := repl.DecodeChangeIdentity(store.ChangeRecord{Tag: tag})
+		_, _, err := replication.DecodeChangeIdentity(store.ChangeRecord{Tag: tag})
 		if !errors.Is(err, replication.ErrNoEntityIdentity) {
 			t.Fatalf("tag %s err = %v, want ErrNoEntityIdentity", tag, err)
 		}
@@ -157,7 +155,7 @@ func TestDecodeChangeIdentity_ControlTags(t *testing.T) {
 // An unrecognized tag fails closed with ErrCorruptWire.
 func TestDecodeChangeIdentity_UnknownTag(t *testing.T) {
 	t.Parallel()
-	_, _, _, err := logGraph(t).Replication().DecodeChangeIdentity(store.ChangeRecord{Tag: store.ChangeTag(200)})
+	_, _, err := replication.DecodeChangeIdentity(store.ChangeRecord{Tag: store.ChangeTag(200)})
 	if !errors.Is(err, store.ErrCorruptWire) {
 		t.Fatalf("unknown tag err = %v, want ErrCorruptWire", err)
 	}
@@ -218,12 +216,12 @@ func TestDecodeChangeIdentity_ForeignIncomingRecords(t *testing.T) {
 		switch rec.Tag {
 		case store.ChangeForeignIncoming:
 			sawForeignIncoming = true
-			kind, id, typ, err := e.Replication().DecodeChangeIdentity(rec)
+			kind, id, err := replication.DecodeChangeIdentity(rec)
 			if err != nil {
 				t.Fatalf("DecodeChangeIdentity(ChangeForeignIncoming): %v", err)
 			}
-			if kind != replication.EntityKindRelationship || typ != edge.TypeName {
-				t.Fatalf("ChangeForeignIncoming kind, type = %s, %q, want Relationship, %q", kind, typ, edge.TypeName)
+			if kind != replication.EntityKindRelationship {
+				t.Fatalf("ChangeForeignIncoming kind = %s, want Relationship", kind)
 			}
 			if id != edge.RelID.SnowflakeID() {
 				t.Fatalf("ChangeForeignIncoming id = %d, want %d", id, edge.RelID.SnowflakeID())
@@ -234,12 +232,12 @@ func TestDecodeChangeIdentity_ForeignIncomingRecords(t *testing.T) {
 			}
 		case store.ChangeForeignIncomingDelete:
 			sawForeignIncomingDelete = true
-			kind, id, typ, err := e.Replication().DecodeChangeIdentity(rec)
+			kind, id, err := replication.DecodeChangeIdentity(rec)
 			if err != nil {
 				t.Fatalf("DecodeChangeIdentity(ChangeForeignIncomingDelete): %v", err)
 			}
-			if kind != replication.EntityKindRelationship || typ != "" {
-				t.Fatalf("ChangeForeignIncomingDelete kind, type = %s, %q, want Relationship and no type", kind, typ)
+			if kind != replication.EntityKindRelationship {
+				t.Fatalf("ChangeForeignIncomingDelete kind = %s, want Relationship", kind)
 			}
 			if id != edge.RelID.SnowflakeID() {
 				t.Fatalf("ChangeForeignIncomingDelete id = %d, want %d", id, edge.RelID.SnowflakeID())
@@ -285,7 +283,7 @@ func TestDecodeChangeIdentity_RangePurgeRecord(t *testing.T) {
 			continue
 		}
 		sawRangePurge = true
-		if _, _, _, err := g.Replication().DecodeChangeIdentity(rec); !errors.Is(err, replication.ErrNoEntityIdentity) {
+		if _, _, err := replication.DecodeChangeIdentity(rec); !errors.Is(err, replication.ErrNoEntityIdentity) {
 			t.Fatalf("DecodeChangeIdentity(ChangeRangePurge) err = %v, want ErrNoEntityIdentity", err)
 		}
 		if _, err := replication.ChangeOpOf(rec); !errors.Is(err, replication.ErrNoEntityIdentity) {
@@ -357,7 +355,7 @@ func TestChangeOpOf_RealRecords(t *testing.T) {
 		}
 		// Every entity op pairs with a decodable identity — the (kind, ID, op)
 		// triple a mirror consumes.
-		if _, _, _, idErr := g.Replication().DecodeChangeIdentity(rec); idErr != nil {
+		if _, _, idErr := replication.DecodeChangeIdentity(rec); idErr != nil {
 			t.Fatalf("op %s record %s has no identity: %v", op, rec.Tag, idErr)
 		}
 	}

@@ -11,12 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A read by valid start goes on after a given relationship (RHO-1023)** — `store.ValidStartRange.After` takes the
   (start, ID) of the last relationship a page took; `Rels().ForEachAdjacentByValidStart` and `ForEachAdjacentEnd`
   then hand out only what follows it, at a cost that does not depend on the place, on memory, badger and tiered.
-
-### Changed
-
-- **The change feed hands out a relationship's type (RHO-1024)** — `replication.DecodeChangeIdentity(rec)` becomes
-  `g.Replication().DecodeChangeIdentity(rec)` and returns kind, ID and the type name `Rels().Type` gives, from the
-  record's one decode, so a consumer drops a record of an unwanted type before it fetches the relationship.
+- **The change feed hands out a relationship's type (RHO-1024)** — `g.Replication().ChangeIdentity(rec)` returns
+  kind, ID and the type name `Rels().Type` gives, from the record's one decode, so a consumer drops a record of an
+  unwanted type before it fetches the relationship; `replication.DecodeChangeIdentity` is unchanged.
 
 ## [4.107.28] - 2026-12-02
 

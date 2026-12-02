@@ -112,11 +112,32 @@ func ChangeOpOf(rec store.ChangeRecord) (ChangeOp, error) {
 	}
 }
 
-// DecodeChangeIdentity returns the entity kind, the Snowflake ID and, for a
+// DecodeChangeIdentity extracts the entity KIND and Snowflake ID a change-log
+// record concerns, WITHOUT the caller needing the internal wire codec (the
+// msgpack NodeWire/RelWire bodies live in an internal package). It is the bridge
+// that lets an out-of-tree, durable CDC mirror (e.g. a Memgraph/Neo4j sink
+// riding g.Replication().Watch) translate a store.ChangeRecord into its own
+// mutation: identity + kind is enough — re-read current state for a put,
+// DETACH DELETE for a delete.
+//
+// It covers every record tag that names ONE entity: the put, delete, and
+// history-version/-truncate tags. The two store-global control tags (ChangeMeta,
+// ChangeClear) return (EntityKindUnknown, 0, ErrNoEntityIdentity). A corrupt or
+// hostile payload fails closed with store.ErrCorruptWire (every decode routes
+// through storeutil.SafeUnmarshal — never a raw panic at the trust boundary).
+// An unrecognized tag returns store.ErrCorruptWire.
+func DecodeChangeIdentity(rec store.ChangeRecord) (EntityKind, snowflake.ID, error) {
+	kind, id, _, err := decodeChangeIdentity(rec)
+	return kind, id, err
+}
+
+// ChangeIdentity returns the entity kind, the Snowflake ID and, for a
 // relationship, the type name a change-log record concerns, from one decode of
-// the record and without the internal wire codec. The type is the name
-// Rels().Type gives, resolved from the record's type token in this graph's
-// registry; a record from another graph's feed resolves against this one.
+// the record. Use it to learn a relationship's type from the record with the
+// graph in hand; DecodeChangeIdentity gives kind and ID without a graph. The
+// type is the name Rels().Type gives, resolved from the record's type token in
+// this graph's registry; a record from another graph's feed resolves against
+// this one.
 //
 // What each tag gives:
 //   - ChangeNodePut, ChangeNodeDelete, ChangeNodeHistoryVersion,
@@ -133,91 +154,89 @@ func ChangeOpOf(rec store.ChangeRecord) (ChangeOp, error) {
 // A corrupt payload, an unknown tag or a relationship type token this graph's
 // registry does not hold fails with store.ErrCorruptWire; a closed graph fails
 // with its closed error.
-func (a *API) DecodeChangeIdentity(rec store.ChangeRecord) (EntityKind, snowflake.ID, string, error) {
+func (a *API) ChangeIdentity(rec store.ChangeRecord) (EntityKind, snowflake.ID, string, error) {
 	ops, err := a.ready()
 	if err != nil {
 		return EntityKindUnknown, 0, "", err
 	}
 	kind, id, token, err := decodeChangeIdentity(rec)
-	if err != nil || token == 0 {
+	if err != nil || token == noType {
 		return kind, id, "", err
 	}
-	typ, err := ops.RelTypeName(token)
+	if token <= 0 || token > math.MaxUint16 {
+		return EntityKindUnknown, 0, "", fmt.Errorf("%w: relationship %d has type token %d", store.ErrCorruptWire, id, token)
+	}
+	typ, err := ops.RelTypeName(uint16(token))
 	if err != nil {
 		return EntityKindUnknown, 0, "", err
 	}
 	return kind, id, typ, nil
 }
 
-// decodeChangeIdentity decodes rec's kind, ID and relationship type token (0
-// when the record carries none).
-func decodeChangeIdentity(rec store.ChangeRecord) (EntityKind, snowflake.ID, uint16, error) {
+// noType is decodeChangeIdentity's token for a record that carries no relationship type.
+const noType = -1
+
+// decodeChangeIdentity decodes rec's kind, ID and the relationship type token
+// as the record holds it (noType when it carries none).
+func decodeChangeIdentity(rec store.ChangeRecord) (EntityKind, snowflake.ID, int, error) {
 	switch rec.Tag {
 	case store.ChangeNodePut:
 		b, err := storeutil.DecodeNodePut(rec.Payload)
 		if err != nil {
-			return EntityKindUnknown, 0, 0, err
+			return EntityKindUnknown, 0, noType, err
 		}
-		return EntityKindNode, snowflake.ID(b.Wire.ID), 0, nil
+		return EntityKindNode, snowflake.ID(b.Wire.ID), noType, nil
 	case store.ChangeRelPut, store.ChangeForeignIncoming:
 		b, err := storeutil.DecodeRelPut(rec.Payload)
 		if err != nil {
-			return EntityKindUnknown, 0, 0, err
+			return EntityKindUnknown, 0, noType, err
 		}
-		return relIdentity(b.Wire.ID, b.Wire.RelType)
+		return EntityKindRelationship, snowflake.ID(b.Wire.ID), b.Wire.RelType, nil
 	case store.ChangeNodeDelete:
 		b, err := storeutil.DecodeNodeDelete(rec.Payload)
 		if err != nil {
-			return EntityKindUnknown, 0, 0, err
+			return EntityKindUnknown, 0, noType, err
 		}
-		return EntityKindNode, snowflake.ID(b.ID), 0, nil
+		return EntityKindNode, snowflake.ID(b.ID), noType, nil
 	case store.ChangeRelDelete:
 		b, err := storeutil.DecodeRelDelete(rec.Payload)
 		if err != nil {
-			return EntityKindUnknown, 0, 0, err
+			return EntityKindUnknown, 0, noType, err
 		}
 		if b.Tombstone == nil {
-			return EntityKindRelationship, snowflake.ID(b.ID), 0, nil
+			return EntityKindRelationship, snowflake.ID(b.ID), noType, nil
 		}
-		return relIdentity(b.ID, b.Tombstone.RelType)
+		return EntityKindRelationship, snowflake.ID(b.ID), b.Tombstone.RelType, nil
 	case store.ChangeNodeHistoryVersion:
 		b, err := storeutil.DecodeHistoryVersionNode(rec.Payload)
 		if err != nil {
-			return EntityKindUnknown, 0, 0, err
+			return EntityKindUnknown, 0, noType, err
 		}
-		return EntityKindNode, snowflake.ID(b.Wire.ID), 0, nil
+		return EntityKindNode, snowflake.ID(b.Wire.ID), noType, nil
 	case store.ChangeRelHistoryVersion:
 		b, err := storeutil.DecodeHistoryVersionRel(rec.Payload)
 		if err != nil {
-			return EntityKindUnknown, 0, 0, err
+			return EntityKindUnknown, 0, noType, err
 		}
-		return relIdentity(b.Wire.ID, b.Wire.RelType)
+		return EntityKindRelationship, snowflake.ID(b.Wire.ID), b.Wire.RelType, nil
 	case store.ChangeNodeHistoryTruncate, store.ChangeRelHistoryTruncate:
 		b, err := storeutil.DecodeHistoryTruncate(rec.Payload)
 		if err != nil {
-			return EntityKindUnknown, 0, 0, err
+			return EntityKindUnknown, 0, noType, err
 		}
 		if rec.Tag == store.ChangeNodeHistoryTruncate {
-			return EntityKindNode, snowflake.ID(b.ID), 0, nil
+			return EntityKindNode, snowflake.ID(b.ID), noType, nil
 		}
-		return EntityKindRelationship, snowflake.ID(b.ID), 0, nil
+		return EntityKindRelationship, snowflake.ID(b.ID), noType, nil
 	case store.ChangeForeignIncomingDelete:
 		b, err := storeutil.DecodeForeignIncomingDelete(rec.Payload)
 		if err != nil {
-			return EntityKindUnknown, 0, 0, err
+			return EntityKindUnknown, 0, noType, err
 		}
-		return EntityKindRelationship, snowflake.ID(b.RelID), 0, nil
+		return EntityKindRelationship, snowflake.ID(b.RelID), noType, nil
 	case store.ChangeRangePurge, store.ChangeRelRangePurge, store.ChangeMeta, store.ChangeClear:
-		return EntityKindUnknown, 0, 0, ErrNoEntityIdentity
+		return EntityKindUnknown, 0, noType, ErrNoEntityIdentity
 	default:
-		return EntityKindUnknown, 0, 0, fmt.Errorf("%w: unknown change-log tag %d", store.ErrCorruptWire, byte(rec.Tag))
+		return EntityKindUnknown, 0, noType, fmt.Errorf("%w: unknown change-log tag %d", store.ErrCorruptWire, byte(rec.Tag))
 	}
-}
-
-// relIdentity checks a relationship record's type token and returns its identity.
-func relIdentity(id int64, token int) (EntityKind, snowflake.ID, uint16, error) {
-	if token <= 0 || token > math.MaxUint16 {
-		return EntityKindUnknown, 0, 0, fmt.Errorf("%w: relationship %d has type token %d", store.ErrCorruptWire, id, token)
-	}
-	return EntityKindRelationship, snowflake.ID(id), uint16(token), nil
 }

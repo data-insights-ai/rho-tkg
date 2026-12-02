@@ -6,12 +6,15 @@ import (
 	"testing"
 	"time"
 
+	snowflake "github.com/bds421/rho-snowflake-2026"
+	"github.com/data-insights-ai/rho-tkg/v4/internal/testtier"
 	graphpkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph"
 	storeutil "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/storeutil"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/replication"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/badger"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/memory"
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/sharded"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/tiered"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
@@ -123,7 +126,7 @@ func identities(t *testing.T, g *graphpkg.Graph, lsn uint64) []identity {
 	var out []identity
 	var failed error
 	if err := g.Replication().ForEachChange(lsn, func(rec store.ChangeRecord) bool {
-		kind, id, typ, err := g.Replication().DecodeChangeIdentity(rec)
+		kind, id, typ, err := g.Replication().ChangeIdentity(rec)
 		if errors.Is(err, replication.ErrNoEntityIdentity) {
 			return true
 		}
@@ -137,7 +140,7 @@ func identities(t *testing.T, g *graphpkg.Graph, lsn uint64) []identity {
 		t.Fatalf("ForEachChange: %v", err)
 	}
 	if failed != nil {
-		t.Fatalf("DecodeChangeIdentity: %v", failed)
+		t.Fatalf("ChangeIdentity: %v", failed)
 	}
 	return out
 }
@@ -145,7 +148,7 @@ func identities(t *testing.T, g *graphpkg.Graph, lsn uint64) []identity {
 // Every relationship record of the feed gives the relationship's type, the
 // name Rels().Type gives for the fetched relationship, on every store kind; a
 // node record gives no type.
-func TestDecodeChangeIdentity_GivesTheRelationshipsType(t *testing.T) {
+func TestChangeIdentity_GivesTheRelationshipsType(t *testing.T) {
 	for _, s := range typeStores {
 		t.Run(s.name, func(t *testing.T) {
 			st := s.open(t)
@@ -190,7 +193,7 @@ func TestDecodeChangeIdentity_GivesTheRelationshipsType(t *testing.T) {
 // An in-place update of a relationship logs a record that gives its type; its
 // delete logs a record that carries the deleted version and gives the type,
 // while a delete record that carries only the ID gives no type.
-func TestDecodeChangeIdentity_UpdateAndDeleteOfARelationship(t *testing.T) {
+func TestChangeIdentity_UpdateAndDeleteOfARelationship(t *testing.T) {
 	ctx := context.Background()
 	for _, s := range typeStores {
 		t.Run(s.name, func(t *testing.T) {
@@ -224,7 +227,7 @@ func TestDecodeChangeIdentity_UpdateAndDeleteOfARelationship(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			kind, id, typ, err := st.g.Replication().DecodeChangeIdentity(store.ChangeRecord{LSN: lsn + 99, Tag: store.ChangeRelDelete, Payload: payload})
+			kind, id, typ, err := st.g.Replication().ChangeIdentity(store.ChangeRecord{LSN: lsn + 99, Tag: store.ChangeRelDelete, Payload: payload})
 			if err != nil || kind != replication.EntityKindRelationship || types.RelID(id) != w.connects2 || typ != "" {
 				t.Fatalf("a delete without history = (%s, %d, %q, %v); want (Relationship, %d, no type)", kind, id, typ, err, w.connects2)
 			}
@@ -232,9 +235,9 @@ func TestDecodeChangeIdentity_UpdateAndDeleteOfARelationship(t *testing.T) {
 	}
 }
 
-// Decoding a relationship record with its type allocates at most 1.2 times
-// what decoding the record's row alone allocates.
-func TestDecodeChangeIdentity_TypeCostsNoMoreThanTheDecode(t *testing.T) {
+// ChangeIdentity allocates per relationship record at most 1.2 times what
+// DecodeChangeIdentity allocates.
+func TestChangeIdentity_TypeCostsNoMoreThanTheDecode(t *testing.T) {
 	g := logGraph(t)
 	ctx := context.Background()
 	a, err := g.Nodes().Add(ctx, []string{"Host"}, nil)
@@ -266,19 +269,62 @@ func TestDecodeChangeIdentity_TypeCostsNoMoreThanTheDecode(t *testing.T) {
 	repl := g.Replication()
 	withType := testing.AllocsPerRun(5, func() {
 		for _, rec := range recs {
-			if _, _, typ, err := repl.DecodeChangeIdentity(rec); err != nil || typ == "" {
-				t.Fatalf("DecodeChangeIdentity = %q, %v", typ, err)
+			if _, _, typ, err := repl.ChangeIdentity(rec); err != nil || typ == "" {
+				t.Fatalf("ChangeIdentity = %q, %v", typ, err)
 			}
 		}
 	})
 	row := testing.AllocsPerRun(5, func() {
 		for _, rec := range recs {
-			if _, err := storeutil.DecodeRelPut(rec.Payload); err != nil {
+			if _, _, err := replication.DecodeChangeIdentity(rec); err != nil {
 				t.Fatal(err)
 			}
 		}
 	})
 	if withType > 1.2*row {
-		t.Fatalf("allocations per record: %.1f with the type, %.1f for the row alone; want at most 1.2 times", withType/512, row/512)
+		t.Fatalf("allocations per record: %.1f with the type, %.1f without; want at most 1.2 times", withType/512, row/512)
+	}
+}
+
+// On the sharded store, an incoming half-edge record gives the relationship's
+// type and its delete gives none.
+func TestChangeIdentity_ForeignIncomingRecords(t *testing.T) {
+	testtier.Slow(t)
+	ctx := context.Background()
+	st, err := sharded.New(sharded.Config{InMemory: true, BaseSlot: 0, SlotCount: 2, ChangeLog: true})
+	if err != nil {
+		t.Fatalf("sharded.New: %v", err)
+	}
+	g, err := graphpkg.New(graphpkg.Config{SnowflakeNodeID: 0, Store: st})
+	if err != nil {
+		t.Fatalf("graph.New: %v", err)
+	}
+	t.Cleanup(func() { _ = g.Close() })
+	end, err := g.Nodes().Add(ctx, []string{"Host"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge := store.ForeignIncomingEdge{RelID: types.RelID(snowflake.ID(700003)), TypeName: "CONNECTS",
+		StartID: types.NodeID(snowflake.ID(700001)), EndID: end.ID(), FromHash: "aa11", ToHash: "bb22", TxFrom: 1234, AttestTx: 1}
+	if err := g.Rels().RecordForeignIncoming(ctx, edge); err != nil {
+		t.Fatalf("RecordForeignIncoming: %v", err)
+	}
+	if err := g.Nodes().Delete(ctx, end.ID()); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	want := map[store.ChangeTag]string{store.ChangeForeignIncoming: "CONNECTS", store.ChangeForeignIncomingDelete: ""}
+	seen := 0
+	for _, rec := range identities(t, g, 0) {
+		typ, ok := want[rec.tag]
+		if !ok {
+			continue
+		}
+		seen++
+		if rec.kind != replication.EntityKindRelationship || rec.id != edge.RelID || rec.typ != typ {
+			t.Fatalf("%s gives %+v; want relationship %d with type %q", rec.tag, rec, edge.RelID, typ)
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("feed held %d foreign-incoming records, want 2", seen)
 	}
 }
