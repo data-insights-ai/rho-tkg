@@ -18,6 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A read that reaches back to a node's relationships on an old day opens that day once (RHO-1020)** —
+  `Rels().ForEachAdjacentEnd` is the by-start read with each relationship as its ID, start, other end and closed flag,
+  no row. On a tiered store it names a cold day's relationships of the node in the global index the first time it
+  reaches them and answers later reads from those entries, until something writes to that day; every other store
+  reads the rows. `tiered.Config.ColdDayRefTypes` keeps a late relationship of a listed type off its cold day, and
+  `ShardAccessStats` counts the days named, read from their entries and not named.
 - **A consumer drops the part of a disk store's change log it has read (RHO-1018)** — `badger.Store` and `tiered.Store`
   implement `Replication().DropChangesThrough` / `ChangeLogFloor` with RHO-1014's contract: a durable floor, the read
   records deleted by key, a tiered day that seals after the consumer passed it drops its whole log; sharded refuses.

@@ -1231,12 +1231,12 @@ answers equal to the in-RAM index's.
 - area: RHO
 - kind: feature
 - provides: MEM, PERF
-- state: building: built and tested on branch `rho-edge-index`; no consumer calls it, open points below
+- state: merged-unreleased
 - release: next
 - owner: the coordinating session
 - depends: -
 - blocks: -
-- links: branch `rho-edge-index`, `pkg/graph/adjacent_ends_test.go`
+- links: `pkg/graph/adjacent_ends_test.go`
 
 #### Goal
 
@@ -1282,5 +1282,4 @@ tests, with another open's marks trusted the reopen test.
 - After a reopen every day is named again at its first read: one open of the day per node and type.
 - A day whose shard has a writable handle open (after a late write, until its idle close) is not named.
 - The row read (`ForEachAdjacentByValidStart`) does not use the entries: it hands out rows.
-- No consumer calls it yet; the effect on a consumer's store (which types leave the reference shard, how many
-  closed days a run opens) is not measured.
+- Not shown yet on a consumer: its larger sets, the effect on live memory, a restart in the middle of a run.
