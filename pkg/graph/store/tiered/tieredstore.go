@@ -539,6 +539,10 @@ type Store struct {
 	nameGen           atomic.Uint64 // numbers the namings of this open
 	namedDays         atomic.Int64  // namings that wrote a day's entries (ShardAccessStats)
 	namedDayReads     atomic.Int64  // days read from their entries (ShardAccessStats)
+	namedDayStale     atomic.Int64  // days whose mark a write had overtaken (ShardAccessStats)
+	namedDayWritable  atomic.Int64  // days not named because the shard's handle was writable (ShardAccessStats)
+	namedDayTooMany   atomic.Int64  // days not named because the node has too many relationships there (ShardAccessStats)
+	coldOpensWritable atomic.Int64  // writable opens of a closed cold shard (ShardAccessStats)
 	nameGatheredHook  func()        // test-only: a naming runs it with its rows gathered, before it writes the entries
 	// set when Close begins: a running move stops (shard_move.go)
 	// moveFault is a test hook: a crash after a move step (setMoveFault).

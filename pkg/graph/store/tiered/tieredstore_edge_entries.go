@@ -230,8 +230,12 @@ func (rd *byStartRead) namedSource(prefix []byte, day, shard int64, es *EventSha
 	if err != nil {
 		return err
 	}
+	if ok && mark.session == ts.nameSession && mark.epoch != es.writeEpoch.Load() {
+		ts.namedDayStale.Add(1)
+	}
 	if ok && mark.session == ts.nameSession && mark.epoch == es.writeEpoch.Load() {
 		if mark.n == dayMarkTooMany {
+			ts.namedDayTooMany.Add(1)
 			return nil
 		}
 		ends, err := idx.namedEnds(edgePrefix, span, ts.nameSession, mark.gen, rd.t)
@@ -256,6 +260,7 @@ func (rd *byStartRead) namedSource(prefix []byte, day, shard int64, es *EventSha
 	readOnly, epoch := es.store == store && es.storeRO && es.currentTier() == TierCold, es.writeEpoch.Load()
 	es.shardMu.Unlock()
 	if !readOnly {
+		ts.namedDayWritable.Add(1)
 		return nil
 	}
 	rows, more, err := store.GatherAdjacentByValidStart(rd.nid, rd.tok, rd.incoming, span, false, nil, namedDayMax+1, rd.t, nil)
@@ -267,6 +272,7 @@ func (rd *byStartRead) namedSource(prefix []byte, day, shard int64, es *EventSha
 	}
 	m := dayMark{session: ts.nameSession, epoch: epoch, gen: ts.nameGen.Add(1), n: dayMarkTooMany}
 	if more != nil || len(rows) > namedDayMax {
+		ts.namedDayTooMany.Add(1)
 		idx.pend.putNaming(nil, dayKey, m.bytes())
 		return nil
 	}

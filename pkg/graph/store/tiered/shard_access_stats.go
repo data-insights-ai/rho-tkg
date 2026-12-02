@@ -68,6 +68,15 @@ type ShardAccessStats struct {
 	// days it then read from those entries without the shard.
 	NamedDays     uint64
 	NamedDayReads uint64
+	// NamedDayStale counts the days whose mark a write to the shard had
+	// overtaken, NamedDayWritable those not named because the shard's handle
+	// was writable, NamedDayTooMany those with more relationships of the node
+	// than a naming takes. ColdOpensWritable is the part of ColdOpens that
+	// opened the shard for a write.
+	NamedDayStale     uint64
+	NamedDayWritable  uint64
+	NamedDayTooMany   uint64
+	ColdOpensWritable uint64
 }
 
 // TierHandles counts the open badger handles of one tier
@@ -168,10 +177,14 @@ func (ts *Store) ShardAccessStats() ShardAccessStats {
 		SweepBuildBytes: ts.sweepBuildBytes(),
 		SweepSettles:    uint64(ts.sweep.settles.Load()), // #nosec G115 -- a count, never negative
 
-		OwnerIndexBatches: uint64(ts.ownerIdxBatches.Load()), // #nosec G115 -- a count, never negative
-		OwnerIndexSyncs:   uint64(ts.ownerIdxSyncs.Load()),   // #nosec G115 -- a count, never negative
-		NamedDays:         uint64(ts.namedDays.Load()),       // #nosec G115 -- a count, never negative
-		NamedDayReads:     uint64(ts.namedDayReads.Load()),   // #nosec G115 -- a count, never negative
+		OwnerIndexBatches: uint64(ts.ownerIdxBatches.Load()),   // #nosec G115 -- a count, never negative
+		OwnerIndexSyncs:   uint64(ts.ownerIdxSyncs.Load()),     // #nosec G115 -- a count, never negative
+		NamedDays:         uint64(ts.namedDays.Load()),         // #nosec G115 -- a count, never negative
+		NamedDayReads:     uint64(ts.namedDayReads.Load()),     // #nosec G115 -- a count, never negative
+		NamedDayStale:     uint64(ts.namedDayStale.Load()),     // #nosec G115 -- a count, never negative
+		NamedDayWritable:  uint64(ts.namedDayWritable.Load()),  // #nosec G115 -- a count, never negative
+		NamedDayTooMany:   uint64(ts.namedDayTooMany.Load()),   // #nosec G115 -- a count, never negative
+		ColdOpensWritable: uint64(ts.coldOpensWritable.Load()), // #nosec G115 -- a count, never negative
 	}
 	ts.sweep.mu.Lock()
 	st.SweepOwed = len(ts.sweep.owed)

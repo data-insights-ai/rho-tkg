@@ -66,6 +66,7 @@ func (es *EventShard) openColdLocked(ts *Store) error {
 		return err
 	}
 	es.coldOpens.Add(1)
+	ts.coldOpensWritable.Add(1)
 	return nil
 }
 
