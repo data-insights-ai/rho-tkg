@@ -46,9 +46,6 @@ var (
 	// on a store that keeps no adjacency ordered by valid start: the door never
 	// scans the node instead.
 	ErrAdjacencyByValidStartUnsupported = errors.New("graph: the store keeps no adjacency ordered by valid start")
-	// ErrAdjacentEndsUnsupported refuses Rels().ForEachAdjacentEnd on a
-	// store that cannot read a node's relationships without their rows.
-	ErrAdjacentEndsUnsupported = errors.New("graph: the store reads no relationship without its row")
 	// ErrPropertyIndexCurrentOnly refuses a pinned or windowed read (a
 	// transaction-time pin, a valid-time window, a membership door) on a node
 	// property index whose label is in PropertyIndexCurrentOnlyLabels: it keeps

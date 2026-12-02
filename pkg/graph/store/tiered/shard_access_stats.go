@@ -62,6 +62,12 @@ type ShardAccessStats struct {
 	// them. OwnerIndexSyncs counts the index's syncs before a flush of rows.
 	OwnerIndexBatches uint64
 	OwnerIndexSyncs   uint64
+
+	// NamedDays counts the times ForEachAdjacentEnd named a node's
+	// relationships of a cold day in the global index, NamedDayReads the
+	// days it then read from those entries without the shard.
+	NamedDays     uint64
+	NamedDayReads uint64
 }
 
 // TierHandles counts the open badger handles of one tier
@@ -164,6 +170,8 @@ func (ts *Store) ShardAccessStats() ShardAccessStats {
 
 		OwnerIndexBatches: uint64(ts.ownerIdxBatches.Load()), // #nosec G115 -- a count, never negative
 		OwnerIndexSyncs:   uint64(ts.ownerIdxSyncs.Load()),   // #nosec G115 -- a count, never negative
+		NamedDays:         uint64(ts.namedDays.Load()),       // #nosec G115 -- a count, never negative
+		NamedDayReads:     uint64(ts.namedDayReads.Load()),   // #nosec G115 -- a count, never negative
 	}
 	ts.sweep.mu.Lock()
 	st.SweepOwed = len(ts.sweep.owed)

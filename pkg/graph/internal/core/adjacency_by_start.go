@@ -67,9 +67,9 @@ func (r *RelOps) ForEachAdjacentByValidStart(ctx context.Context, nodeID types.N
 // relationships of a past day apart from the node answers a day it has named
 // without opening it (store.AdjacentEndsCapability). Under ctx's read budget
 // each entry visited counts as one candidate under the door name
-// "ForEachAdjacentEnd". A store without the door is refused
-// (ErrAdjacentEndsUnsupported); an unknown type answers nothing. fn may read
-// the graph; it must not write to it.
+// "ForEachAdjacentEnd". Every other store reads the rows, under the row
+// door's name; one without the ordered adjacency is refused as there. An
+// unknown type answers nothing. fn may read the graph; it must not write to it.
 func (r *RelOps) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(storepkg.AdjacentEnd) bool) error {
 	const door = "ForEachAdjacentEnd"
 	c := r.c
@@ -93,7 +93,10 @@ func (r *RelOps) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, ty
 	}
 	ends, ok := c.store.(storepkg.AdjacentEndsCapability)
 	if !ok || !ends.KeepsAdjacentEnds() {
-		return storepkg.ErrAdjacentEndsUnsupported
+		// A store that holds a node's relationships with the node reads their rows.
+		return r.ForEachAdjacentByValidStart(ctx, nodeID, typeName, incoming, starts, descending, func(rel *types.Relationship) bool {
+			return fn(storepkg.AdjacentEndOf(rel, types.Instant(rel.EffectiveValidFrom()), incoming))
+		})
 	}
 	var (
 		tok   uint16

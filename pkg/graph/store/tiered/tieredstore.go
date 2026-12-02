@@ -537,6 +537,8 @@ type Store struct {
 	ownerIdxBatches   atomic.Int64  // owner-index write batches of pending entries (ShardAccessStats)
 	nameSession       uint64        // this open's number: a day named by another open is not trusted (tieredstore_edge_entries.go)
 	nameGen           atomic.Uint64 // numbers the namings of this open
+	namedDays         atomic.Int64  // namings that wrote a day's entries (ShardAccessStats)
+	namedDayReads     atomic.Int64  // days read from their entries (ShardAccessStats)
 	nameGatheredHook  func()        // test-only: a naming runs it with its rows gathered, before it writes the entries
 	// set when Close begins: a running move stops (shard_move.go)
 	// moveFault is a test hook: a crash after a move step (setMoveFault).

@@ -1259,6 +1259,8 @@ that read opens the old day once and not again, the rows can lie on their day an
   trusted costs the shard, as without it, and the day is named again. No write door is changed.
 - A node with more than 64 relationships of the type on a day is marked as not named and read from its rows.
 - Nothing is listed in a config: only a day a read reaches is named.
+- On a store that holds a node's relationships with the node (memory, badger) the door reads the rows.
+  `ShardAccessStats` counts `NamedDays` and `NamedDayReads`.
 
 #### Design
 
@@ -1277,6 +1279,5 @@ tests, with another open's marks trusted the reopen test.
 - After a reopen every day is named again at its first read: one open of the day per node and type.
 - A day whose shard has a writable handle open (after a late write, until its idle close) is not named.
 - The row read (`ForEachAdjacentByValidStart`) does not use the entries: it hands out rows.
-- The memory and badger stores do not have the door.
 - No consumer calls it yet; the effect on a consumer's store (which types leave the reference shard, how many
   closed days a run opens) is not measured.

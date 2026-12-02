@@ -1244,7 +1244,7 @@ type adjacentEndOps interface {
 // handed to fn as its ID, its start, the node at its other end and whether it
 // is closed, without its row. On a tiered store a past day the read has
 // reached before is answered without opening it, until something writes to
-// that day. A store without the door is refused (ErrAdjacentEndsUnsupported).
+// that day; every other store reads the rows.
 // See core.RelOps.ForEachAdjacentEnd.
 func (a *API) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, typeName string, incoming bool, starts storepkg.ValidStartRange, descending bool, fn func(storepkg.AdjacentEnd) bool) error {
 	ops, err := a.ready()
@@ -1253,7 +1253,7 @@ func (a *API) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, typeN
 	}
 	b, ok := ops.(adjacentEndOps)
 	if !ok {
-		return storepkg.ErrAdjacentEndsUnsupported
+		return storepkg.ErrAdjacencyByValidStartUnsupported
 	}
 	return b.ForEachAdjacentEnd(ctx, nodeID, typeName, incoming, starts, descending, fn)
 }

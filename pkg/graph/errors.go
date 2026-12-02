@@ -92,7 +92,6 @@ var (
 	ErrValidStartRangeUnsupported       = storepkg.ErrValidStartRangeUnsupported
 	ErrPropertyIndexCurrentOnly         = storepkg.ErrPropertyIndexCurrentOnly
 	ErrAdjacencyByValidStartUnsupported = storepkg.ErrAdjacencyByValidStartUnsupported
-	ErrAdjacentEndsUnsupported          = storepkg.ErrAdjacentEndsUnsupported
 	ErrIndexProviderExists              = indexpkg.ErrIndexProviderExists
 	ErrIndexProviderNotFound            = indexpkg.ErrIndexProviderNotFound
 	ErrIndexProviderEmptyName           = indexpkg.ErrIndexProviderEmptyName

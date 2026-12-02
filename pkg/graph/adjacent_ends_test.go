@@ -217,3 +217,29 @@ func TestAdjacentEnds_ReopenedStoreNamesAgain(t *testing.T) {
 		t.Errorf("the read after that names %s (opened %d closed days), the rows %s; want the rows and no open", got, opens, want)
 	}
 }
+
+// On a store that holds a node's relationships with the node (memory) the door names what the row read gives.
+func TestAdjacentEnds_MemoryStoreReadsTheRows(t *testing.T) {
+	w := byStartOpen(t, "memory")
+	e := &endsWorld{byStartWorld: w}
+	w.tx(t, func(tx *graphpkg.GraphTx) error {
+		for i, d := range []int{2, 2, 17} {
+			if _, err := tx.AddRelationshipByID("CHILD", w.peer, w.hub, map[string]any{"tkg_valid_from": int64(byStartDay(d, 3+i))}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	for _, desc := range []bool{false, true} {
+		var got []string
+		if err := w.g.Rels().ForEachAdjacentEnd(context.Background(), w.hub, "CHILD", true, endsAll, desc, func(a storepkg.AdjacentEnd) bool {
+			got = append(got, fmt.Sprintf("%d@%d<-%d closed=%v", a.Rel, a.Start, a.Other, a.Closed))
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if want := e.rows(t, endsAll, desc); fmt.Sprint(got) != want || len(got) != 3 {
+			t.Errorf("descending %v: the door names %v, the rows %s", desc, got, want)
+		}
+	}
+}

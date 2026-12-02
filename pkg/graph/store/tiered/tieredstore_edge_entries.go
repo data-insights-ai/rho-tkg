@@ -90,16 +90,6 @@ func parseEdgeEntry(k, v []byte) (end storecontract.AdjacentEnd, session, gen ui
 	}, binary.BigEndian.Uint64(v[9:]), binary.BigEndian.Uint64(v[17:]), nil
 }
 
-// adjacentEndOf is a row as ForEachAdjacentEnd hands it out.
-func adjacentEndOf(row badger.AdjacentByStartRow, incoming bool) storecontract.AdjacentEnd {
-	other := row.Rel.EndNodeID()
-	if incoming {
-		other = row.Rel.StartNodeID()
-	}
-	_, txTo, deleted := row.Rel.TxStamps()
-	return storecontract.AdjacentEnd{Rel: row.Rel.ID(), Start: row.Start, Other: other, Closed: txTo != 0 || deleted != 0}
-}
-
 func (e *ownerEntries) putEnd(end edgeEnd) {
 	if e.ends == nil {
 		e.ends = make(map[string][]edgeEnd)
@@ -196,10 +186,10 @@ func (ts *Store) ForEachAdjacentEnd(nid types.NodeID, typeToken uint16, incoming
 		return err
 	}
 	if !ts.adjByStart {
-		return storecontract.ErrAdjacentEndsUnsupported
+		return storecontract.ErrAdjacencyByValidStartUnsupported
 	}
 	if typeToken == 0 {
-		return fmt.Errorf("%w: a relationship type is required", storecontract.ErrAdjacentEndsUnsupported)
+		return fmt.Errorf("%w: a relationship type is required", storecontract.ErrAdjacencyByValidStartUnsupported)
 	}
 	if err := storecontract.ValidateNodeID(nid); err != nil {
 		return err
@@ -212,7 +202,7 @@ func (ts *Store) ForEachAdjacentEnd(nid types.NodeID, typeToken uint16, incoming
 		if end, ok := rd.named[row.Rel.ID()]; ok {
 			return fn(end)
 		}
-		return fn(adjacentEndOf(row, incoming))
+		return fn(storecontract.AdjacentEndOf(row.Rel, row.Start, incoming))
 	})
 }
 
@@ -249,6 +239,7 @@ func (rd *byStartRead) namedSource(prefix []byte, day, shard int64, es *EventSha
 			return err
 		}
 		if len(ends) == int(mark.n) {
+			ts.namedDayReads.Add(1)
 			rd.load(src, ends)
 			return nil
 		}
@@ -283,7 +274,7 @@ func (rd *byStartRead) namedSource(prefix []byte, day, shard int64, es *EventSha
 	pending := make([]edgeEnd, len(rows))
 	ends := make([]storecontract.AdjacentEnd, len(rows))
 	for i, row := range rows {
-		ends[i] = adjacentEndOf(row, rd.incoming)
+		ends[i] = storecontract.AdjacentEndOf(row.Rel, row.Start, rd.incoming)
 		copy(pending[i].key[:], edgeEntryKey(edgePrefix, int64(row.Start), uint64(row.Rel.ID()))) // #nosec G115 -- an ID's bits round-trip
 		v := pending[i].value[:0]
 		v = binary.BigEndian.AppendUint64(v, uint64(ends[i].Other)) // #nosec G115 -- an ID's bits round-trip
@@ -296,6 +287,7 @@ func (rd *byStartRead) namedSource(prefix []byte, day, shard int64, es *EventSha
 		binary.BigEndian.AppendUint64(v, m.gen)
 	}
 	idx.pend.putNaming(pending, dayKey, m.bytes())
+	ts.namedDays.Add(1)
 	if idx.pend.size() >= dayEntrySlots {
 		if err := ts.writePending(idx); err != nil {
 			return err

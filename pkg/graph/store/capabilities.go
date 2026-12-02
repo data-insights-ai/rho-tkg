@@ -307,6 +307,17 @@ type AdjacentEnd struct {
 	Closed bool
 }
 
+// AdjacentEndOf is rel, which starts at start on the store's valid axis, as
+// the read of a node's incoming or outgoing relationships hands it out.
+func AdjacentEndOf(rel *types.Relationship, start types.Instant, incoming bool) AdjacentEnd {
+	other := rel.EndNodeID()
+	if incoming {
+		other = rel.StartNodeID()
+	}
+	_, txTo, deleted := rel.TxStamps()
+	return AdjacentEnd{Rel: rel.ID(), Start: start, Other: other, Closed: txTo != 0 || deleted != 0}
+}
+
 // AdjacentEndsCapability is OPTIONAL: the read of
 // AdjacencyByValidStartCapability with each relationship handed to fn as its
 // AdjacentEnd, in the same order and under the same count of candidates. A
@@ -314,8 +325,8 @@ type AdjacentEnd struct {
 // (tiered: a cold day shard) names them beside the node the first time the
 // read reaches that day, and answers the next reads from those entries
 // without opening the day, as long as nothing has written to it.
-// KeepsAdjacentEnds reports whether the store has the door; the graph refuses
-// it (ErrAdjacentEndsUnsupported) on a store without the capability.
+// KeepsAdjacentEnds reports whether the store has the door; on a store
+// without it the graph reads the rows and hands out the same.
 type AdjacentEndsCapability interface {
 	KeepsAdjacentEnds() bool
 	ForEachAdjacentEnd(nodeID types.NodeID, typeToken uint16, incoming bool, starts ValidStartRange, descending bool, t *ReadTally, fn func(AdjacentEnd) bool) error

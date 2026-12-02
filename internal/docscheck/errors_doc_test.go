@@ -47,7 +47,6 @@ var storeIndexSentinels = []string{
 	"ErrValidEndAfterUnsupported",
 	"ErrValidStartRangeUnsupported",
 	"ErrAdjacencyByValidStartUnsupported",
-	"ErrAdjacentEndsUnsupported",
 	"ErrPropertyIndexCurrentOnly",
 }
 
