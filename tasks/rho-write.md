@@ -244,11 +244,12 @@ never stops a holder of a pin) left open are each shown by a run or closed.
 
 #### Current state
 
-- `TestChangeFeedRandom` went red once on the tiered store (seed 8, not a hang, its message not kept) in about 18
-  runs during the build; 26 later runs of that case were green. The cause is not known. A red of 4.107.27 under
-  load (seed 1, the follower's pull: "store already closed") was the writable upgrade closing a read-only handle that
-  a fold over the open shards had pinned after the upgrade's gate closed; fixed, `TestColdUpgradeClosesNoPinnedHandle`.
-  Whether the first red was that one is not known.
+- Closed: `TestChangeFeedRandom`'s red runs on the tiered store. The first (seed 8, the case ended after 6.7 s of
+  about 45 s, `tasks/evidence/RHO-1015/step5-random-four-green.txt`; its message was not kept) ran on the tree that
+  had just taken the writable upgrade's gap in; a later red of 4.107.27 under load (seed 1) gave the message: the
+  follower's pull, "store already closed". The upgrade closed a read-only handle that a fold over the open shards
+  had pinned after the upgrade's gate closed; fixed, `TestColdUpgradeClosesNoPinnedHandle`. That the first red was
+  the same one fits everything kept and cannot be proven without its message. README says where to look.
 - `Clear` waits for a shard's pins under the shard's lock without a bound; it sets no gate.
 - A write to a moving shard waits for the copy: 300 committed transactions on a day whose shard moves all the time
   take about 57 s, 50 to 54 ms without the mover, before and after the gate's fix
