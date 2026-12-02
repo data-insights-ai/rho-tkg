@@ -95,7 +95,7 @@ func (r *RelOps) ForEachAdjacentEnd(ctx context.Context, nodeID types.NodeID, ty
 	if !ok || !ends.KeepsAdjacentEnds() {
 		// A store that holds a node's relationships with the node reads their rows.
 		return r.ForEachAdjacentByValidStart(ctx, nodeID, typeName, incoming, starts, descending, func(rel *types.Relationship) bool {
-			return fn(storepkg.AdjacentEndOf(rel, types.Instant(rel.EffectiveValidFrom()), incoming))
+			return fn(storepkg.AdjacentEndOf(rel, rel.EffectiveValidFrom(), incoming))
 		})
 	}
 	var (
