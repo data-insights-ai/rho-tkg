@@ -102,11 +102,25 @@ func (idx *ownerIndex) stale() {
 	idx.release(old)
 }
 
-// release gives up one reference; the last one ends the view's transaction while the database is open.
+// release gives up one reference; the last one ends the view's transaction while the database is open. viewMu
+// keeps the database from closing between the check and the discard.
 func (idx *ownerIndex) release(v *ownerView) {
-	if v != nil && v.refs.Add(-1) == 0 && !idx.db.IsClosed() {
+	if v == nil || v.refs.Add(-1) != 0 {
+		return
+	}
+	idx.viewMu.Lock()
+	defer idx.viewMu.Unlock()
+	if !idx.db.IsClosed() {
 		v.txn.Discard()
 	}
+}
+
+// close drops the view and closes the database under viewMu, so no last release discards beside the close.
+func (idx *ownerIndex) close() error {
+	idx.stale()
+	idx.viewMu.Lock()
+	defer idx.viewMu.Unlock()
+	return idx.db.Close()
 }
 
 // ownerPending holds the index's entries not yet written: cur takes new
@@ -707,8 +721,7 @@ func (ts *Store) closeOwnerIndex() error {
 		return nil
 	}
 	err := ts.writePending(ts.ownerIdx)
-	ts.ownerIdx.stale()
-	err = errors.Join(err, ts.ownerIdx.db.Close())
+	err = errors.Join(err, ts.ownerIdx.close())
 	ts.ownerIdx = nil
 	return err
 }

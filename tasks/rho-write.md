@@ -652,7 +652,7 @@ clock mint at that instant, each relationship ID above the one before.
 - state: review
 - release: next
 - owner: the coordinating session
-- depends: -
+- depends: RHO-1036
 - blocks: -
 - links: branch `rho-1032-on-dev`; `TestReadsBesideTheFlushDoNotWaitForIt`,
   `TestReadsBesideTheFlushShowWhatAnIdleStoreShows`; RHO-1030 (released in 4.107.31: a commit on the tiered and sharded store does not flush)
@@ -685,6 +685,8 @@ day moving to cold.
 - Resource: one view per open shard (the as-of view, already there) and one for the global index; each holds back
   compaction of what it pins until the next flush or batch replaces it. Nothing grows with the data.
 - A test's raw write through `DBForTest` turns the view off for that store, so corruption tests read what they wrote.
+- The global index's view is discarded and its database closed under one mutex, so the last reader's discard never
+  runs beside the close.
 - Tests: the relation before 1.32 and 1.39 times, after 1.05 and 1.02; the results test red with a view opened
   before the commit or not renewed after a batch.
 
