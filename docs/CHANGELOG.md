@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **The change feed hands out the relationship a put record holds (RHO-1025)** —
+  `g.Replication().ChangeRelationship(rec, want)` returns the ID, the type name and the relationship of a
+  `ChangeRelPut` or `ChangeForeignIncoming` record from its one decode, the row a fetch right after the write gives;
+  `want` says by type whether the row is built. A consumer evaluates the written edge without a fetch.
+
+### Changed
+
+- **A by-start read on the tiered store that finds nothing visits no entry (RHO-1026)** — the probe of the node's
+  shard no longer counts a candidate, and a shard that holds no relationship of the type seeks nothing. The global
+  index lists under a new key family `T` each direction and type that has a day entry; a read of one without days
+  seeks no day entry. An index made before lists none, and every direction and type is read there as before.
+
 ## [4.107.29] - 2026-12-02
 
 ### Added
