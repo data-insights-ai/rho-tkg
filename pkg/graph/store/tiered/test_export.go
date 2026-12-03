@@ -25,6 +25,10 @@ import (
 // (nil fn: none). Set it before the writes it fails.
 func (ts *Store) SetDayEntryFaultForTest(fn func() error) { ts.dayEntryFault = fn }
 
+// SetDaySeekHookForTest calls fn at each seek of a node's day entries in the
+// global index (nil fn: none).
+func (ts *Store) SetDaySeekHookForTest(fn func()) { ts.daySeekHook = fn }
+
 // RefShardForTest returns the reference shard's BadgerStore.
 func (ts *Store) RefShardForTest() *BadgerStore { return ts.refShard }
 

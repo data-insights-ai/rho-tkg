@@ -691,8 +691,13 @@ type Store struct {
 	adjByStart bool
 	// dayEntries are the day entries last written (tieredstore_adjacency_by_start.go).
 	dayEntries dayEntryTable
+	// dayTypes are the directions and types that have a day entry
+	// (tieredstore_adjacency_by_start.go).
+	dayTypes dayTypeSet
 	// dayEntryFault, tests only, fails the write of day entries.
 	dayEntryFault func() error
+	// daySeekHook, tests only, sees each seek of a node's day entries.
+	daySeekHook func()
 
 	// shardOpenHook, tests only, sees the config of every shard open
 	// (newShardStore).
@@ -1358,6 +1363,10 @@ func New(cfg Config) (*Store, error) {
 			return nil, err
 		}
 		ts.ownerIdx = idx
+		if err := ts.dayTypes.load(idx, ts.adjByStart && !cfg.ReadOnly); err != nil {
+			_ = ts.Close()
+			return nil, err
+		}
 	}
 	if err := ts.finishInterruptedClear(); err != nil {
 		_ = ts.Close()

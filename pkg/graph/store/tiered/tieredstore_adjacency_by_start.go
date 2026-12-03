@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
@@ -143,6 +144,112 @@ func (t *dayEntryTable) reset() {
 	t.slots = nil
 }
 
+// The global index lists under keyspace 'T' each (direction, type) that has a
+// day entry: the key 'T' direction type, put with the first such entry in
+// the same batch, so it is synced before any row the entry lists. The key 'T'
+// alone says the index lists them all; an index made before it did lists
+// none, and every direction and type may have days. A read of a direction
+// and type without days seeks no day entry.
+const dayTypeTag = 'T'
+
+func dayTypeKey(incoming bool, relType uint16) []byte {
+	b := []byte{dayTypeTag, 0, 0, 0}
+	if incoming {
+		b[1] = 1
+	}
+	binary.BigEndian.PutUint16(b[2:], relType)
+	return b
+}
+
+// dayTypeSet is the directions and types with a day entry, a bit each, and
+// whether the index lists them.
+type dayTypeSet struct {
+	kept atomic.Bool
+	bits [2][1 << 10]atomic.Uint64
+}
+
+func dayTypeBit(incoming bool, relType uint16) (int, int, uint64) {
+	dir := 0
+	if incoming {
+		dir = 1
+	}
+	return dir, int(relType >> 6), 1 << (relType & 63)
+}
+
+// may reports whether the direction and type can have a day entry.
+func (s *dayTypeSet) may(incoming bool, relType uint16) bool {
+	return !s.kept.Load() || s.has(incoming, relType)
+}
+
+// has reports whether the bit of the direction and type is set.
+func (s *dayTypeSet) has(incoming bool, relType uint16) bool {
+	dir, w, b := dayTypeBit(incoming, relType)
+	return s.bits[dir][w].Load()&b != 0
+}
+
+// add sets the bit of the direction and type.
+func (s *dayTypeSet) add(incoming bool, relType uint16) {
+	dir, w, b := dayTypeBit(incoming, relType)
+	s.bits[dir][w].Or(b)
+}
+
+// reset clears every bit (Clear): the index holds no day entry.
+func (s *dayTypeSet) reset() {
+	for dir := range s.bits {
+		for w := range s.bits[dir] {
+			s.bits[dir][w].Store(0)
+		}
+	}
+}
+
+// load reads the listed directions and types from idx (nil: none). An index
+// without the mark that holds no day entry gets the mark when writable is
+// set; one that holds day entries without it is not listed.
+func (s *dayTypeSet) load(idx *ownerIndex, writable bool) error {
+	s.reset()
+	s.kept.Store(false)
+	if idx == nil {
+		return nil
+	}
+	var marked, days bool
+	err := idx.db.View(func(txn *badgerv4.Txn) error {
+		opts := badgerv4.DefaultIteratorOptions
+		opts.PrefetchValues = false
+		opts.Prefix = []byte{dayTypeTag}
+		it := txn.NewIterator(opts)
+		for it.Rewind(); it.Valid(); it.Next() {
+			k := it.Item().Key()
+			switch len(k) {
+			case 1:
+				marked = true
+			case 4:
+				s.add(k[1] == 1, binary.BigEndian.Uint16(k[2:]))
+			default:
+				it.Close()
+				return fmt.Errorf("graph: global index: malformed day type %x: %w", k, storecontract.ErrCorruptWire)
+			}
+		}
+		it.Close()
+		opts.Prefix = []byte{dayEntryTag}
+		it = txn.NewIterator(opts)
+		it.Rewind()
+		days = it.Valid()
+		it.Close()
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("graph: load the day types: %w", err)
+	}
+	if !marked && !days && writable {
+		if err := idx.db.Update(func(txn *badgerv4.Txn) error { return txn.Set([]byte{dayTypeTag}, nil) }); err != nil {
+			return fmt.Errorf("graph: mark the day types: %w", err)
+		}
+		marked = true
+	}
+	s.kept.Store(marked)
+	return nil
+}
+
 // writeDayEntries lists r, held on es (whose store is holder), under the day
 // of its start for each endpoint holder does not hold, before r's row is
 // written. Nothing when the store keeps no entries.
@@ -167,6 +274,12 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 	if len(keys) == 0 {
 		return nil
 	}
+	var typeKeys [][]byte
+	for _, k := range keys {
+		if incoming, tok := k[1] == 1, binary.BigEndian.Uint16(k[10:]); !ts.dayTypes.has(incoming, tok) {
+			typeKeys = append(typeKeys, dayTypeKey(incoming, tok))
+		}
+	}
 	ts.ownerIdxMu.Lock()
 	idx := ts.ownerIdx
 	ts.ownerIdxMu.Unlock()
@@ -177,6 +290,10 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 		if err := f(); err != nil {
 			return err
 		}
+	}
+	for _, k := range typeKeys {
+		ts.dayTypes.add(k[1] == 1, binary.BigEndian.Uint16(k[2:]))
+		idx.pend.putClaim(k, nil) // in the batch of the day entries
 	}
 	idx.pend.putDays(keys) // written and synced before the rows (syncOwnerIndexBeforeRows)
 	for _, k := range keys {
@@ -333,7 +450,7 @@ func (s *byStartSource) checkout(rd *byStartRead) (*BadgerStore, func(), error) 
 		return s.es.checkoutBudgeted(rd.ts, rd.t)
 	}
 	move := rd.ts.lockMoveRead() // route and read see the row on one shard
-	store, checkin, _, err := rd.ts.shardForNodeIDReadCharged(rd.nid, rd.t)
+	store, checkin, err := rd.ts.shardForNodeIDReadOpens(rd.nid, rd.t)
 	if err != nil {
 		move.unlock()
 		return nil, nil, err
@@ -428,6 +545,10 @@ func (d *byStartDays) nextDay(rd *byStartRead) (bool, error) {
 // store's, each counted as one candidate.
 func (d *byStartDays) read(rd *byStartRead) error {
 	d.page = min(max(2*d.page, 2), dayEntryPageMax)
+	if !rd.ts.dayTypes.may(rd.incoming, rd.tok) {
+		d.end = true // no relationship of the type was ever held away from its endpoints
+		return nil
+	}
 	rd.ts.ownerIdxMu.Lock()
 	idx := rd.ts.ownerIdx
 	rd.ts.ownerIdxMu.Unlock()
@@ -476,6 +597,9 @@ func (d *byStartDays) read(rd *byStartRead) error {
 		d.after = append(d.after[:0], k...)
 		n++
 		return true, nil
+	}
+	if h := rd.ts.daySeekHook; h != nil {
+		h()
 	}
 	err := idx.db.View(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
