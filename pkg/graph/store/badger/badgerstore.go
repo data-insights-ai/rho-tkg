@@ -556,6 +556,7 @@ type Store struct {
 	propIDs                   propIDBounds                                  // bounds of the node IDs the 0x0A entries carry (PROPBOUNDS)
 	formatMarker              uint16                                        // store-level format marker (raiseFormatMarkerPendingLocked; guarded by wbMu)
 	asOfUntrusted             bool                                          // read-only open after an unclean close: no proof is read (prepareAsOfIndexOpen, pinAsOfView)
+	rawWrites                 atomic.Bool                                   // a test wrote through DBForTest: viewCommitted opens its own transactions
 	asOfSnap                  asOfSnapshot                                  // the committed view the as-of write hook and the indexed reads share (badgerstore_asof_index_snap.go; guarded by wbMu)
 	temporalIdxOnDisk         bool                                          // maintain the persisted 0x0B raw-entry log so loadIndexesScan can rebuild without a full node fetch per entity
 	disablePlannerStats       bool                                          // skip planner-stat maintenance (presence/NDV/min-max/type-class) on writes + open; the stat capabilities fail closed with ErrCapabilityNotSupported

@@ -246,7 +246,9 @@ Each rule says what rho does; an open gap is a `tasks/index.md` item, a closed o
    reader waited behind it. The as-of write hook and every indexed as-of read (point, walk and history-bounds
    doors) therefore open none and read the view: a flush opens it after its commit, under `flushMu` and outside
    `wbMu`, and installs it in the `wbMu` section that moves `commitGen` and drops the flushed rows, so a view that
-   is current sees every key that is in neither write buffer and never a part of a flush. The hook reads it under
+   is current sees every key that is in neither write buffer and never a part of a flush. The read doors after
+   the buffer and the cache read it too (`viewCommitted`: `GetNode`, the integrity hash, the node prefetch and the
+   by-start gather), so a writer's reads do not wait for the background flush (RHO-1032). The hook reads it under
    `wbMu`; a read takes one `wbMu` section (its chain has no buffered history, the view is current), keeps the view
    by reference and reads it with no lock held, beside other readers (a read-only transaction may serve several
    goroutines: `iterator.go:453-458`; `Get` and `NewIterator` write only the atomic iterator count,

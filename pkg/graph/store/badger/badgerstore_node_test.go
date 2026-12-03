@@ -860,7 +860,7 @@ func TestBadgerStoreNodesByLabelPropagatesCorruptionError(t *testing.T) {
 	bs.nodeCache.ResetForTest()
 
 	// Inject corrupt value into Badger.
-	err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.NodeKey(100), []byte("corrupt"))
 	})
 	if err != nil {
@@ -981,7 +981,7 @@ func corruptNodeRowAfterFlush(t *testing.T, bs *Store, id snowflake.ID) {
 		t.Fatalf("Flush: %v", err)
 	}
 	bs.nodeCache.ResetForTest()
-	if err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	if err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.NodeKey(id), []byte("corrupt"))
 	}); err != nil {
 		t.Fatalf("corrupt node row: %v", err)
@@ -999,7 +999,7 @@ func corruptNodeWireAfterFlush(t *testing.T, bs *Store, w storepkg.NodeWire) {
 	}
 	id := snowflake.ID(w.ID)
 	bs.nodeCache.ResetForTest()
-	if err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	if err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.NodeKey(id), data)
 	}); err != nil {
 		t.Fatalf("corrupt node wire: %v", err)

@@ -291,7 +291,7 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 		return nil
 	}
 	epoch := bs.relCache.FlushEpoch() // before the transaction opens: see LoadCleanAt
-	err = bs.view(func(txn *badgerv4.Txn) error {
+	err = bs.viewCommitted(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
 		opts.PrefetchValues = false
 		opts.Prefix = prefix // ends badger's skip of deleted entries at the type's run (rule 12)

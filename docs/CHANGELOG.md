@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **A writer's reads do not wait for the background flush (RHO-1032)** — `GetNode`, the node prefetch and integrity
+  hash, the by-start gather, `UniqueOwner` and the by-start day read use the committed view a flush or an index
+  batch installs, instead of a new transaction that waits for every commit in flight.
+
 ## [4.107.32] - 2026-12-03
 
 ### Changed

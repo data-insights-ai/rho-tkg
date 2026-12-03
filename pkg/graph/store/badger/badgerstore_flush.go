@@ -505,8 +505,9 @@ func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
 	// snapshots that predate the commit re-pin (commitGen) before they miss it.
 	// The new as-of view opens here, after the commit and outside wbMu, and
 	// replaces the old one in the same wbMu section that moves commitGen and
-	// drops the rows: neither the write hook nor an indexed read uses a view
-	// that misses rows the overlay no longer holds, and the view is current
+	// drops the rows: neither the write hook, an indexed read nor a read door
+	// (viewCommitted) uses a view that misses rows the overlay no longer holds,
+	// and the view is current
 	// on both sides of the section, whatever chain the flush carried.
 	view := bs.openAsOfView()
 	bs.wbMu.Lock()

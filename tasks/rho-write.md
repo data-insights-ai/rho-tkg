@@ -649,12 +649,13 @@ clock mint at that instant, each relationship ID above the one before.
 - area: RHO
 - kind: perf
 - provides: PERF
-- state: building
+- state: review
 - release: next
 - owner: the coordinating session
 - depends: -
 - blocks: -
-- links: branch `rho-1032`; RHO-1030 (released in 4.107.31: a commit on the tiered and sharded store does not flush)
+- links: branch `rho-1032-on-dev`; `TestReadsBesideTheFlushDoNotWaitForIt`,
+  `TestReadsBesideTheFlushShowWhatAnIdleStoreShows`; RHO-1030 (released in 4.107.31: a commit on the tiered and sharded store does not flush)
 
 #### Goal
 
@@ -671,6 +672,25 @@ As a relation: a writer whose transactions read between writes takes at most 1.2
 background flush as with the flush idle. As results: beside a flush loop every changed read door returns the rows a
 store with the flush stopped returns, under random writes, deletes, updates and reads, a shard that reopens and a
 day moving to cold.
+
+#### What was built
+
+- The waits by door in the trace: the by-start gather 8.5 % (`ForEachAdjacentEnd` 4.9, `ForEachAdjacentByValidStart`
+  3.5), `GetNode` from the unique-key claim 4.1 %, `UniqueOwner` 2.8 %, `NodeIntegrityHash` 0.5 %, the by-start day
+  read 0.4 %, the node prefetch 0.1 %; the commits in flight were the shards' flush loop and the global index's batches.
+- `viewCommitted` (badger): `GetNode`, `NodeIntegrityHash`, the node prefetch and the by-start gather read the
+  as-of view after their buffer and cache checks, and open their own transaction only when it is not current.
+- The global index keeps one view of its own (`ownerIndex.read`), installed after each batch before its entries
+  leave the pending set and renewed after a direct write (seed, drop, clear); `UniqueOwner` and the day read use it.
+- Resource: one view per open shard (the as-of view, already there) and one for the global index; each holds back
+  compaction of what it pins until the next flush or batch replaces it. Nothing grows with the data.
+- A test's raw write through `DBForTest` turns the view off for that store, so corruption tests read what they wrote.
+- Tests: the relation before 1.32 and 1.39 times, after 1.05 and 1.02; the results test red with a view opened
+  before the commit or not renewed after a batch.
+
+#### Open points
+
+- `dayMarkOf` and `namedEnds` (the global index's edge entries) still open their own transaction; not in the trace.
 
 ### RHO-1033 A row on disk without its day entry is detected, and the global index syncs only for a durable flush
 
