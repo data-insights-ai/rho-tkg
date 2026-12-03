@@ -659,7 +659,7 @@ type Store struct {
 	// logDropMu serializes the drops of a read change-log prefix (DropChangesThrough).
 	logDropMu sync.Mutex
 
-	// nodeCreateLocks / relCreateLocks use the SAME 256-shard
+	// nodeCreateLocks / relCreateLocks use the SAME 65,536-stripe
 	// per-ID striping internal/locks.Manager provides for entity-level
 	// serialization elsewhere in this codebase (docs/architecture.md "Entity
 	// Lock Manager"). INVARIANT: the lock for entity ID X is held continuously
@@ -668,7 +668,7 @@ type Store struct {
 	// the cross-shard/cross-class TOCTOU, since two concurrent creates for the
 	// SAME raw snowflake ID always hash to the SAME shard index and therefore
 	// fully serialize against each other, while two DIFFERENT IDs (the common
-	// case) proceed with no contention beyond a 1-in-256 chance of sharing a
+	// case) proceed with no contention beyond a 1-in-65,536 chance of sharing a
 	// stripe. Two independent Manager instances (not shared with
 	// internal/core's entityLockManager, a different layer/invariant, and not
 	// shared with each other) — nodes and rels never nest a lock from the

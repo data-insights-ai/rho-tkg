@@ -213,9 +213,11 @@ under `flushMu.TryLock`, from any caller, whatever it holds. It never waits for 
 `Clear`, also one that holds `wbMu`, already holds it and the renewal is skipped), then takes only `wbMu`.
 
 `Core.mu` is a striped read/write lock: standalone writes and reads take it shared; `Batch`, export, snapshots and
-admin cascades take it exclusive. Entity locks are 256 stripes over the ID's time bits, always taken in ascending
-order; unique constraints add 256 value stripes keyed by (label, key, value). A holder of value locks never takes
-an entity lock.
+admin cascades take it exclusive. Entity locks are 65,536 stripes picked by a 64-bit mix of the whole ID (512 KB
+per lock manager: the core's, and the tiered store's node-create and relationship-create managers), always taken in
+ascending order, so writers on different nodes rarely meet whenever their IDs were minted (RHO-1037); unique
+constraints add 256 value stripes keyed by (label, key, value). A holder of value locks never takes an entity lock.
+The relationship-type cache is read shared; only a type it does not hold yet takes it exclusive.
 
 **Integrity.** Each version's SHA-256 hash covers its canonical content and the previous version's hash, so a
 version chain verifies end to end (`g.Hash().Verify*Chain`), across deletes, re-imports and compaction stubs.

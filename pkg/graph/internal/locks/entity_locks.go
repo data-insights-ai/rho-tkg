@@ -1,26 +1,19 @@
 package locks
 
 import (
-	"sort"
+	"slices"
 	"sync"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
-	snowflakepkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/snowflake"
 )
 
-// ShardCount is the number of mutex shards held by Manager.
-// Exported so tests in this package can assert range invariants.
-const ShardCount = 256
+// shardBits is the number of ID hash bits that pick a stripe.
+const shardBits = 16
 
-// Manager provides fine-grained entity-level locking using sharded mutexes.
-// 256 shards (2KB total) balance lock contention against memory overhead.
-// Used by the Graph layer to serialize overlapping AddRelationship + DeleteNode operations.
-//
-// Type-agnostic by design: the same 256-shard pool serves both node and rel IDs
-// by hashing the snowflake bits. LockEntity / LockTwo / LockMany all take raw
-// snowflake.ID rather than a typed wrapper because the lock identity is a hash
-// of the ID's timestamp bits, not "this is a node" vs "this is a rel". A typed
-// wrapper would imply distinct lock domains; they're not. Documented Tier D.
+// ShardCount is the number of mutex stripes held by Manager, 512 KB of mutexes.
+const ShardCount = 1 << shardBits
+
+// Manager serializes the writes of one entity on a mutex stripe picked by a hash of its node or relationship ID.
 type Manager struct {
 	shards [ShardCount]sync.Mutex
 }
@@ -30,11 +23,15 @@ func NewManager() *Manager {
 	return &Manager{}
 }
 
-// ShardIndex returns the shard index for the given entity ID.
-// Uses the low 8 bits of the snowflake timestamp field. Entities created
-// >256 time ticks apart land in different shards.
-func ShardIndex(id snowflake.ID) uint8 {
-	return uint8(snowflakepkg.Layout.Decompose(id).Time) & (ShardCount - 1) // #nosec G115 — masked to 8 bits
+// ShardIndex is the top bits of a 64-bit finalizer mix of the ID, in which every ID bit moves every output bit.
+func ShardIndex(id snowflake.ID) uint16 {
+	h := uint64(id)
+	h ^= h >> 33
+	h *= 0xff51afd7ed558ccd
+	h ^= h >> 33
+	h *= 0xc4ceb9fe1a85ec53
+	h ^= h >> 33
+	return uint16(h >> (64 - shardBits)) // #nosec G115 -- shardBits is at most 16
 }
 
 // LockEntity acquires the lock for a single entity.
@@ -96,10 +93,10 @@ func (lm *Manager) UnlockThree(a, b, c snowflake.ID) {
 	}
 }
 
-func uniqueSortedThreeShards(a, b, c snowflake.ID) ([3]uint8, int) {
-	shards := [3]uint8{ShardIndex(a)}
+func uniqueSortedThreeShards(a, b, c snowflake.ID) ([3]uint16, int) {
+	shards := [3]uint16{ShardIndex(a)}
 	n := 1
-	insertUniqueShard := func(s uint8) {
+	insertUniqueShard := func(s uint16) {
 		for i := 0; i < n; i++ {
 			if shards[i] == s {
 				return
@@ -136,15 +133,11 @@ func (lm *Manager) UnlockMany(ids []snowflake.ID) {
 }
 
 // uniqueSortedShards returns the deduplicated, ascending-sorted shard indices for ids.
-func (lm *Manager) uniqueSortedShards(ids []snowflake.ID) []uint8 {
-	seen := make(map[uint8]struct{}, len(ids))
-	for _, id := range ids {
-		seen[ShardIndex(id)] = struct{}{}
+func (lm *Manager) uniqueSortedShards(ids []snowflake.ID) []uint16 {
+	shards := make([]uint16, len(ids))
+	for i, id := range ids {
+		shards[i] = ShardIndex(id)
 	}
-	shards := make([]uint8, 0, len(seen))
-	for s := range seen {
-		shards = append(shards, s)
-	}
-	sort.Slice(shards, func(i, j int) bool { return shards[i] < shards[j] })
-	return shards
+	slices.Sort(shards)
+	return slices.Compact(shards)
 }

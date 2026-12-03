@@ -177,7 +177,7 @@ func addUpdateLockNode(t *testing.T, g *Core, label string) *types.Node {
 
 func addNodeOnShardDistinctFrom(t *testing.T, g *Core, label string, ids ...snowflake.ID) *types.Node {
 	t.Helper()
-	blocked := make(map[uint8]struct{}, len(ids))
+	blocked := make(map[uint16]struct{}, len(ids))
 	for _, id := range ids {
 		blocked[lockspkg.ShardIndex(id)] = struct{}{}
 	}
