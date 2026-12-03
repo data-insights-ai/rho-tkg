@@ -347,51 +347,76 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 
 // adjByStartRowsLocked appends to dst the live row of each taken entry whose
 // start is the entry's: from the entity cache, else read in txn and counted
-// before its decode. An entry whose row is gone or starts elsewhere is passed
-// over. Caller holds idxMu.
+// before its decode. A row txn lacks is read again in a new transaction, since
+// the entry may come from a buffer a flush committed after txn opened. An entry
+// whose row starts elsewhere, or is gone because the relationship is no longer
+// live, is passed over; a live relationship without a row is corruption.
+// Caller holds idxMu.
 func (bs *Store) adjByStartRowsLocked(txn *badgerv4.Txn, taken []adjByStartEntry, epoch uint64, t *storecontract.ReadTally, dst *[]AdjacentByStartRow) error {
 	axis := bs.validAxis.Get()
 	for _, e := range taken {
 		key := []byte(e.key)
-		id := storepkg.ParseRelIDFromAdjKey(key)
-		r, status := bs.relCache.Get(id)
+		sid := storepkg.ParseRelIDFromAdjKey(key)
+		id := types.RelID(sid)
+		r, status := bs.relCache.Get(sid)
 		switch status {
 		case indexpkg.CacheDeleted:
 			continue
 		case indexpkg.CacheHit:
 		default:
-			item, err := txn.Get(storepkg.RelKey(id))
+			var err error
+			r, err = bs.adjByStartRow(txn, id, t)
 			if errors.Is(err, badgerv4.ErrKeyNotFound) {
+				err = bs.view(func(fresh *badgerv4.Txn) error {
+					r, err = bs.adjByStartRow(fresh, id, t)
+					return err
+				})
+			}
+			if errors.Is(err, badgerv4.ErrKeyNotFound) {
+				if err := bs.relRowMissingLocked(id, bs.liveRelRevLocked(id)); !errors.Is(err, ErrRelNotFound) {
+					return err
+				}
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			if err := item.Value(func(val []byte) error {
-				if err := t.Decoded(len(val)); err != nil {
-					return err
-				}
-				var w storepkg.RelWire
-				if err := storepkg.SafeUnmarshal(val, &w); err != nil {
-					return fmt.Errorf("graph: unmarshal relationship: %w", err)
-				}
-				decoded, err := bs.decodeRelWireForKey(w, id)
-				if err != nil {
-					return fmt.Errorf("graph: decode relationship: %w", err)
-				}
-				r = decoded
-				return nil
-			}); err != nil {
-				return err
-			}
-			r.Freeze() // shared between the cache and fn
-			bs.relCache.LoadCleanAt(id, r, epoch)
+			bs.relCache.LoadCleanAt(sid, r, epoch)
 		}
 		if start := storepkg.AdjByStartOfKey(key); axis.RelStart(r) == start {
 			*dst = append(*dst, AdjacentByStartRow{Start: start, Rel: r})
 		}
 	}
 	return nil
+}
+
+// adjByStartRow reads and decodes relationship id's row in txn, counted in t
+// before its decode; badger's ErrKeyNotFound when txn holds none.
+func (bs *Store) adjByStartRow(txn *badgerv4.Txn, id types.RelID, t *storecontract.ReadTally) (*types.Relationship, error) {
+	item, err := txn.Get(storepkg.RelKey(id.SnowflakeID()))
+	if err != nil {
+		return nil, err
+	}
+	var r *types.Relationship
+	if err := item.Value(func(val []byte) error {
+		if err := t.Decoded(len(val)); err != nil {
+			return err
+		}
+		var w storepkg.RelWire
+		if err := storepkg.SafeUnmarshal(val, &w); err != nil {
+			return fmt.Errorf("graph: unmarshal relationship: %w", err)
+		}
+		decoded, err := bs.decodeRelWireForKey(w, id.SnowflakeID())
+		if err != nil {
+			return fmt.Errorf("graph: decode relationship: %w", err)
+		}
+		r = decoded
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	r.Freeze() // shared between the cache and fn
+	return r, nil
 }
 
 // bufferedAdjByStart returns the write buffer's entries under prefix in

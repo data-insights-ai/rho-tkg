@@ -520,7 +520,10 @@ Badger features that fit a rho need, and one risk. Built: 1 (the shard mover), 2
     reverse `Seek` lands on the largest key at or below it (`iterator.go:746-748`). In reverse badger does not
     test the prefix (`hasPrefix`, `iterator.go:717-724`), so the gather stops at its own bounds, and badger's skip of
     deleted keys (rule 12) can run on before the run's start until a live key; forward the prefix ends it. The
-    transaction ends before `fn` runs (rule 7). `badgerstore_adjacency_by_start.go`.
+    transaction ends before `fn` runs (rule 7). An entry taken from the write buffer can belong to a row a flush
+    commits and the cache evicts after the gather's transaction opened, so a row that transaction lacks is read
+    again in a new one; a live relationship still without its row is `ErrCorruptWire` (RHO-1036).
+    `badgerstore_adjacency_by_start.go`.
 14. **To measure**: `MetricsEnabled` (default, rho leaves it on) registers expvar counters per directory; with many
     shards opened over a process's life they accumulate. `Subscribe` is not durable and cannot replace the change
     log. `ExternalMagicVersion` could guard the format at badger level beside rho's `wire_format_version`; changing

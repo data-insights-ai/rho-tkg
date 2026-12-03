@@ -12,6 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   hash, the by-start gather, `UniqueOwner` and the by-start day read use the committed view a flush or an index
   batch installs, instead of a new transaction that waits for every commit in flight.
 
+### Fixed
+
+- **A read of a node's relationships by valid start keeps an edge a flush commits beside it (RHO-1036)** — an
+  edge taken from the write buffer whose row the flush committed and the cache evicted was dropped; its row is
+  now read again in a new transaction, and a live relationship still without its row is `ErrCorruptWire`.
+
 ## [4.107.32] - 2026-12-03
 
 ### Changed
