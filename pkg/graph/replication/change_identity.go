@@ -192,12 +192,12 @@ func relTypeName(ops Ops, id snowflake.ID, token int) (string, error) {
 // nil): a delete or a retract, a history row, a node or a control record.
 // Errors as ChangeIdentity.
 func (a *API) ChangeRelationship(rec store.ChangeRecord, want func(typ string) bool) (types.RelID, string, *types.Relationship, error) {
-	if rec.Tag != store.ChangeRelPut && rec.Tag != store.ChangeForeignIncoming {
-		return 0, "", nil, nil
-	}
 	ops, err := a.ready()
 	if err != nil {
 		return 0, "", nil, err
+	}
+	if rec.Tag != store.ChangeRelPut && rec.Tag != store.ChangeForeignIncoming {
+		return 0, "", nil, nil
 	}
 	b, err := storeutil.DecodeRelPut(rec.Payload)
 	if err != nil {
