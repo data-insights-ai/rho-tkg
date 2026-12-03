@@ -182,36 +182,6 @@ func TestTxStampsRiseWithTheSystemClock(t *testing.T) {
 	}
 }
 
-func TestTxStampsAcrossAStepOfTheClock(t *testing.T) {
-	t.Parallel()
-	g := newTxTimeGraph(t)
-	var offset atomic.Int64
-	base := time.Now()
-	g.SetClockForTest(t, func() time.Time { return base.Add(time.Duration(offset.Load())) })
-	add := func(what string) types.Instant {
-		n, err := g.Nodes.Add(context.Background(), []string{"A"}, map[string]any{"at": what})
-		if err != nil {
-			t.Fatalf("AddNode %s: %v", what, err)
-		}
-		return txFromStamp(t, n.Temporal())
-	}
-	first := add("start")
-	offset.Store(int64(-10 * time.Second))
-	prev := first
-	for i := range 3 {
-		tx := add("back")
-		if tx <= prev {
-			t.Fatalf("write %d after a step back stamped %d, not above %d", i, tx, prev)
-		}
-		prev = tx
-	}
-	offset.Store(int64(10 * time.Second))
-	want := types.Instant(base.Add(10 * time.Second).UnixMilli())
-	if tx := add("forward"); tx != want {
-		t.Fatalf("write after a step forward stamped %d, want the clock's %d", tx, want)
-	}
-}
-
 func TestRelTxTimeMonotonicWhenClockRepeats(t *testing.T) {
 	t.Parallel()
 	g := newTxTimeGraph(t)

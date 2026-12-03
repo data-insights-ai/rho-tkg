@@ -687,8 +687,9 @@ Not part of this item: the host's own clock source, and the clock reads of the G
 In rho-mclock: the fast path's reading stays within one millisecond of the system clock over 3 s, never steps back
 with 32 goroutines or when one thread reads on every core in turn, the forced fallback gives `time.Since`'s
 readings, and `Wall` follows a step of its reference at the next re-reading. In rho:
-`TestTxStampsRiseWithTheSystemClock` and `TestTxStampsAcrossAStepOfTheClock` (`internal/core/txtime_test.go`) pin
-the instants of consecutive mutations and the floor across a step back and forward. As a relation, not a count:
+`TestTxStampsRiseWithTheSystemClock` (`internal/core/txtime_test.go`): under the default clock the instants of
+consecutive mutations rise and lie within the system clock's reads around them; the floor across a repeated or
+stepped clock stays with `TestTxTimeMonotonicWhenClockRepeats`. As a relation, not a count:
 the clock's share of a writer's CPU profile on an HPET host is at most a tenth of today's (to be measured there).
 
 #### Open points
