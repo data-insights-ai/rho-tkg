@@ -407,6 +407,14 @@ type Config struct {
 	// ChangeLogInMemoryBytes bounds the in-memory change log; past it the
 	// oldest records go to badger. 0 means DefaultChangeLogInMemoryBytes.
 	ChangeLogInMemoryBytes int64
+	// OnChangeLogInMemory, when non-nil, is called before the first flush of an
+	// open that keeps change-log records in memory only; an error fails that
+	// flush. An owner of several stores records there that records may be lost.
+	OnChangeLogInMemory func() error
+	// OnChangeLogLost, when non-nil, is told that records at or below through
+	// were lost (ErrChangeLogLost): an earlier open did not close cleanly, or a
+	// close could not write them. The close then does not return that error.
+	OnChangeLogLost func(through uint64, err error)
 	// SharedMutationEpochs, when non-nil, is advanced together with this store's node
 	// and relationship mutation epochs, so an owner of several stores keeps store-wide
 	// epochs that move on every shard write, open or closed.
@@ -1123,6 +1131,9 @@ type Store struct {
 	// failNextClose (tests only) makes the next Close return its error after the
 	// close ran, a close that may have closed the DB despite its error.
 	failNextClose atomic.Pointer[error]
+	// failNextPersist (tests only) makes the next close's write of the
+	// in-memory change log fail with its error.
+	failNextPersist atomic.Pointer[error]
 	// owner is the owner index of unique keys (UNIQUELOOK,
 	// badgerstore_owner_index.go).
 	owner ownerIndexState
@@ -1170,6 +1181,8 @@ type Store struct {
 	memLogMax    int64
 	memLog       memLog
 	memLogMarked bool
+	onMemLog     func() error
+	onLogLost    func(uint64, error)
 	// onChangeLogFlush (Config.OnChangeLogFlush) persists the store-global
 	// allocator watermark after a log-bearing flush commits. nil = standalone.
 	onChangeLogFlush func() error
@@ -1425,6 +1438,8 @@ func New(cfg Config) (*Store, error) {
 		logSeqSource:            cfg.ChangeLogSeqSource,
 		memLogOn:                cfg.ChangeLogInMemory && !cfg.ReadOnly,
 		memLogMax:               cmp.Or(cfg.ChangeLogInMemoryBytes, DefaultChangeLogInMemoryBytes),
+		onMemLog:                cfg.OnChangeLogInMemory,
+		onLogLost:               cfg.OnChangeLogLost,
 		sharedEpochs:            cfg.SharedMutationEpochs,
 		ords:                    newOrdinals(cfg),
 		onChangeLogFlush:        cfg.OnChangeLogFlush,
@@ -3090,8 +3105,12 @@ func (bs *Store) Close() error {
 		// cannot commit between the image's encode and its header (badgerstore_open_image.go).
 		bs.flushMu.Lock()
 		if pe := bs.persistMemLogLocked(); pe != nil {
-			e = errors.Join(e, pe)
-			err = e
+			if bs.onLogLost != nil {
+				bs.onLogLost(bs.memLogCommitted(), pe)
+			} else {
+				e = errors.Join(e, pe)
+				err = e
+			}
 		}
 		if e == nil {
 			bs.persistOpenImageLocked() // the next open reads keys + this image, not every row

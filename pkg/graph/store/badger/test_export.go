@@ -315,6 +315,10 @@ func (bs *Store) FailNextFlushForTest(err error) { bs.failNextFlush.Store(&err) 
 // production use.
 func (bs *Store) FailNextCloseForTest(err error) { bs.failNextClose.Store(&err) }
 
+// FailNextChangeLogPersistForTest makes the next close's write of the
+// in-memory change log fail with err.
+func (bs *Store) FailNextChangeLogPersistForTest(err error) { bs.failNextPersist.Store(&err) }
+
 // FailNextDurableSyncForTest makes the next WAL fsync of DurableFlush fail with
 // err (the written rows stay marked unsynced). Not for production use.
 func (bs *Store) FailNextDurableSyncForTest(err error) { bs.failNextSync.Store(&err) }

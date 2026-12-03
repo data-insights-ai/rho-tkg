@@ -506,3 +506,35 @@ func TestChangeLogInMemoryConcurrent(t *testing.T) {
 		}
 	}
 }
+
+// A kill inside a close, after the unread records are written and before the
+// floor and the marker commit, leaves the marker: the reopen refuses the
+// resume across them, never serves a gap.
+func TestChangeLogInMemoryKillInsideThePersist(t *testing.T) {
+	dir := t.TempDir()
+	bs := openMem(t, memLogConfig(dir, true))
+	var id int64
+	writeNodes(t, bs, &id, 20)
+	if err := bs.DropChangesThrough(10); err != nil {
+		t.Fatal(err)
+	}
+	writeNodes(t, bs, &id, 5)
+	bs.flushMu.Lock()
+	bs.memLog.mu.Lock()
+	recs := append([]pendingLogRecord(nil), bs.memLog.recs[bs.memLog.head:]...)
+	bs.memLog.mu.Unlock()
+	_, err := bs.writeLogRecords(recs)
+	bs.flushMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashStore(t, bs)
+	bs = openMem(t, memLogConfig(dir, true))
+	defer func() { _ = bs.Close() }()
+	if _, err := bs.ChangeFeed(10, 0); !errors.Is(err, storecontract.ErrChangesDropped) {
+		t.Fatalf("resume after 10: %v, want ErrChangesDropped", err)
+	}
+	if floor, err := bs.ChangeLogFloor(); err != nil || floor != 25 {
+		t.Fatalf("floor = %d, %v; want 25", floor, err)
+	}
+}

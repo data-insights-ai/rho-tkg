@@ -361,6 +361,9 @@ func (ts *Store) ForEachChange(afterLSN uint64, fn func(storecontract.ChangeReco
 	if err := ts.Flush(); err != nil {
 		return err
 	}
+	if err := ts.lostFloorErr(afterLSN); err != nil {
+		return err
+	}
 	return ts.mergeChangeFeed(afterLSN, w, fn)
 }
 
@@ -436,7 +439,8 @@ func (ts *Store) changeLogFloor() (uint64, error) {
 		return 0, err
 	}
 	defer checkin()
-	return ref.ChangeLogFloor()
+	floor, err := ref.ChangeLogFloor()
+	return max(floor, ts.logLostFloor.Load()), err
 }
 
 // dropReadLog drops the whole log of a writable shard about to seal or close

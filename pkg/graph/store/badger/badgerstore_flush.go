@@ -412,6 +412,14 @@ func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
 		}
 	}
 
+	// Step 1.58: the owner learns that this open keeps records in memory only.
+	if bs.memLogOn && !bs.memLogMarked && len(logs) > 0 && bs.onMemLog != nil {
+		if err := bs.onMemLog(); err != nil {
+			requeue()
+			return fmt.Errorf("graph: mark the change log in memory: %w", err)
+		}
+	}
+
 	// Step 1.6: the commit floor (badgerstore_commit_floor.go) covers every
 	// row stamp in this batch before any row can be durable: through the
 	// owner's hook ahead of the batch, else as the batch's first entry.

@@ -749,8 +749,15 @@ memory bounded by the option; no change with the option off.
   1,000 and 2,000 writes; writers, a follower, spills and day closes under `-race`. The existing suites of the
   badger, tiered, replication, core and graph packages pass with the option forced on, except three tests that
   count `0x09` keys or the feed's iterator.
+- Review fix: after a crash the tiered store's floor was only the reference shard's, below a day shard's raised
+  floor, so a consumer resuming from `ChangeLogFloor()` was refused for ever. Now the store's floor is at least
+  every shard's floor over lost records: a store-level marker on the reference shard, written before the first
+  shard keeps a record in memory only and cleared by a clean close, raises it at `New` to the highest LSN minted;
+  a shard that learns of lost records at its open or at a failed close raises it at once
+  (`TestTieredChangeLogInMemoryCrashResumesFromTheFloor`, `TestTieredChangeLogInMemoryFailedPersistRaisesTheFloor`).
 - Open: a consumer's run with the option on (its findings equal, the CPU of badger's parts); the bound is per
-  shard, so a tiered store holds at most the bound times its open writable shards.
+  shard, so a tiered store holds at most the bound times its open writable shards; records whose write fails at a
+  close are lost while the process lives (refused, never a gap), since every close path detaches the handle.
 
 #### Design
 

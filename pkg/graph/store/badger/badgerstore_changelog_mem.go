@@ -2,6 +2,7 @@ package badger
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -14,6 +15,10 @@ import (
 // DefaultChangeLogInMemoryBytes is the bound of a store's in-memory change log
 // when Config.ChangeLogInMemoryBytes is 0.
 const DefaultChangeLogInMemoryBytes = 64 << 20
+
+// ErrChangeLogLost names change-log records held in memory that no read can
+// return any more: the floor is raised over them.
+var ErrChangeLogLost = errors.New("graph: change-log records held in memory were lost")
 
 // memLogRecordOverhead is what the log holds per record beside its value: the
 // LSN and the value's slice header.
@@ -210,13 +215,16 @@ func (bs *Store) persistMemLogLocked() error {
 	if !bs.memLogOn || bs.readOnly {
 		return nil
 	}
+	if injected := bs.failNextPersist.Swap(nil); injected != nil {
+		return fmt.Errorf("graph: persist change log: %w: %w", ErrChangeLogLost, *injected)
+	}
 	m := &bs.memLog
 	m.mu.Lock()
 	recs := append([]pendingLogRecord(nil), m.recs[m.head:]...)
 	m.mu.Unlock()
 	if len(recs) > 0 {
 		if _, err := bs.writeLogRecords(recs); err != nil {
-			return fmt.Errorf("graph: persist change log: %w", err)
+			return fmt.Errorf("graph: persist change log: %w: %w", ErrChangeLogLost, err)
 		}
 		m.mu.Lock()
 		m.diskHigh = max(m.diskHigh, recs[len(recs)-1].lsn)
@@ -224,10 +232,10 @@ func (bs *Store) persistMemLogLocked() error {
 		m.mu.Unlock()
 	}
 	if err := bs.stagedFailureErr(); err != nil {
-		return fmt.Errorf("graph: persist change log: %w", err)
+		return fmt.Errorf("graph: persist change log: %w: %w", ErrChangeLogLost, err)
 	}
 	if bs.dbClosed.Load() {
-		return fmt.Errorf("graph: persist change log: %w", badgerv4.ErrDBClosed)
+		return fmt.Errorf("graph: persist change log: %w: %w", ErrChangeLogLost, badgerv4.ErrDBClosed)
 	}
 	if err := bs.update(func(txn *badgerv4.Txn) error {
 		if floor := bs.logFloor.Load(); floor > 0 {
@@ -237,7 +245,7 @@ func (bs *Store) persistMemLogLocked() error {
 		}
 		return txn.Delete(storepkg.ChangeLogInMemoryKey)
 	}); err != nil {
-		return fmt.Errorf("graph: persist change log: %w", err)
+		return fmt.Errorf("graph: persist change log: %w: %w", ErrChangeLogLost, err)
 	}
 	bs.memLogMarked = false
 	return nil
@@ -282,7 +290,17 @@ func (bs *Store) raiseFloorAfterLostLog(last uint64) error {
 		}
 	}
 	bs.logFloor.Store(floor)
+	if bs.onLogLost != nil {
+		bs.onLogLost(floor, fmt.Errorf("%w by an unclean close: the floor rises to LSN %d", ErrChangeLogLost, floor))
+	}
 	return nil
+}
+
+// memLogCommitted is the highest LSN the in-memory log has taken.
+func (bs *Store) memLogCommitted() uint64 {
+	bs.memLog.mu.Lock()
+	defer bs.memLog.mu.Unlock()
+	return bs.memLog.committed
 }
 
 // openMemLog starts the in-memory log above the records badger holds and
