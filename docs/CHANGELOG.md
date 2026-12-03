@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.30] - 2026-12-03
+
 ### Added
 
 - **The change feed hands out the relationship a put record holds (RHO-1025)** —
