@@ -615,61 +615,6 @@ either shard, and that a shard-open limit of 1 refuses the purge before it remov
 
 - None.
 
-### RHO-1030 A commit on a store whose feed reads flush does not wait for the store's writes
-
-- area: RHO
-- kind: perf
-- provides: PERF
-- state: review
-- release: next
-- owner: the coordinating session
-- depends: -
-- blocks: -
-- links: branch `rho-1030`; `TestWriterTimeDoesNotFollowCommitCount`, `TestFeedHoldsEveryRecordUpToCommittedLSN`;
-  RHO-36
-
-#### Goal
-
-A single writer on the tiered store spends its time writing, not waiting at each commit. Before, about a fifth of
-the writer's time on a consumer's ingest went to four waits at the commit, all of them one full-store flush.
-
-#### What was found
-
-Runtime traces of a consumer's single writer (one transaction per reader part), split by who ended each wait:
-
-- badger's write goroutine writing the flush (`request.Wait`, 6.6 % of the writer's time);
-- the global index's `msync` before every row flush (`syncOwnerIndexBeforeRows`, 6.0 %);
-- the shard's own 100 ms flush loop holding `flushMu`, doing the same flush (5.9 %);
-- `readTs` waits: a WriteBatch waiting for its own commit, and reads waiting for the flush loop's commits (5.0 %).
-
-The commit flushed so that the unit's records were in the feed on return, but every tiered and sharded feed read
-(`ForEachChange`, `ChangeFeed`, `LastCommittedLSN`, `DropChangesThrough`) flushes before it reads.
-
-#### What was built
-
-- `store.MintedLSNCapability` is `MintedLSN()`: the highest LSN minted, without a flush (tiered, sharded).
-  `store.FeedFlushCapability` stays as it was and has no caller in rho now; it goes at the next minor release.
-- `Core.flushUnitLocked` returns that head for such a store and does not flush; plain badger and memory flush as
-  before; `DurableCommit` still flushes durably after the commit.
-- Promise: every feed read after a unit holds its records up to its `CommittedLSN`. A process kill can lose a
-  committed unit of the last ~100 ms (the default async window, `docs/persistence.md`).
-- Tests: `TestWriterTimeDoesNotFollowCommitCount` (20,000 edges in transactions of 100 take at most 1.2 times
-  those of 10,000, with a follower pulling; before 1.93 times, after 1.02), `TestFeedHoldsEveryRecordUpToCommittedLSN`.
-
-#### Open steps
-
-- M1, reads without the `readTs` wait: `GetNode`, `GatherAdjacentByValidStart`, the by-start day read and
-  `UniqueOwner` open a badger transaction, which waits for every commit in flight (badger `txn.go:78-95`); in the
-  traces 2.3 to 2.6 % of the writer's time, and more once the flushes run in the background (2.9 % in a synthetic
-  run without commit flushes). They can read pending, flushing, then the view a flush installs after its commit, as
-  the as-of index does (`badgerstore_asof_index_snap.go`); the global index needs its own view.
-- S2, the global index's sync: a non-durable store with the by-start adjacency syncs the index before every row
-  flush (`owner_index.go:623`), so no row is on disk without its day entry after a power loss. badger's `Sync`
-  covers only the active memtable WAL (`db.go:705-710`): entries written before an index memtable switch can
-  still be lost while their rows stay, and nothing detects it; the by-start read then misses those rows. Proposal:
-  sync only before a durable flush; the index stamps a batch sequence, each row flush the sequence it needs, and a
-  writable open refuses (or rebuilds from that shard's rows) a shard that needs more than the index holds.
-
 ### RHO-1012 A caller sets the clock new IDs are minted at
 
 - area: RHO
@@ -699,55 +644,72 @@ IDs a simulated day writes to fall in one time bucket can only wait on the wall 
 `TestIDClockMintsAtCallersTime` (`pkg/graph/id_clock_test.go`): 3,001 nodes and 3,000 relationships under a fixed
 clock mint at that instant, each relationship ID above the one before.
 
-### RHO-1029 rho reads its clock from the CPU's counter on Linux as on Apple Silicon
+### RHO-1032 A read inside a transaction does not wait for a flush in flight
 
 - area: RHO
 - kind: perf
 - provides: PERF
-- state: review
+- state: building
 - release: next
 - owner: the coordinating session
-- depends: rho-mclock v0.3.0 (its Linux fast path and `Wall`), released; `go.mod` requires it
+- depends: -
 - blocks: -
-- links: RHO-1012 (the clock new IDs are minted at); branch `rho-1029`; rho-mclock branch `linux-fast-path`
+- links: branch `rho-1032`; RHO-1030 (released in 4.107.31: a commit on the tiered and sharded store does not flush)
 
 #### Goal
 
-On a Linux host whose kernel clock source is HPET, one `time.Now` costs 2,079 ns and one `time.Since` 1,071 ns,
-where a host on the TSC clock source pays 38 and 21 ns (same CPU and board, measured 3 Dec 2026 with a scratch
-probe, 2 million calls each). rho paid this on every mutation: `Core.now` (`pkg/graph/internal/core/context.go`)
-called `time.Now`, and ID minting reads rho-mclock, whose fast path existed only on darwin/arm64 and fell back to
-`time.Since` elsewhere. On a writer of 8,000 edges a second this was about 7 % of the writer thread (25.5 s of clock
-reads in 355 s, CPU profile: 21.1 s under `Core.now`, 2.9 s under ID minting, the rest Badger's cache). One RDTSC
-read on the same host costs 6.8 ns.
-
-Two parts, in owner order:
-
-1. **rho-mclock: a fast path on linux/amd64.** It reads the TSC (`LFENCE; RDTSC`) when the CPU reports an invariant
-   TSC (CPUID `0x80000007` EDX bit 8). The rate is measured once per process at the first clock against the
-   kernel's monotonic clock, to 10 ppm or for at most 250 ms; above 100 ppm, and with `MCLOCK_FALLBACK=1` (a
-   virtual machine may emulate the counter or change it on migration), the fallback stays. New: `Wall`, a counter
-   clock that re-reads the system clock at an interval the caller gives. linux/arm64 is not built: it waits for an
-   ARM host to run it on.
-2. **rho: `Core.now` takes its instant from `mclock.Wall`** (re-read every second, `wallClockEvery`) instead of
-   `time.Now`, keeping its monotonic floor: a step back of the system clock is absorbed by the floor, a step forward
-   is followed at the next re-reading. ID minting gets the fast path from the rho-mclock version alone
-   (rho-snowflake calls `mclock.New`).
-
-Not part of this item: the host's own clock source, and the clock reads of the Go runtime and of Badger.
+`GetNode`, `GatherAdjacentByValidStart`, the by-start day read and `UniqueOwner` open a badger transaction, whose
+read timestamp waits for every commit in flight (badger `txn.go:78-95`). Since commits no longer flush, the
+background flush has a commit in flight most of the time: in a 20 s trace of a writer on real lines these waits are
+14.6 % of its time (1.9 % before 4.107.31). The reads go through the committed view a flush installs after its
+commit, as the as-of index does (`badgerstore_asof_index_snap.go`): pending, then flushing, then that view; the
+global index gets its own view.
 
 #### Test
 
-In rho-mclock: the fast path's reading stays within one millisecond of the system clock over 3 s, never steps back
-with 32 goroutines or when one thread reads on every core in turn, the forced fallback gives `time.Since`'s
-readings, and `Wall` follows a step of its reference at the next re-reading. In rho:
-`TestTxStampsRiseWithTheSystemClock` (`internal/core/txtime_test.go`): under the default clock the instants of
-consecutive mutations rise and lie within the system clock's reads around them; the floor across a repeated or
-stepped clock stays with `TestTxTimeMonotonicWhenClockRepeats`. As a relation, not a count:
-the clock's share of a writer's CPU profile on an HPET host is at most a tenth of today's (to be measured there).
+As a relation: a writer whose transactions read between writes takes at most 1.2 times as long beside the
+background flush as with the flush idle. As results: beside a flush loop every changed read door returns the rows a
+store with the flush stopped returns, under random writes, deletes, updates and reads, a shard that reopens and a
+day moving to cold.
 
-#### Open points
+### RHO-1033 A row on disk without its day entry is detected, and the global index syncs only for a durable flush
 
-- On darwin/arm64 the monotonic `mclock.Clock` that mints IDs runs on the counter's nominal rate and is not
-  corrected against the system clock, so it drifts by the counter's rate error times the process's uptime. On
-  linux/amd64 it follows the kernel's monotonic clock within ε·1 s + w/2 for any uptime (rho-mclock 0.3.0).
+- area: RHO
+- kind: fix
+- provides: CORRECT, PERF
+- state: idea
+- release: later
+- owner: -
+- depends: -
+- blocks: -
+- links: found in the analysis of RHO-1030
+
+#### Goal
+
+A non-durable store with the by-start adjacency syncs the global index before every row flush
+(`store/tiered/owner_index.go`, `syncOwnerIndexBeforeRows`), so no row is on disk without its day entry after a
+power loss. badger's `Sync` covers only the active memtable's WAL (`db.go:705-710`): entries written before an
+index memtable switch can still be lost while their rows stay, nothing detects it, and the by-start read then
+misses those rows. Proposal: sync only before a durable flush; the index stamps a batch sequence, each row flush
+the sequence it needs, and a writable open refuses, or rebuilds from that shard's rows, a shard that needs more
+than the index holds.
+
+### RHO-1034 The counter clock on darwin/arm64 is corrected, and linux/arm64 reads the counter
+
+- area: RHO
+- kind: perf
+- provides: CORRECT, PERF
+- state: parked: waits for a host of each kind to run it on
+- release: later
+- owner: -
+- depends: the code changes in `github.com/bds421/rho-mclock`
+- blocks: -
+- links: RHO-1029 (released in 4.107.31: the commit clock and ID minting read the counter on linux/amd64)
+
+#### Goal
+
+On darwin/arm64 the monotonic `mclock.Clock` that mints IDs runs on the counter's nominal rate and is not corrected
+against the system clock, so it drifts by the counter's rate error times the process's uptime; `Wall` reads the
+system clock there. On linux/amd64 both follow the kernel's clocks (rho-mclock 0.3.0). The same correction on
+darwin/arm64, and the counter path on linux/arm64, each built and run on a host of its kind.
+

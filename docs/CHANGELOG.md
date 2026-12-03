@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A live ID set holds about 2 to 3 B an ID instead of 8 (RHO-1031)** — `index.IDSet` keeps blocks of a full first ID
   and gaps coded without their trailing zero bits; same answers and image format (`TestIDSetHeapPerMintedID`,
   `TestIDSetMatchesSortedSlice`, `TestIDSetCostWithinFactorOfChunks`).
+
+## [4.107.31] - 2026-12-03
+
+### Changed
+
 - **The commit clock reads the CPU's counter on linux/amd64 (RHO-1029)** — `Core.now` takes its instant from
   rho-mclock's `Wall`, re-read from the system clock every second, keeping its monotonic floor; ID minting gets the
   counter from rho-mclock 0.3.0.
