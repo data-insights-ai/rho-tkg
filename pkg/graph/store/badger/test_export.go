@@ -480,3 +480,11 @@ func (bs *Store) SetNodeHashCapForTest(n int) {
 	bs.nodeHashCap = n
 	bs.idxMu.Unlock()
 }
+
+// SetAdjByStartSeekHookForTest calls fn at each seek of a gather of the
+// entries ordered by valid start; it returns the restore. Not for parallel tests.
+func SetAdjByStartSeekHookForTest(fn func()) (restore func()) {
+	prev := adjByStartIterOptsTestHook
+	adjByStartIterOptsTestHook = func(badgerv4.IteratorOptions) { fn() }
+	return func() { adjByStartIterOptsTestHook = prev }
+}

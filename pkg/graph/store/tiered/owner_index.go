@@ -33,8 +33,9 @@ import (
 // Keys: 'D' label key -> "" (a declaration); 'R' label key -> "" (seeded
 // from the rows that existed at the declaration: lookups may trust it);
 // 'U' label len(key) key value -> the owner's ID (8 bytes, big-endian);
-// 'W' the days of a node (tieredstore_adjacency_by_start.go); 'X' the edge
-// entries of a node (tieredstore_edge_entries.go).
+// 'W' the days of a node and 'T' the directions and types that have them
+// (tieredstore_adjacency_by_start.go); 'X' the edge entries of a node
+// (tieredstore_edge_entries.go).
 const ownerIndexDir = "index"
 
 // ErrUniqueOwnerIndexNotDeclared is returned for a claim on a (label, key)
@@ -572,6 +573,7 @@ func (ts *Store) clearOwnerIndex() error {
 		return fmt.Errorf("graph: clear owner index: %w", err)
 	}
 	ts.dayEntries.reset()
+	ts.dayTypes.reset() // the marker stays: the index holds no day entry
 	idx.declared = make(map[ownerDecl]struct{})
 	idx.ready = make(map[ownerDecl]struct{})
 	return nil

@@ -231,8 +231,8 @@ type adjByStartEntry struct {
 // read transaction for the committed entries and the rows (docs/badger.md
 // section 7 rules 4 and 7).
 func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16, incoming bool, starts storecontract.ValidStartRange, descending bool, after *AdjacentByStartPos, limit int, t *storecontract.ReadTally, dst []AdjacentByStartRow) ([]AdjacentByStartRow, *AdjacentByStartPos, error) {
-	if starts.From > starts.To {
-		return dst, nil, nil
+	if starts.From > starts.To || bs.typeLenLocked(typeToken) == 0 {
+		return dst, nil, nil // a store without a relationship of the type has no entry of it
 	}
 	prefix := storepkg.AdjByStartPrefix(incoming, nid.SnowflakeID(), typeToken)
 	lo := storepkg.AdjByStartBound(prefix, starts.From, false)

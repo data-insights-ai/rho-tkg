@@ -501,9 +501,23 @@ func (ts *Store) shardForNodeIDReadCharged(id types.NodeID, opens *storecontract
 	return ts.routeNodeShard(id, routeRead, opens)
 }
 
+// shardForNodeIDReadOpens is shardForNodeIDReadCharged without a candidate
+// for each shard it probes for the node: the doors ordered by valid start
+// count the index entries they visit, as the badger and memory stores do.
+func (ts *Store) shardForNodeIDReadOpens(id types.NodeID, opens *storecontract.ReadTally) (store *BadgerStore, checkin func(), err error) {
+	store, checkin, _, err = ts.routeNodeShardProbed(id, routeRead, nil, opens)
+	return store, checkin, err
+}
+
 // routeNodeShard resolves id's shard; opens (nil: none) is charged each closed
-// shard's open before it (READBUDGET step 6).
+// shard's open before it (READBUDGET step 6) and a candidate for each shard
+// probed for the node.
 func (ts *Store) routeNodeShard(id types.NodeID, mode routeMode, opens *storecontract.ReadTally) (store *BadgerStore, checkin func(), isArchive bool, err error) {
+	return ts.routeNodeShardProbed(id, mode, opens, opens)
+}
+
+// routeNodeShardProbed is routeNodeShard with the probes charged to probes.
+func (ts *Store) routeNodeShardProbed(id types.NodeID, mode routeMode, probes, opens *storecontract.ReadTally) (store *BadgerStore, checkin func(), isArchive bool, err error) {
 	if err := ts.checkOpen(); err != nil {
 		return nil, nil, false, err
 	}
@@ -512,7 +526,7 @@ func (ts *Store) routeNodeShard(id types.NodeID, mode routeMode, opens *storecon
 	if err != nil {
 		return nil, nil, false, err
 	}
-	if err := opens.Candidates(1); err != nil {
+	if err := probes.Candidates(1); err != nil {
 		refCheckin()
 		return nil, nil, false, err
 	}
@@ -529,7 +543,7 @@ func (ts *Store) routeNodeShard(id types.NodeID, mode routeMode, opens *storecon
 		return nil, nil, false, err
 	}
 	if archive != nil {
-		if err := opens.Candidates(1); err != nil {
+		if err := probes.Candidates(1); err != nil {
 			archiveCheckin()
 			return nil, nil, false, err
 		}
