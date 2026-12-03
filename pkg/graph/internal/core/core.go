@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	mclock "github.com/bds421/rho-mclock"
 	snowflake "github.com/bds421/rho-snowflake-2026"
 	"github.com/dgraph-io/badger/v4/options"
 
@@ -452,16 +453,17 @@ type Core struct {
 	// like backfillGateHook).
 	purgeChunkHook func()
 
-	// clock is the time source used by every mutation path that stamps
-	// TxFrom / UpdatedAt / DeletedAt / event.Timestamp. Defaults to
-	// time.Now in New(); c.now() makes the observed instant monotonic
+	// clock is the time source, in Unix milliseconds, used by every mutation path that stamps
+	// TxFrom / UpdatedAt / DeletedAt / event.Timestamp. Defaults in New() to a
+	// counter clock that re-reads the system clock every second
+	// (wallClockEvery); c.now() makes the observed instant monotonic
 	// per Core so fast same-millisecond mutations still get ordered
 	// transaction intervals. Test helpers swap it for a deterministic
 	// counter without relying on wall-clock sleeps. Only ever
 	// read from goroutines that hold the appropriate Core lock — the
 	// value is set once in New and (in tests) replaced under exclusive
 	// access.
-	clock func() time.Time
+	clock func() int64
 	// lastInstant stores the last millisecond instant handed out by c.now().
 	// It is atomic because event publishing and read-side helpers can call
 	// c.now() from different goroutines even though mutation state is guarded.
@@ -2171,7 +2173,7 @@ func New(config Config) (*Core, error) {
 		indexProviders:      make(map[string]*indexProviderEntry),
 		relTypeCache:        make(map[string]uint16),
 		asOfColumns:         newAsOfColumnCache(),
-		clock:               time.Now,
+		clock:               mclock.NewWall(time.Unix(0, 0), wallClockEvery).Now,
 		readOnlyReplica:     config.ReadOnlyReplica,
 		allowTxBackfill:     config.AllowTxBackfill,
 		allowRetentionPurge: config.AllowRetentionPurge,

@@ -142,6 +142,8 @@ cannot drift between doors. The Allen-relation doors (`NodesRelating`, `RelsRela
 
 **The commit clock.** Transaction time comes from a per-graph monotonic clock (`NowTx`) with a persisted floor, so
 `TxFrom` never repeats or goes backwards, across restarts, replicas and resets, even when the wall clock does.
+It reads the system clock through `mclock.Wall`: on linux/amd64 the CPU's counter, re-read from the system clock
+every second, so a step of the system clock is followed within a second and a step back is absorbed by the floor.
 
 ---
 

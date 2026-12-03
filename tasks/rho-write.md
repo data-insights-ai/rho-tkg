@@ -643,3 +643,56 @@ IDs a simulated day writes to fall in one time bucket can only wait on the wall 
 
 `TestIDClockMintsAtCallersTime` (`pkg/graph/id_clock_test.go`): 3,001 nodes and 3,000 relationships under a fixed
 clock mint at that instant, each relationship ID above the one before.
+
+### RHO-1029 rho reads its clock from the CPU's counter on Linux as on Apple Silicon
+
+- area: RHO
+- kind: perf
+- provides: PERF
+- state: review
+- release: next
+- owner: the coordinating session
+- depends: rho-mclock 0.3.0 released (its Linux fast path and `Wall`); until then this branch builds only against a
+  local rho-mclock through `go.dev.mod`
+- blocks: -
+- links: RHO-1012 (the clock new IDs are minted at); branch `rho-1029`; rho-mclock branch `linux-fast-path`
+
+#### Goal
+
+On a Linux host whose kernel clock source is HPET, one `time.Now` costs 2,079 ns and one `time.Since` 1,071 ns,
+where a host on the TSC clock source pays 38 and 21 ns (same CPU and board, measured 3 Dec 2026 with a scratch
+probe, 2 million calls each). rho paid this on every mutation: `Core.now` (`pkg/graph/internal/core/context.go`)
+called `time.Now`, and ID minting reads rho-mclock, whose fast path existed only on darwin/arm64 and fell back to
+`time.Since` elsewhere. On a writer of 8,000 edges a second this was about 7 % of the writer thread (25.5 s of clock
+reads in 355 s, CPU profile: 21.1 s under `Core.now`, 2.9 s under ID minting, the rest Badger's cache). One RDTSC
+read on the same host costs 6.8 ns.
+
+Two parts, in owner order:
+
+1. **rho-mclock: a fast path on linux/amd64.** It reads the TSC (`LFENCE; RDTSC`) when the CPU reports an invariant
+   TSC (CPUID `0x80000007` EDX bit 8). The rate is measured once per process at the first clock against the
+   kernel's monotonic clock, to 10 ppm or for at most 250 ms; above 100 ppm, and with `MCLOCK_FALLBACK=1` (a
+   virtual machine may emulate the counter or change it on migration), the fallback stays. New: `Wall`, a counter
+   clock that re-reads the system clock at an interval the caller gives. linux/arm64 is not built: it waits for an
+   ARM host to run it on.
+2. **rho: `Core.now` takes its instant from `mclock.Wall`** (re-read every second, `wallClockEvery`) instead of
+   `time.Now`, keeping its monotonic floor: a step back of the system clock is absorbed by the floor, a step forward
+   is followed at the next re-reading. ID minting gets the fast path from the rho-mclock version alone
+   (rho-snowflake calls `mclock.New`).
+
+Not part of this item: the host's own clock source, and the clock reads of the Go runtime and of Badger.
+
+#### Test
+
+In rho-mclock: the fast path's reading stays within one millisecond of the system clock over 3 s, never steps back
+with 32 goroutines or when one thread reads on every core in turn, the forced fallback gives `time.Since`'s
+readings, and `Wall` follows a step of its reference at the next re-reading. In rho:
+`TestTxStampsRiseWithTheSystemClock` and `TestTxStampsAcrossAStepOfTheClock` (`internal/core/txtime_test.go`) pin
+the instants of consecutive mutations and the floor across a step back and forward. As a relation, not a count:
+the clock's share of a writer's CPU profile on an HPET host is at most a tenth of today's (to be measured there).
+
+#### Open points
+
+- ID minting reads the monotonic `mclock.Clock`, which on the fast path drifts from the system clock by the
+  calibration's error (at most 10 ppm where the calibration reaches it, up to 100 ppm accepted) times the
+  process's uptime; IDs carry the time rho routes rows by and derives an untimed row's valid start from.

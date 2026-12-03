@@ -10,6 +10,10 @@ import (
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
+// wallClockEvery is how often the default clock re-reads the system clock: it then drifts by
+// microseconds, far below the millisecond of an Instant, and follows a step of the system clock within it.
+const wallClockEvery = time.Second
+
 // nowInstant returns the current wall-clock time as a types.Instant (Unix
 // milliseconds). Used by code paths that have no Core handle (notably
 // the package-level test helpers and bootstrap paths). Mutation paths
@@ -20,8 +24,8 @@ func nowInstant() types.Instant {
 }
 
 // now returns the current time according to c.clock, as a types.Instant (Unix
-// milliseconds), with a per-Core monotonic floor. Defaults to time.Now in
-// production, but still advances by at least 1ms when the wall clock repeats
+// milliseconds), with a per-Core monotonic floor. Defaults to the system clock
+// read through the CPU's counter, but still advances by at least 1ms when the wall clock repeats
 // or moves backwards, so consecutive mutations cannot collapse transaction
 // intervals into the same TxFrom/TxTo instant.
 //
@@ -30,7 +34,7 @@ func nowInstant() types.Instant {
 // call sites still use the package-level nowInstant, where the
 // per-Core clock is unavailable.
 func (c *Core) now() types.Instant {
-	observed := c.clock().UnixMilli()
+	observed := c.clock()
 	for {
 		last := c.lastInstant.Load()
 		next := observed
@@ -71,7 +75,7 @@ func (c *Core) now() types.Instant {
 // a read pinned here would include/exclude that write nondeterministically. Use
 // NowTx() (or a value returned BY a write) for a sound pin.
 func (c *Core) peekNow() types.Instant {
-	observed := c.clock().UnixMilli()
+	observed := c.clock()
 	if last := c.lastInstant.Load(); last > observed {
 		return types.Instant(last)
 	}
@@ -135,7 +139,7 @@ const maxClockAdvanceSkewMillis = int64(10 * 365 * 24 * 60 * 60 * 1000)
 // advance to, and when) is the coordinator's responsibility.
 func (c *Core) advanceClockFloor(to types.Instant) (types.Instant, error) {
 	target := int64(to)
-	if wall := c.clock().UnixMilli(); target > wall+maxClockAdvanceSkewMillis {
+	if wall := c.clock(); target > wall+maxClockAdvanceSkewMillis {
 		return 0, ErrInvalidClockAdvance
 	}
 	for {

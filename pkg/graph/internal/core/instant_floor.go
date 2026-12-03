@@ -108,7 +108,7 @@ func (c *Core) plausibleForeignStamp(inst types.Instant) bool {
 	// edge.TxFrom verbatim, so the row lands with negative transaction time,
 	// which no AS-OF pin can ever reach — and TxFrom is outside the integrity
 	// hash, so the chain verifiers still call the store healthy.
-	return inst > 0 && int64(inst) <= c.clock().UnixMilli()+maxClockAdvanceSkewMillis
+	return inst > 0 && int64(inst) <= c.clock()+maxClockAdvanceSkewMillis
 }
 
 // checkImportedStamp is the IMPORT door's stamp bound. An export stream is

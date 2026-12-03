@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The commit clock reads the CPU's counter on linux/amd64 (RHO-1029)** — `Core.now` takes its instant from
+  rho-mclock's `Wall`, re-read from the system clock every second, keeping its monotonic floor; ID minting gets the
+  counter from rho-mclock 0.3.0. Builds against a local rho-mclock until that release.
+
 ## [4.107.30] - 2026-12-03
 
 ### Added

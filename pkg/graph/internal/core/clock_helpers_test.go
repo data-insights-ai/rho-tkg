@@ -79,7 +79,7 @@ func (c *testClock) Advance(d time.Duration) {
 func (c *Core) SetClockForTest(t testing.TB, fn func() time.Time) {
 	t.Helper()
 	prev := c.clock
-	c.clock = fn
+	c.clock = func() int64 { return fn().UnixMilli() }
 	t.Cleanup(func() { c.clock = prev })
 }
 

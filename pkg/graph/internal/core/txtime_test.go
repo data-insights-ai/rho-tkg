@@ -162,6 +162,56 @@ func TestTxTimeMonotonicWhenClockRepeats(t *testing.T) {
 	}
 }
 
+func TestTxStampsRiseWithTheSystemClock(t *testing.T) {
+	t.Parallel()
+	g := newTxTimeGraph(t)
+	prev := types.Instant(0)
+	for i := range 20 {
+		before := types.Instant(time.Now().UnixMilli())
+		n, err := g.Nodes.Add(context.Background(), []string{"A"}, map[string]any{"i": i})
+		if err != nil {
+			t.Fatalf("AddNode %d: %v", i, err)
+		}
+		after := types.Instant(time.Now().UnixMilli())
+		tx := txFromStamp(t, n.Temporal())
+		if tx <= prev || tx < before-1 || tx > max(after, prev+1)+1 {
+			t.Fatalf("write %d stamped %d after %d, system clock %d..%d around it", i, tx, prev, before, after)
+		}
+		prev = tx
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestTxStampsAcrossAStepOfTheClock(t *testing.T) {
+	t.Parallel()
+	g := newTxTimeGraph(t)
+	var offset atomic.Int64
+	base := time.Now()
+	g.SetClockForTest(t, func() time.Time { return base.Add(time.Duration(offset.Load())) })
+	add := func(what string) types.Instant {
+		n, err := g.Nodes.Add(context.Background(), []string{"A"}, map[string]any{"at": what})
+		if err != nil {
+			t.Fatalf("AddNode %s: %v", what, err)
+		}
+		return txFromStamp(t, n.Temporal())
+	}
+	first := add("start")
+	offset.Store(int64(-10 * time.Second))
+	prev := first
+	for i := range 3 {
+		tx := add("back")
+		if tx <= prev {
+			t.Fatalf("write %d after a step back stamped %d, not above %d", i, tx, prev)
+		}
+		prev = tx
+	}
+	offset.Store(int64(10 * time.Second))
+	want := types.Instant(base.Add(10 * time.Second).UnixMilli())
+	if tx := add("forward"); tx != want {
+		t.Fatalf("write after a step forward stamped %d, want the clock's %d", tx, want)
+	}
+}
+
 func TestRelTxTimeMonotonicWhenClockRepeats(t *testing.T) {
 	t.Parallel()
 	g := newTxTimeGraph(t)
