@@ -164,7 +164,7 @@ func (bs *Store) recordRelTypeMemberLocked(r *types.Relationship) {
 	}
 	bs.noteValidEndRelMember(r) // a tracked type's new member
 	tok := r.TypeToken().Value()
-	if set := bs.typeIdx[tok]; set != nil && set.Has(int64(r.ID())) {
+	if bs.typeHasLocked(tok, r.ID()) {
 		return
 	}
 	var tx types.Instant
@@ -712,9 +712,8 @@ func (bs *Store) RelTypeTxMembersOf(token uint16, ids []types.RelID, fn func(id 
 		return err
 	}
 	bs.idxMu.RLock()
-	current := bs.typeIdx[token]
 	members := txMembersOf(bs.relTypeTxMembers[token], ids, func(id types.RelID) bool {
-		return current != nil && current.Has(int64(id))
+		return bs.typeHasLocked(token, id)
 	})
 	bs.idxMu.RUnlock()
 	for _, m := range members {

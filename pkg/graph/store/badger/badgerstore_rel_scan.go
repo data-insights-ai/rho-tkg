@@ -30,7 +30,10 @@ import (
 // false stops the scan early.
 //
 // The ID snapshot is the type's kept ascending member list (see
-// ForEachNodeByLabel), so an early stop costs the rows read.
+// ForEachNodeByLabel), so an early stop costs the rows read. With the type
+// index on disk the scan reads the members from the type keys in pages of
+// typeScanPage instead: a relationship of the type created during the scan
+// is seen when its ID lies above the page the scan has reached.
 //
 // Temporal-index fast paths are intentionally NOT consulted beyond the Peek
 // pre-filter: with a temporal filter present the per-row
@@ -46,38 +49,75 @@ func (bs *Store) ForEachRelByType(token uint16, opts QueryOpts, fn func(*types.R
 		return err
 	}
 
+	scan := relTypeScan{bs: bs, token: token, opts: opts, fn: fn}
+	if bs.typeOnDisk() {
+		after := types.RelID(opts.After.SnowflakeID())
+		for {
+			bs.idxMu.RLock()
+			page, err := bs.typeIDsPageLocked(token, after, typeScanPage, nil)
+			bs.idxMu.RUnlock()
+			if err != nil {
+				return err
+			}
+			if len(page) == 0 {
+				return nil
+			}
+			if done, err := scan.emit(bs.filterRelIDsByTemporalPeek(page, opts)); done || err != nil {
+				return err
+			}
+			if len(page) < typeScanPage {
+				return nil
+			}
+			after = page[len(page)-1]
+		}
+	}
 	rids := bs.typeScanIDs(token)
 	if len(rids) == 0 {
 		return nil
 	}
 	rids = bs.filterRelIDsByTemporalPeek(rids, opts)
 	rids = storepkg.PaginateRelIDs(rids, opts.After, 0)
+	_, err := scan.emit(rids)
+	return err
+}
 
-	hasTemporal := opts.HasValidTimeFilter()
-	emitted := 0
+// relTypeScan is one ForEachRelByType call: it reads the rows of the IDs it
+// is given, keeps those that still carry the type and pass the filter, and
+// hands them to fn up to the limit.
+type relTypeScan struct {
+	bs      *Store
+	token   uint16
+	opts    QueryOpts
+	fn      func(*types.Relationship) bool
+	emitted int
+}
+
+// emit reports done when fn stopped the scan or the limit is reached.
+func (s *relTypeScan) emit(rids []types.RelID) (done bool, err error) {
+	hasTemporal := s.opts.HasValidTimeFilter()
 	for _, rid := range rids {
-		r, err := bs.prefetchRelScan(rid)
+		r, err := s.bs.prefetchRelScan(rid)
 		if err != nil {
 			if errors.Is(err, ErrRelNotFound) {
 				continue // deleted since snapshot, or orphaned index entry
 			}
-			return fmt.Errorf("graph: scan relationship %d: %w", rid.SnowflakeID(), err)
+			return true, fmt.Errorf("graph: scan relationship %d: %w", rid.SnowflakeID(), err)
 		}
-		if !r.HasTypeTokenRaw(token) {
+		if !r.HasTypeTokenRaw(s.token) {
 			continue
 		}
-		if hasTemporal && !storepkg.MatchesTemporalFilter(bs.validAxis.Get(), rid.SnowflakeID(), r.Temporal(), opts) {
+		if hasTemporal && !storepkg.MatchesTemporalFilter(s.bs.validAxis.Get(), rid.SnowflakeID(), r.Temporal(), s.opts) {
 			continue
 		}
-		if !fn(r) {
-			return nil
+		if !s.fn(r) {
+			return true, nil
 		}
-		emitted++
-		if opts.Limit > 0 && emitted >= opts.Limit {
-			return nil
+		s.emitted++
+		if s.opts.Limit > 0 && s.emitted >= s.opts.Limit {
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
 }
 
 // ForEachOutgoingRel streams the node's outgoing relationships (optionally

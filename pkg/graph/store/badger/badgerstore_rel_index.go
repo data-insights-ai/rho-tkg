@@ -348,7 +348,7 @@ func (bs *Store) ForEachRelByTypePropertyRange(relTypeToken uint16, propKey stri
 }
 
 // relTypeRelIDsSnapshotLocked returns a snapshot of the type's current rel IDs.
-// Caller holds idxMu. Unlike labels, the rel-type index is always a RAM map.
+// Caller holds idxMu.
 func (bs *Store) relTypeRelIDsSnapshotLocked(relTypeToken uint16) []types.RelID {
 	return bs.typeIDsLocked(relTypeToken)
 }

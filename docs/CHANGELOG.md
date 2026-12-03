@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   seeks no day entry. A type's key is made pending with its first day entry, before it and in one hold, so no
   batch writes a day entry before its type's key. An index made before lists none, and every direction and type is
   read there as before.
+- **With the adjacency on disk the relationship-type index is on disk too (RHO-1027)** — a badger store or tiered
+  shard opened with `AdjacencyIndexOnDisk` keeps one count per type in RAM and no ID per relationship: type reads
+  walk the type keys (`0x04`) with the write buffer overlaid, a streaming type scan reads them in pages of 256, and
+  the open image carries the counts; an open from an image without them walks the type keys once.
 
 ## [4.107.29] - 2026-12-02
 

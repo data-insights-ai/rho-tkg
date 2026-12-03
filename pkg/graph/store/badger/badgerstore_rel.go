@@ -560,12 +560,13 @@ func (bs *Store) relDeleteInfoStillIndexedLocked(info RelDeleteInfo) bool {
 	if !bs.relIDs.Has(int64(rid)) {
 		return false
 	}
-	if !bs.typeHasLocked(info.RelType, rid) {
-		return false
-	}
-	// Disk mode keeps no adjacency RAM mirror to verify against; relIDs +
-	// typeIdx membership above remain the TOCTOU currency check.
+	// Disk mode keeps no type or adjacency mirror to verify against: every
+	// caller checked the rel's revision first, so relIDs names the prefetched
+	// row, whose type and endpoints do not change.
 	if !bs.adjOnDisk {
+		if !bs.typeHasLocked(info.RelType, rid) {
+			return false
+		}
 		if set, exists := bs.outIdx[startNID]; !exists {
 			return false
 		} else if _, ok := set[rid]; !ok {

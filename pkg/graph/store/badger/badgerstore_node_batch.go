@@ -1,6 +1,7 @@
 package badger
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -342,6 +343,12 @@ func (bs *Store) purgeOrphanRelIDLockedWithIndexKeys(rid types.RelID, indexKeys 
 	outNodes := make([]types.NodeID, 0)
 	inNodes := make([]types.NodeID, 0)
 
+	counted := bs.relIDs.Has(int64(rid)) // on disk, typeCounts counts the live rels
+	for _, key := range indexKeys {
+		if len(key) == storepkg.SizeRelTypeIdx && key[0] == storepkg.KeyRelType && bs.typeOnDisk() && counted {
+			typeTokens = append(typeTokens, binary.BigEndian.Uint16(key[1:3]))
+		}
+	}
 	for tok, set := range bs.typeIdx {
 		if set.Has(int64(rid)) {
 			typeTokens = append(typeTokens, tok)
@@ -390,7 +397,11 @@ func (bs *Store) purgeOrphanRelIDLockedWithIndexKeys(rid types.RelID, indexKeys 
 
 	for _, tok := range typeTokens {
 		bs.removeTypeIdxLocked(tok, rid)
-		bs.getOrCreateTypeCounter(tok).Store(int64(bs.typeLenLocked(tok)))
+		if bs.typeOnDisk() {
+			bs.getOrCreateTypeCounter(tok).Add(-1)
+		} else {
+			bs.getOrCreateTypeCounter(tok).Store(int64(bs.typeLenLocked(tok)))
+		}
 	}
 	for _, nid := range outNodes {
 		set := bs.outIdx[nid]

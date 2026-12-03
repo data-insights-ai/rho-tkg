@@ -181,16 +181,20 @@ func (bs *Store) relFormerLocked(tok uint16) formerSet {
 
 // relTokenMembersLocked is type tok's tokenMembers. Caller holds idxMu.
 func (bs *Store) relTokenMembersLocked(tok uint16) (tokenMembers, error) {
-	current := bs.typeIdx[tok]
+	current, err := bs.typeIDsTalliedLocked(tok, nil) // ascending
+	if err != nil {
+		return tokenMembers{}, err
+	}
 	former := bs.relTypeTxMembers[tok]
-	isCurrent := func(id int64) bool { return current != nil && current.Has(id) }
+	isCurrent := func(id int64) bool {
+		_, ok := slices.BinarySearch(current, types.RelID(id))
+		return ok
+	}
 	return tokenMembers{
 		each: func(yield func(int64) bool) {
-			if current != nil {
-				for id := range current.All() {
-					if !yield(id) {
-						return
-					}
+			for _, id := range current {
+				if !yield(int64(id)) {
+					return
 				}
 			}
 			for id := range former {

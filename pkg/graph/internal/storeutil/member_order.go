@@ -113,3 +113,14 @@ func (o *MemberOrder[ID]) Install(tok uint16, gen uint64, sorted []ID) {
 		o.lists[tok] = &memberList[ID]{ids: sorted}
 	}
 }
+
+// Held is the number of IDs the kept lists hold.
+func (o *MemberOrder[ID]) Held() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	n := 0
+	for _, l := range o.lists {
+		n += len(l.ids)
+	}
+	return n
+}

@@ -1,6 +1,8 @@
 package badger
 
 import (
+	"sync/atomic"
+
 	indexpkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/index"
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
@@ -25,6 +27,9 @@ func (bs *Store) addLabelIdxLocked(tok uint16, nid types.NodeID) {
 }
 
 func (bs *Store) addTypeIdxLocked(tok uint16, rid types.RelID) {
+	if bs.typeOnDisk() {
+		return // the door's type key is the member; typeCounts counts it
+	}
 	set := bs.typeIdx[tok]
 	if set == nil {
 		set = &indexpkg.IDSet{}
@@ -40,6 +45,9 @@ func (bs *Store) addTypeIdxLocked(tok uint16, rid types.RelID) {
 // not recorded while it had a current row). Caller holds idxMu exclusively.
 func (bs *Store) removeTypeIdxLocked(tok uint16, rid types.RelID) {
 	bs.recordRelTypeTxLocked(tok, rid, 0)
+	if bs.typeOnDisk() {
+		return // the door deletes the type key; typeCounts counts it
+	}
 	if set := bs.typeIdx[tok]; set != nil {
 		set.Remove(int64(rid))
 		if set.Len() == 0 {
@@ -50,6 +58,12 @@ func (bs *Store) removeTypeIdxLocked(tok uint16, rid types.RelID) {
 
 // typeLenLocked is tok's member count. Caller holds idxMu.
 func (bs *Store) typeLenLocked(tok uint16) int {
+	if bs.typeOnDisk() {
+		if v, ok := bs.typeCounts.Load(tok); ok {
+			return int(v.(*atomic.Int64).Load())
+		}
+		return 0
+	}
 	if set := bs.typeIdx[tok]; set != nil {
 		return set.Len()
 	}
@@ -58,6 +72,10 @@ func (bs *Store) typeLenLocked(tok uint16) int {
 
 // typeHasLocked reports whether rid is a member of tok. Caller holds idxMu.
 func (bs *Store) typeHasLocked(tok uint16, rid types.RelID) bool {
+	if bs.typeOnDisk() {
+		live, err := bs.typeKeyLiveLocked(tok, rid)
+		return err == nil && live
+	}
 	set := bs.typeIdx[tok]
 	return set != nil && set.Has(int64(rid))
 }
@@ -69,6 +87,9 @@ func (bs *Store) typeIDsLocked(tok uint16) []types.RelID {
 }
 
 func (bs *Store) typeIDsTalliedLocked(tok uint16, t *storecontract.ReadTally) ([]types.RelID, error) {
+	if bs.typeOnDisk() {
+		return bs.typeIDsPageLocked(tok, 0, 0, t)
+	}
 	set := bs.typeIdx[tok]
 	if set == nil {
 		return nil, nil

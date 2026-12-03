@@ -100,7 +100,7 @@ func (bs *Store) openImageDelta(img *openImage, since uint64) bool {
 		return false
 	}
 	img.since, img.touchedNodes, img.touchedRels, img.touchedByStart = since, nodes, rels, byStart
-	img.nodeIDs, img.relIDs, img.labelCounts, img.relTypes = nil, nil, nil, nil
+	img.nodeIDs, img.relIDs, img.labelCounts, img.relTypes, img.relTypeCounts = nil, nil, nil, nil, nil
 	img.stats = nil
 	clear(img.nodePropTx)
 	clear(img.relPropTx)

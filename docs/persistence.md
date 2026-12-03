@@ -394,7 +394,9 @@ Value encodings:
 
 On disk vs RAM: label and adjacency keys (`0x03`–`0x06`) are always written; `LabelIndexOnDisk` /
 `AdjacencyIndexOnDisk` answer reads from them instead of RAM maps (both also on `tiered.Config`, passed to every shard;
-label since v4.79.0). With the label index on disk, doc-values columns decline and their callers read per node. `PropertyIndexOnDisk` moves property-index
+label since v4.79.0). With the adjacency on disk the relationship-type index (`0x04`) is on disk too: RAM keeps a count
+per type, type reads walk the type's keys in ID order (a streaming scan in pages of 256), so an open shard holds
+nothing per relationship for its types. With the label index on disk, doc-values columns decline and their callers read per node. `PropertyIndexOnDisk` moves property-index
 entries into `0x0A`; `TemporalIndexOnDisk` keeps `0x0B` only as a rebuild accelerator (the index stays resident);
 each is backfilled from current rows once, under its build marker. `RelPropertyIndexOnDiskTypes` moves the listed types' relationship property indexes into `0x0C`.
 Composite node indexes of a label kept on disk move their entries into `0x0C` (COMPDISK). Every other index (vector,
@@ -545,7 +547,7 @@ suppresses the session's image; a read-only open repairs nothing and writes none
 
 - takes the live node and relationship ID sets from the image (EXISTMAP, v4.84.0: trusted only when their sizes
   equal the persisted `node_count` / `rel_count`, else it walks the entity keys) and, with them, the rel-type
-  index (an ID set per type) and the label counts (OPENWALK, v4.87.0); it builds ordinals and the label and
+  index (an ID set per type; with `AdjacencyIndexOnDisk` the count per type) and the label counts (OPENWALK, v4.87.0); it builds ordinals and the label and
   adjacency maps from the index **keys** alone (no value read). With `LabelIndexOnDisk` it walks no label key (an
   index that needs a label's members reads that label's keys), with `AdjacencyIndexOnDisk` no adjacency key, so
   with both a clean open walks no key per entity. An image without these sections walks their keys; an older

@@ -488,3 +488,16 @@ func SetAdjByStartSeekHookForTest(fn func()) (restore func()) {
 	adjByStartIterOptsTestHook = func(badgerv4.IteratorOptions) { fn() }
 	return func() { adjByStartIterOptsTestHook = prev }
 }
+
+// TypeIndexEntriesForTest is the number of relationship IDs the RAM type
+// index holds: its sets and the scans' kept member lists. Not for production
+// use.
+func (bs *Store) TypeIndexEntriesForTest() int {
+	bs.idxMu.RLock()
+	defer bs.idxMu.RUnlock()
+	n := bs.typeOrder.Held()
+	for _, set := range bs.typeIdx {
+		n += set.Len()
+	}
+	return n
+}

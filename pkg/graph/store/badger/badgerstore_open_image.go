@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
@@ -107,10 +108,11 @@ const (
 	imgSecNodePropTx
 	imgSecRelPropTxSpans // built property membership sidecars with spans
 	imgSecNodePropTxSpans
-	imgSecNodeIDs     // the live node IDs, ascending, delta-encoded (EXISTMAP): the open skips the node-key walk
-	imgSecRelIDs      // the live rel IDs, as imgSecNodeIDs
-	imgSecLabelCounts // the live nodes per label token (OPENWALK): with the label index on disk the open skips the label-key walk
-	imgSecRelTypes    // the rel-type index, an ID set per token (OPENWALK): the open skips the rel-type-key walk
+	imgSecNodeIDs       // the live node IDs, ascending, delta-encoded (EXISTMAP): the open skips the node-key walk
+	imgSecRelIDs        // the live rel IDs, as imgSecNodeIDs
+	imgSecLabelCounts   // the live nodes per label token (OPENWALK): with the label index on disk the open skips the label-key walk
+	imgSecRelTypes      // the rel-type index, an ID set per token (OPENWALK): the open skips the rel-type-key walk
+	imgSecRelTypeCounts // the live rels per type token: with the type index on disk the open skips the rel-type-key walk
 )
 
 type imgValueIDs struct {
@@ -160,6 +162,9 @@ type openImage struct {
 	// relTypes is the closing process's rel-type index; nil when the image
 	// has none (written before OPENWALK).
 	relTypes map[uint16]*indexpkg.IDSet
+	// relTypeCounts are the closing process's live rels per type token,
+	// written by a store whose type index is on disk; nil otherwise.
+	relTypeCounts map[uint16]int64
 	// since is the badger version of an image older than the store's newest
 	// commit, 0 for a trusted one; touchedNodes and touchedRels are the
 	// entities a newer key names (a delta open: badgerstore_open_image_delta.go).
@@ -379,8 +384,14 @@ var crc32cTable = crc32.MakeTable(crc32.Castagnoli)
 // appendLabelCounts renders the label counters, ascending by token, without
 // the zero ones (a rebuild creates none for a label without members).
 func (bs *Store) appendLabelCounts() []byte {
+	return appendTokenCounts(&bs.labelCounts)
+}
+
+// appendTokenCounts renders a token's counters, ascending by token, without
+// the zero ones.
+func appendTokenCounts(m *sync.Map) []byte {
 	counts := map[uint16]int64{}
-	bs.labelCounts.Range(func(k, v any) bool {
+	m.Range(func(k, v any) bool {
 		if n := v.(*atomic.Int64).Load(); n > 0 {
 			counts[k.(uint16)] = n
 		}
@@ -421,12 +432,16 @@ func (bs *Store) encodeOpenImageLocked() []byte {
 	section(imgSecNodeIDs, appendIDSet(&bs.nodeIDs))
 	section(imgSecRelIDs, appendIDSet(&bs.relIDs))
 	section(imgSecLabelCounts, bs.appendLabelCounts())
-	relTypes := binary.AppendUvarint(nil, uint64(len(bs.typeIdx)))
-	for _, tok := range slices.Sorted(maps.Keys(bs.typeIdx)) {
-		relTypes = binary.BigEndian.AppendUint16(relTypes, tok)
-		relTypes = append(relTypes, appendIDSet(bs.typeIdx[tok])...)
+	if bs.typeOnDisk() {
+		section(imgSecRelTypeCounts, appendTokenCounts(&bs.typeCounts))
+	} else {
+		relTypes := binary.AppendUvarint(nil, uint64(len(bs.typeIdx)))
+		for _, tok := range slices.Sorted(maps.Keys(bs.typeIdx)) {
+			relTypes = binary.BigEndian.AppendUint16(relTypes, tok)
+			relTypes = append(relTypes, appendIDSet(bs.typeIdx[tok])...)
+		}
+		section(imgSecRelTypes, relTypes)
 	}
-	section(imgSecRelTypes, relTypes)
 	// appendKeyIDs is one value key with its IDs, ascending so the reload's
 	// AddKey fills exact chunks.
 	appendKeyIDs := func(b []byte, vk string, n int, ids iter.Seq[snowflake.ID]) []byte {
@@ -770,6 +785,21 @@ func (r *imgReader) varint() int64 {
 	return v
 }
 
+// tokenCounts reads a count per token (appendTokenCounts).
+func (r *imgReader) tokenCounts(what string) map[uint16]int64 {
+	n := r.count(len(r.b))
+	counts := make(map[uint16]int64, n)
+	for range n {
+		tok := r.u16()
+		v := r.uvarint()
+		if v > math.MaxInt64 {
+			r.fail(what)
+		}
+		counts[tok] = int64(v) // #nosec G115 -- checked above
+	}
+	return counts
+}
+
 // count reads a length that must not exceed limit.
 func (r *imgReader) count(limit int) int {
 	v := r.uvarint()
@@ -1006,16 +1036,9 @@ func decodeOpenImageWith(blob []byte, encoded bool) (*openImage, error) {
 				img.relTypes[tok] = r.idSetOf(encoded)
 			}
 		case imgSecLabelCounts:
-			n := r.count(len(r.b))
-			img.labelCounts = make(map[uint16]int64, n)
-			for range n {
-				tok := r.u16()
-				v := r.uvarint()
-				if v > math.MaxInt64 {
-					r.fail("label count")
-				}
-				img.labelCounts[tok] = int64(v) // #nosec G115 -- checked above
-			}
+			img.labelCounts = r.tokenCounts("label count")
+		case imgSecRelTypeCounts:
+			img.relTypeCounts = r.tokenCounts("type count")
 		default:
 			r.fail("section kind")
 		}

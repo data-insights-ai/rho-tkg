@@ -80,15 +80,15 @@ func (bs *Store) putPendingLocked(op writeOp) {
 }
 
 // listedPrefixEnd returns the length of the prefix key k is listed under in
-// pendingByPrefix, 0 when it is not listed: label, ex-adjacency, history and
-// property keys under all but their 8-byte suffix; by-start entries under
+// pendingByPrefix, 0 when it is not listed: label, type, ex-adjacency, history
+// and property keys under all but their 8-byte suffix; by-start entries under
 // their (tag, node, type) prefix, in key order; entity-index keys under
 // their value prefix (all but their ID and,
 // for a member entry, its transaction time; a time-ordered entry under its
 // value prefix and axis).
 func listedPrefixEnd(k string) int {
 	switch k[0] { // every key of these keyspaces is longer than its suffix
-	case storepkg.KeyHistNode, storepkg.KeyHistRel, storepkg.KeyPropertyIndex, storepkg.KeyLabel, storepkg.KeyExAdj:
+	case storepkg.KeyHistNode, storepkg.KeyHistRel, storepkg.KeyPropertyIndex, storepkg.KeyLabel, storepkg.KeyExAdj, storepkg.KeyRelType:
 		return len(k) - 8
 	case storepkg.KeyEntityIndex:
 		if len(k) > storepkg.EntityIndexHeadLen {

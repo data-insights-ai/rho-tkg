@@ -72,9 +72,12 @@ func (bs *Store) IndexStateDigestForTest() string {
 	for tok, set := range bs.labelIdx {
 		add("label %d %v", tok, digestNodeIDs(set))
 	}
-	for tok := range bs.typeIdx {
-		add("type %d %v", tok, bs.typeIDsLocked(tok))
-	}
+	bs.typeCounts.Range(func(k, v any) bool {
+		if v.(*atomic.Int64).Load() > 0 {
+			add("type %d %v", k, bs.typeIDsLocked(k.(uint16)))
+		}
+		return true
+	})
 	for start, set := range bs.outIdx {
 		for rid, end := range set {
 			add("out %d %d %d", start, rid, end)

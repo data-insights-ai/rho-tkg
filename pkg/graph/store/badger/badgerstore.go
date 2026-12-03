@@ -124,7 +124,9 @@ type Config struct {
 	// incoming snapshots come from the persisted OutKey/InKey keyspaces; typed queries
 	// use an 11-byte prefix. See badgerstore_adjacency_disk.go. The open builds no
 	// adjacency map, not even transiently, and seeds no rel revisions (a rel's
-	// first prefetched write after open re-reads its row under the lock).
+	// first prefetched write after open re-reads its row under the lock). The
+	// relationship-type index then lives on disk too: a count per type in RAM,
+	// the members read from the type keys (badgerstore_type_disk.go).
 	AdjacencyIndexOnDisk bool
 	// AdjacencyByValidStart keeps each live relationship's two legs a second time,
 	// in the order of (direction, node, type, valid start, ID), written in the
@@ -562,7 +564,7 @@ type Store struct {
 	statsDeferred             atomic.Bool                                   // a clean open left planner stats unbuilt: writes skip them, the first stat read builds them from the rows (ensurePlannerStats)
 	historyDelta              bool                                          // store version-history rows as anchor+delta (ADR-0009); reads accept both forms regardless
 	historyAnchorInterval     uint64                                        // anchor spacing for historyDelta (>=1, default 16); baked into the on-disk layout — verified against a persisted marker at open
-	typeIdx                   map[uint16]*indexpkg.IDSet                    // relTypeToken → set(relID), ~9 B per rel (OPENWALK)
+	typeIdx                   map[uint16]*indexpkg.IDSet                    // relTypeToken → set(relID), ~9 B per rel (OPENWALK); empty with the type index on disk (badgerstore_type_disk.go)
 	labelOrder                storepkg.MemberOrder[types.NodeID]            // scan order of labelIdx (addLabelIdxLocked; RAM label mode)
 	typeOrder                 storepkg.MemberOrder[types.RelID]             // scan order of typeIdx (addTypeIdxLocked)
 	outIdx                    map[types.NodeID]map[types.RelID]types.NodeID // startNodeID → relID → endNodeID
@@ -1985,7 +1987,12 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 
 		// Scan reltype index: keyRelType(1B) + token(2B) + relID(8B). Only rows with a
 		// local entity key may populate it; ignore keys that disagree with a decoded row.
-		if img != nil && img.relIDs != nil && img.relTypes != nil {
+		if bs.typeOnDisk() && img != nil && img.relIDs != nil && img.relTypeCounts != nil {
+			// The image holds the counts over the same trusted rel set (OPENWALK).
+			for token, n := range img.relTypeCounts {
+				bs.getOrCreateTypeCounter(token).Store(n)
+			}
+		} else if !bs.typeOnDisk() && img != nil && img.relIDs != nil && img.relTypes != nil {
 			// The image holds the index over the same trusted rel set (OPENWALK).
 			bs.typeIdx = img.relTypes
 		} else {
@@ -2004,6 +2011,9 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 				if img != nil && !img.relTouched(rid) {
 					if local := relEntityIDs.Has(int64(rid)); local {
 						bs.addTypeIdxLocked(token, rid)
+						if bs.typeOnDisk() {
+							bs.getOrCreateTypeCounter(token).Add(1)
+						}
 					}
 					continue
 				}
@@ -2368,10 +2378,11 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 					}
 				} else if err := bs.openReadTally.RefuseUnsupported(); err != nil {
 					return err
-				} else if relIDs := bs.typeIdx[def.RelTypeToken]; relIDs != nil {
+				} else if relIDs, terr := bs.typeIDsTalliedLocked(def.RelTypeToken, nil); terr != nil {
+					return terr
+				} else if len(relIDs) > 0 {
 					build := indexpkg.NewPostingsBuild(def.Elements)
-					for id := range relIDs.All() {
-						relID := types.RelID(id)
+					for _, relID := range relIDs {
 						rawID := relID.SnowflakeID()
 						r, rerr := bs.loadRelFromBadger(txn, rawID)
 						if rerr != nil {
@@ -2802,7 +2813,8 @@ func (bs *Store) addRelationshipIndexesFromRow(info RelDeleteInfo) {
 
 	bs.addTypeIdxLocked(relType, rid)
 	if bs.adjOnDisk {
-		return // adjacency answered from the out/in keys (badgerstore_adjacency_disk.go)
+		bs.getOrCreateTypeCounter(relType).Add(1) // the type index on disk counts the decoded row
+		return                                    // adjacency answered from the out/in keys (badgerstore_adjacency_disk.go)
 	}
 
 	// The out-key lives with the row, the in-key where inKeyHereLocked says
