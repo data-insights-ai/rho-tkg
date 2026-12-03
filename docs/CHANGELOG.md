@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.31] - 2026-12-03
+
 ### Changed
 
 - **The commit clock reads the CPU's counter on linux/amd64 (RHO-1029)** — `Core.now` takes its instant from
