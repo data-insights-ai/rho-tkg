@@ -693,6 +693,6 @@ the clock's share of a writer's CPU profile on an HPET host is at most a tenth o
 
 #### Open points
 
-- ID minting reads the monotonic `mclock.Clock`, which on the fast path drifts from the system clock by the
-  calibration's error (at most 10 ppm where the calibration reaches it, up to 100 ppm accepted) times the
-  process's uptime; IDs carry the time rho routes rows by and derives an untimed row's valid start from.
+- On darwin/arm64 the monotonic `mclock.Clock` that mints IDs runs on the counter's nominal rate and is not
+  corrected against the system clock, so it drifts by the counter's rate error times the process's uptime. On
+  linux/amd64 it follows the kernel's monotonic clock within ε·1 s + w/2 for any uptime (rho-mclock 0.3.0).
