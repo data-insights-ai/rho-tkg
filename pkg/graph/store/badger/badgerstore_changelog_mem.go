@@ -160,25 +160,25 @@ func (bs *Store) memChangeFeedPage(afterLSN uint64, limit int) ([]storecontract.
 }
 
 // writeLogRecords writes records to badger in the change log's format and
-// returns the bytes handed to badger.
-func (bs *Store) writeLogRecords(recs []pendingLogRecord) (int64, error) {
+// counts the bytes handed to badger.
+func (bs *Store) writeLogRecords(recs []pendingLogRecord) error {
 	if bs.dbClosed.Load() {
-		return 0, badgerv4.ErrDBClosed
+		return badgerv4.ErrDBClosed
 	}
 	wb := bs.db.NewWriteBatch()
 	defer wb.Cancel()
 	var n int64
 	for _, r := range recs {
 		if err := wb.SetEntry(badgerv4.NewEntry(storepkg.ChangeLogKey(r.lsn), r.value)); err != nil {
-			return 0, err
+			return err
 		}
 		n += pendingTxnSize(changeLogKeyLen, len(r.value))
 	}
 	if err := wb.Flush(); err != nil {
-		return 0, err
+		return err
 	}
 	bs.committedBytes.Add(n)
-	return n, nil
+	return nil
 }
 
 // spillMemLogLocked writes the oldest records to badger until the log holds at
@@ -198,7 +198,7 @@ func (bs *Store) spillMemLogLocked() error {
 	}
 	spill := append([]pendingLogRecord(nil), live[:n]...)
 	m.mu.Unlock()
-	if _, err := bs.writeLogRecords(spill); err != nil {
+	if err := bs.writeLogRecords(spill); err != nil {
 		return fmt.Errorf("graph: spill change log: %w", err)
 	}
 	m.mu.Lock()
@@ -223,7 +223,7 @@ func (bs *Store) persistMemLogLocked() error {
 	recs := append([]pendingLogRecord(nil), m.recs[m.head:]...)
 	m.mu.Unlock()
 	if len(recs) > 0 {
-		if _, err := bs.writeLogRecords(recs); err != nil {
+		if err := bs.writeLogRecords(recs); err != nil {
 			return fmt.Errorf("graph: persist change log: %w: %w", ErrChangeLogLost, err)
 		}
 		m.mu.Lock()

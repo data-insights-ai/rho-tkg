@@ -523,7 +523,7 @@ func TestChangeLogInMemoryKillInsideThePersist(t *testing.T) {
 	bs.memLog.mu.Lock()
 	recs := append([]pendingLogRecord(nil), bs.memLog.recs[bs.memLog.head:]...)
 	bs.memLog.mu.Unlock()
-	_, err := bs.writeLogRecords(recs)
+	err := bs.writeLogRecords(recs)
 	bs.flushMu.Unlock()
 	if err != nil {
 		t.Fatal(err)
