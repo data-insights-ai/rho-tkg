@@ -564,8 +564,13 @@ func (d *byStartDays) read(rd *byStartRead) error {
 			seek = dayEntryKey(d.prefix, last, math.MaxInt64)
 		}
 	}
-	// ahead reports whether key a comes before key b in the read's order.
-	ahead := func(a, b []byte) bool { return (bytes.Compare(a, b) < 0) != rd.desc }
+	// ahead reports whether key a comes before key b in the read's order; a key is not ahead of itself.
+	ahead := func(a, b []byte) bool {
+		if rd.desc {
+			return bytes.Compare(a, b) > 0
+		}
+		return bytes.Compare(a, b) < 0
+	}
 	// The pending entries are read first, from the read's position on: an
 	// entry leaves them only once the store holds it.
 	pend := idx.pend.dayKeys(d.prefix)

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A descending read of a node's relationships by valid start hands out each one once (RHO-1039)** — on the tiered
+  store, while the node's day entry was pending in the global index and already in its store, the read took the day
+  twice and handed out every relationship of it twice (since 4.107.28); the ascending read was right.
+- **The one-transaction test of the by-start gather has no wall-time bound (RHO-1036)** —
+  `TestGatherReReadsInOneTransactionPerFlush` asserts the transactions it opens; its time relation failed the race
+  run of 4.107.33 on a loaded host.
+
 ## [4.107.33] - 2026-12-03
 
 ### Added

@@ -1266,3 +1266,27 @@ Per point, when it is taken up.
 #### Open points
 
 - None beyond the list above.
+
+### RHO-1040 A by-start read goes on when a page of entries hands out no row
+
+- area: RHO
+- kind: fix
+- provides: CORRECT
+- state: idea
+- release: later
+- owner: -
+- depends: -
+- blocks: -
+- links: RHO-1039 (found while reading for it)
+
+#### Goal
+
+On the tiered store a shard's source of a read by valid start ends when a gather returns no row, also when the
+gather has more entries (`byStartSource.head`, `store/tiered/tieredstore_adjacency_by_start.go`): a page whose
+entries are all passed over (the page of 1 with an entry whose relationship is gone) would end the day's rows early.
+Not shown by a test yet.
+
+#### Test
+
+One test, red first: a node with relationships on one day, the first entry in the read's order passed over by the
+gather, the read hands out the others.

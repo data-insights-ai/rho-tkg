@@ -99,3 +99,4 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-1033 | A row on disk without its day entry is detected, and the global index syncs only for a durable flush | idea | later | - | [rho-write](rho-write.md) |
 | RHO-1034 | The counter clock on darwin/arm64 is corrected, and linux/arm64 reads the counter | parked: waits for a host of each kind to run it on | later | - | [rho-write](rho-write.md) |
 | RHO-1038 | Two open points of the change log in memory | idea | later | - | [rho-write](rho-write.md) |
+| RHO-1040 | A by-start read goes on when a page of entries hands out no row | idea | later | - | [rho-read](rho-read.md) |
