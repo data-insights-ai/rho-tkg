@@ -808,7 +808,7 @@ func (bs *Store) exactErasureChangeLogRetainedLocked() (bool, error) {
 	bs.wbMu.Lock()
 	buffered := len(bs.pendingLog) != 0
 	bs.wbMu.Unlock()
-	if buffered {
+	if buffered || bs.memLogHolds() {
 		return true, nil
 	}
 	retained := false

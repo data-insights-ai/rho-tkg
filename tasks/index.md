@@ -99,3 +99,4 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-1032 | A read inside a transaction does not wait for a flush in flight | building | next | the coordinating session | [rho-write](rho-write.md) |
 | RHO-1033 | A row on disk without its day entry is detected, and the global index syncs only for a durable flush | idea | later | - | [rho-write](rho-write.md) |
 | RHO-1034 | The counter clock on darwin/arm64 is corrected, and linux/arm64 reads the counter | parked: waits for a host of each kind to run it on | later | - | [rho-write](rho-write.md) |
+| RHO-1035 | The change log is kept in memory until the consumer drops it, as an option | review | next | the coordinating session | [rho-write](rho-write.md) |

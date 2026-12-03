@@ -143,6 +143,9 @@ func validateTuningConfig(cfg Config) error {
 	if cfg.BlockCacheSize < 0 {
 		return fmt.Errorf("graph: BlockCacheSize %d must not be negative", cfg.BlockCacheSize)
 	}
+	if cfg.ChangeLogInMemoryBytes < 0 {
+		return fmt.Errorf("graph: ChangeLogInMemoryBytes %d must not be negative", cfg.ChangeLogInMemoryBytes)
+	}
 	if err := ValidateBlockCache(cfg); err != nil {
 		return err
 	}

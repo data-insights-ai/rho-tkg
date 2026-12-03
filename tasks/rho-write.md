@@ -713,3 +713,49 @@ against the system clock, so it drifts by the counter's rate error times the pro
 system clock there. On linux/amd64 both follow the kernel's clocks (rho-mclock 0.3.0). The same correction on
 darwin/arm64, and the counter path on linux/arm64, each built and run on a host of its kind.
 
+### RHO-1035 The change log is kept in memory until the consumer drops it, as an option
+
+- area: RHO
+- kind: perf
+- provides: PERF
+- state: review
+- release: next
+- owner: the coordinating session
+- depends: -
+- blocks: -
+- links: branch `rho-1035`; `TestChangeLogInMemoryEqualsInBadger`, `TestTieredChangeLogInMemoryEqualsInBadger`,
+  `TestChangeLogInMemoryCrashRefusesTheResume`, `TestChangeLogInMemoryBytesToBadger`
+
+#### Goal
+
+A consumer that reads every change record shortly after its commit and drops it behind itself pays for each record
+twice in badger: a `0x09` key in the data's batch and a tombstone at the drop, both through the WAL, the memtable,
+level-0 flushes and compaction. On a production-sized run the change log was 45 % of the bytes rho handed to
+badger, all deleted again. With the option the records stay in memory until dropped. rho/sigma: CPU of badger's
+write, flush and compaction work on a consumer that keeps up (a prototype measured 29 to 38 % less in those parts);
+memory bounded by the option; no change with the option off.
+
+#### Current state
+
+- Built: `badger.Config.ChangeLogInMemory` and `ChangeLogInMemoryBytes` (default 64 MiB), passed by
+  `tiered.Config` to every shard (`badgerstore_changelog_mem.go`). Records join the in-memory log when their flush
+  commits; drops trim it; past the bound the oldest go to `0x09`; a clean close writes the unread ones and the floor
+  and deletes the `changelog_in_memory` marker; an open that finds the marker raises the floor to `last_lsn`.
+  Contract and loss on a crash: `docs/persistence.md` "Change log in memory".
+- Tests: the feeds with and without the option equal through random writes, drops, spills, seals and reopens
+  (badger and tiered); records at a close or past the bound are served once after the reopen, with the option
+  toggled; a crash refuses the resume with `ErrChangesDropped` and keeps the rows; badger's `write_bytes_user` at
+  1,000 and 4,000 writes is 0.50 of the bytes without the option, and a lagging follower holds the same bytes at
+  1,000 and 2,000 writes; writers, a follower, spills and day closes under `-race`. The existing suites of the
+  badger, tiered, replication, core and graph packages pass with the option forced on, except three tests that
+  count `0x09` keys or the feed's iterator.
+- Open: a consumer's run with the option on (its findings equal, the CPU of badger's parts); the bound is per
+  shard, so a tiered store holds at most the bound times its open writable shards.
+
+#### Design
+
+- In `docs/persistence.md` "Change log in memory".
+
+#### Test
+
+- The consumer's run named above, against a run with the option off.

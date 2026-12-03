@@ -253,6 +253,9 @@ func (bs *Store) clearAndReanchorChangeLog() error {
 	if err := wb.Flush(); err != nil {
 		return fmt.Errorf("graph: clear marker flush: %w", err)
 	}
+	bs.memLog.mu.Lock()
+	bs.memLog.clearLocked(lsn)
+	bs.memLog.mu.Unlock()
 	return clearStepFault(4)
 }
 
@@ -452,9 +455,15 @@ func readChangeLogFloor(txn *badgerv4.Txn) (uint64, error) {
 // LastCommittedLSN returns the highest durably-committed change-log LSN, or 0
 // when the log is empty. It reads the durable watermark (committed records
 // only) — a record buffered but not yet flushed is intentionally not counted.
+// With the change log in memory it is the highest LSN the feed holds.
 func (bs *Store) LastCommittedLSN() (uint64, error) {
 	if err := bs.checkOpen(); err != nil {
 		return 0, err
+	}
+	if bs.memLogOn {
+		bs.memLog.mu.Lock()
+		defer bs.memLog.mu.Unlock()
+		return bs.memLog.committed, nil
 	}
 	var lsn uint64
 	err := bs.view(func(txn *badgerv4.Txn) error {
@@ -620,12 +629,22 @@ func (bs *Store) changeFeedPage(afterLSN uint64, limit int) ([]storecontract.Cha
 	if afterLSN == ^uint64(0) {
 		return nil, nil // no LSN can exceed MaxUint64
 	}
+	if bs.memLogOn {
+		return bs.memChangeFeedPage(afterLSN, limit)
+	}
+	return bs.diskChangeFeedPage(afterLSN, limit)
+}
+
+// diskChangeFeedPage reads up to limit records after afterLSN from badger. The
+// floor is the higher of the one the transaction reads and the store's.
+func (bs *Store) diskChangeFeedPage(afterLSN uint64, limit int) ([]storecontract.ChangeRecord, error) {
 	recs := make([]storecontract.ChangeRecord, 0, limit)
 	err := bs.view(func(txn *badgerv4.Txn) error {
 		floor, err := readChangeLogFloor(txn)
 		if err != nil {
 			return err
 		}
+		floor = max(floor, bs.logFloor.Load())
 		if afterLSN < floor {
 			return fmt.Errorf("graph: change feed after LSN %d: %w through LSN %d", afterLSN, storecontract.ErrChangesDropped, floor)
 		}

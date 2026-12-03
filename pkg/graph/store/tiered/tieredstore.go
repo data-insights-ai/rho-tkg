@@ -342,6 +342,15 @@ type Config struct {
 	// (ADR-0005 §2). Off by default (zero overhead). Surfaces
 	// store.ChangeFeedCapability and ChangeLogStatusCapability.
 	ChangeLog bool
+	// ChangeLogInMemory keeps every writable shard's committed change-log
+	// records in memory until a consumer drops them, instead of writing them to
+	// badger (badger.Config.ChangeLogInMemory): a shard's close writes the
+	// records not dropped, a crash loses them and the next open refuses a feed
+	// read across them. Off by default.
+	ChangeLogInMemory bool
+	// ChangeLogInMemoryBytes bounds each writable shard's in-memory change log
+	// (badger.Config.ChangeLogInMemoryBytes); 0 means 64 MiB.
+	ChangeLogInMemoryBytes int64
 	// SyncWrites gives every writable shard (reference, archive, hot, warm,
 	// lazy cold, rotation-created) badger.Config.SyncWrites: each mutation is
 	// flushed and fsynced before it returns (strict power-loss durability).
@@ -636,6 +645,10 @@ type Store struct {
 	// total commit order across shards. See tieredstore_changelog.go.
 	logEnabled     bool
 	changeLogAlloc *changeLogAllocator
+	// logInMemory and logInMemoryBytes are Config.ChangeLogInMemory and
+	// Config.ChangeLogInMemoryBytes, passed to every shard.
+	logInMemory      bool
+	logInMemoryBytes int64
 	// logDropMu serializes the drops of a read change-log prefix (DropChangesThrough).
 	logDropMu sync.Mutex
 
@@ -920,6 +933,8 @@ func New(cfg Config) (*Store, error) {
 		hfIdxBuckets:          make(map[uint16]time.Duration),
 		vectorIndexes:         make(map[indexpkg.VectorIndexKey]*indexpkg.VectorIndex),
 		logEnabled:            cfg.ChangeLog,
+		logInMemory:           cfg.ChangeLogInMemory,
+		logInMemoryBytes:      cfg.ChangeLogInMemoryBytes,
 		nodeCreateLocks:       lockspkg.NewManager(),
 		relCreateLocks:        lockspkg.NewManager(),
 	}
@@ -2375,6 +2390,7 @@ func (ts *Store) badgerCfg(name string, readOnly bool) BadgerStoreConfig {
 	// shard after each log-bearing flush (the reference shard writes its own
 	// watermark directly — see changeLogAllocator.persistWatermark). ReadOnly
 	// (warm/cold) shards never produce records but still Observe their watermark.
+	cfg.ChangeLogInMemory, cfg.ChangeLogInMemoryBytes = ts.logInMemory, ts.logInMemoryBytes
 	if ts.changeLogAlloc != nil && !ts.changeLogAlloc.isPoisoned() {
 		cfg.ChangeLog = true
 		cfg.ChangeLogSeqSource = ts.changeLogAlloc

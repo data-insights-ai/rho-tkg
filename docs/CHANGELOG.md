@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **The change log can be kept in memory until it is dropped (RHO-1035)** — `ChangeLogInMemory` on badger and tiered
+  (off by default, bound `ChangeLogInMemoryBytes`) keeps records out of badger: about half its bytes with a follower
+  that keeps up; a close writes unread records, a crash raises the floor over them (`ErrChangesDropped`).
+
 ## [4.107.32] - 2026-12-03
 
 ### Changed

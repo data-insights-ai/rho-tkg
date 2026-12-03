@@ -522,7 +522,9 @@ a crash. `ChangeFeed` / `ExportSince` read it. A consumer drops what it has read
 `Replication().DropChangesThrough` (memory, badger, tiered): the log then holds the unread part; badger and tiered
 keep a durable floor (tiered: the reference shard's) and delete the records by key, and a tiered day shard that seals
 after the consumer passed it drops its whole log keyspace, as do at a close the reference shard and every open
-writable day whose records all lie at or below the floor; sharded keeps its whole log.
+writable day whose records all lie at or below the floor; sharded keeps its whole log. With `ChangeLogInMemory`
+(badger, tiered) the records stay in memory until dropped, bounded, and reach badger only at a close or a spill; a
+crash loses the unread ones and the next open raises the floor over them (persistence.md, RHO-1035).
 
 **Replication.** A replica tails the primary's feed through `ApplyChange` / `ApplyChanges`, which reproduce the
 primary's rows byte for byte (never re-minting IDs or re-stamping metadata), verify every hash, flush, and only then

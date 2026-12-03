@@ -4,6 +4,7 @@
 package badger
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -397,6 +398,15 @@ type Config struct {
 	// tiered store) draw LSNs from one sequence. Ignored when ChangeLog is off or in
 	// ReadOnly mode. See badgerstore_changelog.go.
 	ChangeLogSeqSource ChangeLogSeqSource
+	// ChangeLogInMemory keeps committed change-log records in memory until a
+	// consumer drops them (DropChangesThrough) instead of writing them to badger.
+	// A close writes the records not dropped; a crash loses them and the next
+	// open raises the floor over them. Ignored when ChangeLog is off or in
+	// ReadOnly mode. See badgerstore_changelog_mem.go.
+	ChangeLogInMemory bool
+	// ChangeLogInMemoryBytes bounds the in-memory change log; past it the
+	// oldest records go to badger. 0 means DefaultChangeLogInMemoryBytes.
+	ChangeLogInMemoryBytes int64
 	// SharedMutationEpochs, when non-nil, is advanced together with this store's node
 	// and relationship mutation epochs, so an owner of several stores keeps store-wide
 	// epochs that move on every shard write, open or closed.
@@ -1153,6 +1163,13 @@ type Store struct {
 	// is set once a drop in this open deleted from the log's start (flushMu).
 	logFloor atomic.Uint64
 	logSwept bool
+	// memLogOn (Config.ChangeLogInMemory) keeps committed records in memLog,
+	// bounded by memLogMax bytes; memLogMarked says this open wrote the
+	// in-memory marker (flushMu).
+	memLogOn     bool
+	memLogMax    int64
+	memLog       memLog
+	memLogMarked bool
 	// onChangeLogFlush (Config.OnChangeLogFlush) persists the store-global
 	// allocator watermark after a log-bearing flush commits. nil = standalone.
 	onChangeLogFlush func() error
@@ -1406,6 +1423,8 @@ func New(cfg Config) (*Store, error) {
 		syncWrites:              cfg.SyncWrites && !cfg.ReadOnly,
 		logConfigured:           cfg.ChangeLog && !cfg.ReadOnly,
 		logSeqSource:            cfg.ChangeLogSeqSource,
+		memLogOn:                cfg.ChangeLogInMemory && !cfg.ReadOnly,
+		memLogMax:               cmp.Or(cfg.ChangeLogInMemoryBytes, DefaultChangeLogInMemoryBytes),
 		sharedEpochs:            cfg.SharedMutationEpochs,
 		ords:                    newOrdinals(cfg),
 		onChangeLogFlush:        cfg.OnChangeLogFlush,
@@ -1578,6 +1597,10 @@ func New(cfg Config) (*Store, error) {
 	}
 
 	if err := bs.loadUniqueOwnerMarks(); err != nil {
+		_ = db.Close() // best-effort cleanup
+		return nil, err
+	}
+	if err := bs.openMemLog(); err != nil {
 		_ = db.Close() // best-effort cleanup
 		return nil, err
 	}
@@ -2982,6 +3005,10 @@ func (bs *Store) Clear() (err error) {
 	// pre-Clear history keys as phantom IDs.
 	bs.dropFlushingLocked()
 	bs.wbMu.Unlock()
+	bs.memLog.mu.Lock()
+	bs.memLog.clearLocked(bs.memLog.diskHigh)
+	bs.memLog.mu.Unlock()
+	bs.memLogMarked = false // the wipe deletes the marker with the metadata
 
 	bs.resetUniqueOwner() // its keyspace was dropped with the data (UNIQUELOOK)
 
@@ -3062,6 +3089,10 @@ func (bs *Store) Close() error {
 		// passed checkWritable before closing waits here, then finds the DB closed, so it
 		// cannot commit between the image's encode and its header (badgerstore_open_image.go).
 		bs.flushMu.Lock()
+		if pe := bs.persistMemLogLocked(); pe != nil {
+			e = errors.Join(e, pe)
+			err = e
+		}
 		if e == nil {
 			bs.persistOpenImageLocked() // the next open reads keys + this image, not every row
 		}
