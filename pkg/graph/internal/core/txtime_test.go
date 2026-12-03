@@ -182,6 +182,28 @@ func TestTxStampsRiseWithTheSystemClock(t *testing.T) {
 	}
 }
 
+// A pin a caller takes from the system clock passes when the commit clock reads behind it, no later write is stamped
+// at or below it, and a pin ahead of the system clock is still refused.
+func TestAPinFromTheSystemClockIsNotTooNew(t *testing.T) {
+	t.Parallel()
+	g := newTxTimeGraph(t)
+	g.SetClockForTest(t, func() time.Time { return time.Now().Add(-5 * time.Millisecond) })
+	pin := types.Instant(time.Now().UnixMilli())
+	if err := g.checkPinNotTooNew(pin); err != nil {
+		t.Fatalf("a pin at the system clock's now: %v", err)
+	}
+	n, err := g.Nodes.Add(context.Background(), []string{"A"}, nil)
+	if err != nil {
+		t.Fatalf("AddNode: %v", err)
+	}
+	if tx := txFromStamp(t, n.Temporal()); tx <= pin {
+		t.Fatalf("a write after the pinned read is stamped %d, not above the pin %d", tx, pin)
+	}
+	if err := g.checkPinNotTooNew(types.Instant(time.Now().Add(time.Second).UnixMilli())); !errors.Is(err, ErrTxPinTooNew) {
+		t.Fatalf("a pin a second ahead of the system clock: %v, want ErrTxPinTooNew", err)
+	}
+}
+
 func TestRelTxTimeMonotonicWhenClockRepeats(t *testing.T) {
 	t.Parallel()
 	g := newTxTimeGraph(t)

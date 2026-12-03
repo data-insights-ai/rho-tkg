@@ -688,7 +688,9 @@ with 32 goroutines or when one thread reads on every core in turn, the forced fa
 readings, and `Wall` follows a step of its reference at the next re-reading. In rho:
 `TestTxStampsRiseWithTheSystemClock` (`internal/core/txtime_test.go`): under the default clock the instants of
 consecutive mutations rise and lie within the system clock's reads around them; the floor across a repeated or
-stepped clock stays with `TestTxTimeMonotonicWhenClockRepeats`. As a relation, not a count:
+stepped clock stays with `TestTxTimeMonotonicWhenClockRepeats`. A pin a caller takes from the system clock passes
+although the commit clock may read up to a millisecond behind it, and no later write is stamped at or below it
+(`TestAPinFromTheSystemClockIsNotTooNew`). As a relation, not a count:
 the clock's share of a writer's CPU profile on an HPET host is at most a tenth of today's (to be measured there).
 
 #### Open points

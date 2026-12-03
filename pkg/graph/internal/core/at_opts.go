@@ -127,12 +127,17 @@ func (t *TempOps) RelsAtOptsByIDs(ids []types.RelID, opts storepkg.QueryOpts) ([
 	return c.relsAtTxByIDs(ids, validAt, txAt)
 }
 
-// checkPinNotTooNew refuses a transaction-time pin above the commit clock
-// (ErrTxPinTooNew), the batched doors' rule; 0 (no pin) and pins at or below
-// 0 pass.
+// checkPinNotTooNew refuses a transaction-time pin above the commit clock and the system clock
+// (ErrTxPinTooNew), the batched doors' rule; 0 (no pin) and pins at or below 0 pass. A pin the system
+// clock allows above the commit clock raises the clock's floor to it, so no later write is stamped at or below it.
 func (c *Core) checkPinNotTooNew(pin types.Instant) error {
-	if now := c.peekNow(); pin > now {
-		return fmt.Errorf("%w: pin %d, commit clock %d", ErrTxPinTooNew, pin, now)
+	now := c.peekNow()
+	if pin <= now {
+		return nil
 	}
-	return nil
+	if wall := nowInstant(); pin > wall {
+		return fmt.Errorf("%w: pin %d, commit clock %d", ErrTxPinTooNew, pin, max(now, wall))
+	}
+	_, err := c.advanceClockFloor(pin)
+	return err
 }
