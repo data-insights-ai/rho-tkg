@@ -647,7 +647,8 @@ The commit flushed so that the unit's records were in the feed on return, but ev
 
 #### What was built
 
-- `store.FeedFlushCapability` is `MintedLSN()`: the highest LSN minted, without a flush (tiered, sharded).
+- `store.MintedLSNCapability` is `MintedLSN()`: the highest LSN minted, without a flush (tiered, sharded).
+  `store.FeedFlushCapability` stays as it was and has no caller in rho now; it goes at the next minor release.
 - `Core.flushUnitLocked` returns that head for such a store and does not flush; plain badger and memory flush as
   before; `DurableCommit` still flushes durably after the commit.
 - Promise: every feed read after a unit holds its records up to its `CommittedLSN`. A process kill can lose a

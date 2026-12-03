@@ -82,7 +82,10 @@ func (s *Store) LastCommittedLSN() (uint64, error) {
 	return w, nil
 }
 
-// MintedLSN returns the highest LSN minted so far without a flush (store.FeedFlushCapability).
+// LastCommittedLSNFlushes declares that LastCommittedLSN flushes the store (store.FeedFlushCapability).
+func (s *Store) LastCommittedLSNFlushes() {}
+
+// MintedLSN returns the highest LSN minted so far without a flush (store.MintedLSNCapability).
 func (s *Store) MintedLSN() (uint64, error) {
 	if err := s.checkOpen(); err != nil {
 		return 0, err
