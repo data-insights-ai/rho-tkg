@@ -1,5 +1,5 @@
-github.com/bds421/rho-mclock v0.2.1 h1:wX+iw1hdrwXqqTrgwK/Vgp5xJRjFVrC3m08ngkj2kbs=
-github.com/bds421/rho-mclock v0.2.1/go.mod h1:3fqGktCVyUwDfvatRY2+KPB6k5sVSpHQZrJOrZgSZrU=
+github.com/bds421/rho-mclock v0.3.0 h1:q7MoFTjPddDtd0m4B7Ylqy63NP3tL9W7DGrj32CYgU0=
+github.com/bds421/rho-mclock v0.3.0/go.mod h1:3fqGktCVyUwDfvatRY2+KPB6k5sVSpHQZrJOrZgSZrU=
 github.com/bds421/rho-snowflake-2026 v1.3.2 h1:YK2TKK1WDnmi+YLlKZdgYSbn35t5zrMreC2st/Npcr8=
 github.com/bds421/rho-snowflake-2026 v1.3.2/go.mod h1:zqW6kOzPlVSWtOwvFnsniJyUQBS88YBM6Ew3HsHGhd4=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=

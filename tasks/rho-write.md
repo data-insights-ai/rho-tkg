@@ -652,8 +652,7 @@ clock mint at that instant, each relationship ID above the one before.
 - state: review
 - release: next
 - owner: the coordinating session
-- depends: rho-mclock 0.3.0 released (its Linux fast path and `Wall`); until then this branch builds only against a
-  local rho-mclock through `go.dev.mod`
+- depends: rho-mclock v0.3.0 (its Linux fast path and `Wall`), released; `go.mod` requires it
 - blocks: -
 - links: RHO-1012 (the clock new IDs are minted at); branch `rho-1029`; rho-mclock branch `linux-fast-path`
 

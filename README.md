@@ -265,7 +265,7 @@ Every license is one of Apache-2.0, BSD-2-Clause, BSD-3-Clause, MIT, ISC (ISC: p
 
 | Module | Version | License |
 |--------|---------|---------|
-| github.com/bds421/rho-mclock | v0.2.1 | Apache-2.0 |
+| github.com/bds421/rho-mclock | v0.3.0 | Apache-2.0 |
 | github.com/bds421/rho-snowflake-2026 | v1.3.2 | Apache-2.0 |
 | github.com/cespare/xxhash/v2 | v2.3.0 | MIT |
 | github.com/davecgh/go-spew | v1.1.1 | ISC |
