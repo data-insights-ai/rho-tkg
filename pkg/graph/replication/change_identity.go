@@ -8,6 +8,7 @@ import (
 	snowflake "github.com/bds421/rho-snowflake-2026"
 	storeutil "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/storeutil"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
 // EntityKind identifies whether a change-log record concerns a node or a
@@ -163,14 +164,58 @@ func (a *API) ChangeIdentity(rec store.ChangeRecord) (EntityKind, snowflake.ID, 
 	if err != nil || token == noType {
 		return kind, id, "", err
 	}
-	if token <= 0 || token > math.MaxUint16 {
-		return EntityKindUnknown, 0, "", fmt.Errorf("%w: relationship %d has type token %d", store.ErrCorruptWire, id, token)
-	}
-	typ, err := ops.RelTypeName(uint16(token))
+	typ, err := relTypeName(ops, id, token)
 	if err != nil {
 		return EntityKindUnknown, 0, "", err
 	}
 	return kind, id, typ, nil
+}
+
+// relTypeName resolves relationship id's type token in the graph's registry.
+func relTypeName(ops Ops, id snowflake.ID, token int) (string, error) {
+	if token <= 0 || token > math.MaxUint16 {
+		return "", fmt.Errorf("%w: relationship %d has type token %d", store.ErrCorruptWire, id, token)
+	}
+	return ops.RelTypeName(uint16(token))
+}
+
+// ChangeRelationship returns the ID, the type name and the relationship a
+// relationship put record holds (ChangeRelPut: a create, a replace or an
+// in-place update; ChangeForeignIncoming), from one decode of the record. The
+// relationship is the row the write stored, built as a fetch builds it: a
+// Rels().Get right after the write gives the same ends, type, valid interval,
+// properties, version and transaction stamps; a later write to it is not in
+// it. want, given the type name, says whether the row is built; nil builds
+// every row. Without the row nothing beyond ChangeIdentity's decode is spent.
+//
+// Any other record holds no relationship's current row and gives (0, "", nil,
+// nil): a delete or a retract, a history row, a node or a control record.
+// Errors as ChangeIdentity.
+func (a *API) ChangeRelationship(rec store.ChangeRecord, want func(typ string) bool) (types.RelID, string, *types.Relationship, error) {
+	if rec.Tag != store.ChangeRelPut && rec.Tag != store.ChangeForeignIncoming {
+		return 0, "", nil, nil
+	}
+	ops, err := a.ready()
+	if err != nil {
+		return 0, "", nil, err
+	}
+	b, err := storeutil.DecodeRelPut(rec.Payload)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	id := snowflake.ID(b.Wire.ID)
+	typ, err := relTypeName(ops, id, b.Wire.RelType)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	if want != nil && !want(typ) {
+		return types.RelID(id), typ, nil, nil
+	}
+	r, err := storeutil.WireToRelChecked(b.Wire)
+	if err != nil {
+		return 0, "", nil, fmt.Errorf("%w: relationship %d: %w", store.ErrCorruptWire, id, err)
+	}
+	return types.RelID(id), typ, r, nil
 }
 
 // noType is decodeChangeIdentity's token for a record that carries no relationship type.
