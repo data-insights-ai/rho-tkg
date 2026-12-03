@@ -342,6 +342,15 @@ type Config struct {
 	// (ADR-0005 §2). Off by default (zero overhead). Surfaces
 	// store.ChangeFeedCapability and ChangeLogStatusCapability.
 	ChangeLog bool
+	// ChangeLogInMemory keeps every writable shard's committed change-log
+	// records in memory until a consumer drops them, instead of writing them to
+	// badger (badger.Config.ChangeLogInMemory): a shard's close writes the
+	// records not dropped, a crash loses them and the next open refuses a feed
+	// read across them. Off by default.
+	ChangeLogInMemory bool
+	// ChangeLogInMemoryBytes bounds each writable shard's in-memory change log
+	// (badger.Config.ChangeLogInMemoryBytes); 0 means 64 MiB.
+	ChangeLogInMemoryBytes int64
 	// SyncWrites gives every writable shard (reference, archive, hot, warm,
 	// lazy cold, rotation-created) badger.Config.SyncWrites: each mutation is
 	// flushed and fsynced before it returns (strict power-loss durability).
@@ -636,6 +645,17 @@ type Store struct {
 	// total commit order across shards. See tieredstore_changelog.go.
 	logEnabled     bool
 	changeLogAlloc *changeLogAllocator
+	// logInMemory and logInMemoryBytes are Config.ChangeLogInMemory and
+	// Config.ChangeLogInMemoryBytes, passed to every shard.
+	logInMemory      bool
+	logInMemoryBytes int64
+	// logLostFloor is the highest LSN through which a shard reported change-log
+	// records lost (badger.ErrChangeLogLost); the store's floor is at least it.
+	// logMarkMu guards logMarked: the reference shard holds the store's
+	// in-memory marker (tieredstore_changelog_mem.go).
+	logLostFloor atomic.Uint64
+	logMarkMu    sync.Mutex
+	logMarked    bool
 	// logDropMu serializes the drops of a read change-log prefix (DropChangesThrough).
 	logDropMu sync.Mutex
 
@@ -920,6 +940,8 @@ func New(cfg Config) (*Store, error) {
 		hfIdxBuckets:          make(map[uint16]time.Duration),
 		vectorIndexes:         make(map[indexpkg.VectorIndexKey]*indexpkg.VectorIndex),
 		logEnabled:            cfg.ChangeLog,
+		logInMemory:           cfg.ChangeLogInMemory,
+		logInMemoryBytes:      cfg.ChangeLogInMemoryBytes,
 		nodeCreateLocks:       lockspkg.NewManager(),
 		relCreateLocks:        lockspkg.NewManager(),
 	}
@@ -1372,6 +1394,10 @@ func New(cfg Config) (*Store, error) {
 		_ = ts.Close()
 		return nil, err
 	}
+	if err := ts.raiseFloorAfterLostLog(); err != nil {
+		_ = ts.Close()
+		return nil, err
+	}
 	if cfg.ReadOnly {
 		// No recovery, handle sweep or idle close: they write.
 		ts.openStats.Demoted, ts.openStats.Promoted = demotedAtOpen, promotedAtOpen
@@ -1747,6 +1773,9 @@ func (ts *Store) Close() error {
 				closeErr = errors.Join(closeErr, fmt.Errorf("graph: save exact valid-time leases on close: %w", err))
 			}
 			ts.dropReadLog("reference", ts.refShard)
+			if closeErr == nil {
+				closeErr = ts.clearLogInMemoryMark()
+			}
 			if err := ts.refShard.Close(); err != nil {
 				closeErr = errors.Join(closeErr, fmt.Errorf("graph: close ref shard: %w", err))
 			}
@@ -2375,6 +2404,8 @@ func (ts *Store) badgerCfg(name string, readOnly bool) BadgerStoreConfig {
 	// shard after each log-bearing flush (the reference shard writes its own
 	// watermark directly — see changeLogAllocator.persistWatermark). ReadOnly
 	// (warm/cold) shards never produce records but still Observe their watermark.
+	cfg.ChangeLogInMemory, cfg.ChangeLogInMemoryBytes = ts.logInMemory, ts.logInMemoryBytes
+	cfg.OnChangeLogInMemory, cfg.OnChangeLogLost = ts.markLogInMemory, ts.noteLogLost
 	if ts.changeLogAlloc != nil && !ts.changeLogAlloc.isPoisoned() {
 		cfg.ChangeLog = true
 		cfg.ChangeLogSeqSource = ts.changeLogAlloc

@@ -400,6 +400,10 @@ var LastLSNKey = MetaKey("last_lsn")
 // big-endian uint64: the log holds no record a read may return at or below it.
 var ChangeLogFloorKey = MetaKey("changelog_floor")
 
+// ChangeLogInMemoryKey marks a store whose open held change-log records in
+// memory; a clean close deletes it, so an open that finds it raises the floor.
+var ChangeLogInMemoryKey = MetaKey("changelog_in_memory")
+
 // FlushStageMarkerKey marks a committed staged flush: 8B staging sequence +
 // 8B entry count. Present only between a staged flush's commit and its apply.
 var FlushStageMarkerKey = MetaKey("flush_stage")

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.33] - 2026-12-03
+
+### Added
+
+- **The change log can be kept in memory until it is dropped (RHO-1035)** — `ChangeLogInMemory` on badger and tiered
+  (off by default, bound `ChangeLogInMemoryBytes`) keeps records out of badger: about half its bytes with a follower
+  that keeps up; a close writes unread records, a crash raises the floor over them (`ErrChangesDropped`).
+
 ### Fixed
 
 - **The shard memory test follows the compact ID set (RHO-1031)** — `TestShardMemoryIsAccounted` asked for at least 8 B a

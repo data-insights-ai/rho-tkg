@@ -54,6 +54,36 @@ func (bs *Store) DropChangeLogThrough(lsn uint64) error {
 	if lsn <= floor && bs.logSwept {
 		return nil
 	}
+	if bs.memLogOn {
+		return bs.dropMemLogThroughLocked(floor, lsn)
+	}
+	return bs.dropDiskLogThroughLocked(floor, lsn)
+}
+
+// dropMemLogThroughLocked drops the records at or below lsn from memory; only
+// records in badger, from an earlier open or a spill, are deleted there.
+// Caller holds flushMu.
+func (bs *Store) dropMemLogThroughLocked(floor, lsn uint64) error {
+	bs.memLog.mu.Lock()
+	onDisk := bs.memLog.diskHigh > floor
+	bs.memLog.mu.Unlock()
+	if onDisk || !bs.logSwept {
+		if err := bs.dropDiskLogThroughLocked(floor, lsn); err != nil {
+			return err
+		}
+	}
+	bs.memLog.mu.Lock()
+	bs.memLog.dropThroughLocked(lsn)
+	bs.logFloor.Store(max(floor, lsn))
+	bs.memLog.gen++
+	bs.memLog.mu.Unlock()
+	bs.logSwept = true
+	return nil
+}
+
+// dropDiskLogThroughLocked deletes the records in badger at or below lsn and
+// raises the floor. Caller holds flushMu.
+func (bs *Store) dropDiskLogThroughLocked(floor, lsn uint64) error {
 	from := floor + 1
 	if !bs.logSwept {
 		from = 0
@@ -91,7 +121,10 @@ func (bs *Store) DropChangeLogThrough(lsn uint64) error {
 	if err := wb.Flush(); err != nil {
 		return fmt.Errorf("graph: drop changes: %w", err)
 	}
+	bs.memLog.mu.Lock()
 	bs.logFloor.Store(floor)
+	bs.memLog.gen++
+	bs.memLog.mu.Unlock()
 	bs.logSwept = true
 	return nil
 }
@@ -122,7 +155,11 @@ func (bs *Store) DropChangeLogAtOrBelow(floor uint64) (bool, error) {
 	}); err != nil {
 		return false, fmt.Errorf("graph: drop change log: floor: %w", err)
 	}
+	bs.memLog.mu.Lock()
+	bs.memLog.dropThroughLocked(floor)
 	bs.logFloor.Store(floor)
+	bs.memLog.gen++
+	bs.memLog.mu.Unlock()
 	if err := bs.db.DropPrefix(storepkg.ChangeLogPrefix()); err != nil {
 		return false, fmt.Errorf("graph: drop change log: %w", err)
 	}

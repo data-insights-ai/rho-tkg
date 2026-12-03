@@ -120,7 +120,9 @@ func (bs *Store) dropFlushingLocked() {
 // Caller holds wbMu.
 func (bs *Store) appendLogLocked(lsn uint64, value []byte) {
 	bs.pendingLog = append(bs.pendingLog, pendingLogRecord{lsn: lsn, value: value})
-	bs.pendingBytes += pendingTxnSize(changeLogKeyLen, len(value))
+	if !bs.memLogOn {
+		bs.pendingBytes += pendingTxnSize(changeLogKeyLen, len(value))
+	}
 }
 
 // changeLogKeyLen is the length of a change-log record's key.
@@ -410,6 +412,14 @@ func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
 		}
 	}
 
+	// Step 1.58: the owner learns that this open keeps records in memory only.
+	if bs.memLogOn && !bs.memLogMarked && len(logs) > 0 && bs.onMemLog != nil {
+		if err := bs.onMemLog(); err != nil {
+			requeue()
+			return fmt.Errorf("graph: mark the change log in memory: %w", err)
+		}
+	}
+
 	// Step 1.6: the commit floor (badgerstore_commit_floor.go) covers every
 	// row stamp in this batch before any row can be durable: through the
 	// owner's hook ahead of the batch, else as the batch's first entry.
@@ -454,7 +464,9 @@ func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
 		sort.Slice(logs, func(i, j int) bool { return logs[i].lsn < logs[j].lsn })
 		var maxLSN uint64
 		for _, r := range logs {
-			entries = append(entries, flushEntry{key: storepkg.ChangeLogKey(r.lsn), value: r.value})
+			if !bs.memLogOn {
+				entries = append(entries, flushEntry{key: storepkg.ChangeLogKey(r.lsn), value: r.value})
+			}
 			if r.lsn > maxLSN {
 				maxLSN = r.lsn
 			}
@@ -462,6 +474,9 @@ func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
 		lsnBuf := make([]byte, 8)
 		binary.BigEndian.PutUint64(lsnBuf, maxLSN)
 		entries = append(entries, flushEntry{key: storepkg.LastLSNKey, value: lsnBuf})
+		if bs.memLogOn && !bs.memLogMarked {
+			entries = append(entries, memLogMarkerEntry(logs[0].lsn))
+		}
 	}
 	// Guard against blocking forever: a Badger v4 commit hangs when called
 	// after db.Close() (WaitForMark blocks on a stopped oracle).
@@ -487,6 +502,10 @@ func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
 	if floorInBatch {
 		bs.commitFloor.Store(floor)
 		bs.commitFloorDurable = floor
+	}
+	if bs.memLogOn && len(logs) > 0 {
+		bs.memLogMarked = true
+		bs.memLog.add(logs)
 	}
 	bs.committedBytes.Add(flushBytes)
 	if bs.syncWrites {
@@ -535,6 +554,13 @@ func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
 			bs.logger.Warningf("graph: persist change-log watermark: %v", err)
 		}
 	}
+	// The rows are committed: a failed spill keeps the records in memory for the
+	// next flush and is logged, not handed to the writer.
+	if bs.memLogOn {
+		if err := bs.spillMemLogLocked(); err != nil && bs.logger != nil {
+			bs.logger.Warningf("%v", err)
+		}
+	}
 
 	return nil
 }
@@ -550,7 +576,9 @@ func (bs *Store) requeueLog(failed []pendingLogRecord) {
 	bs.wbMu.Lock()
 	bs.pendingLog = append(failed, bs.pendingLog...)
 	for _, r := range failed {
-		bs.pendingBytes += pendingTxnSize(changeLogKeyLen, len(r.value))
+		if !bs.memLogOn {
+			bs.pendingBytes += pendingTxnSize(changeLogKeyLen, len(r.value))
+		}
 	}
 	bs.wbMu.Unlock()
 }

@@ -713,3 +713,25 @@ against the system clock, so it drifts by the counter's rate error times the pro
 system clock there. On linux/amd64 both follow the kernel's clocks (rho-mclock 0.3.0). The same correction on
 darwin/arm64, and the counter path on linux/arm64, each built and run on a host of its kind.
 
+### RHO-1038 Two open points of the change log in memory
+
+- area: RHO
+- kind: fix
+- provides: CORRECT
+- state: idea
+- release: later
+- owner: -
+- depends: -
+- blocks: -
+- links: RHO-1035 (released in 4.107.33: `ChangeLogInMemory`)
+
+#### Goal
+
+1. Records whose write fails at a shard's close are lost while the process lives: the store's floor rises over
+   them and a resume below it is refused (`ErrChangesDropped`), but they are not kept for a retry, because every
+   tiered close path detaches the handle whatever its error.
+2. Not proven, from the review: the reference shard's first log-bearing flush of an open could land between the
+   clean close's clear of the store marker and the reference shard's close; `markLogInMemory` would then write the
+   marker again (it checks only `ref.Closing()`, `store/tiered/tieredstore_changelog_mem.go:20-23`), and the next
+   open would refuse a cursor although nothing was lost.
+
