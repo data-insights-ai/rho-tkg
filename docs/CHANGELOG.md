@@ -14,10 +14,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (off by default, bound `ChangeLogInMemoryBytes`) keeps records out of badger: about half its bytes with a follower
   that keeps up; a close writes unread records, a crash raises the floor over them (`ErrChangesDropped`).
 
+### Changed
+
+- **A writer's reads do not wait for the background flush (RHO-1032)** — `GetNode`, the node prefetch and integrity
+  hash, the by-start gather, `UniqueOwner` and the by-start day read use the committed view a flush or an index
+  batch installs, instead of a new transaction that waits for every commit in flight.
+
 ### Fixed
 
+- **A read of a node's relationships by valid start keeps an edge a flush commits beside it (RHO-1036)** — an
+  edge new or moved in the write buffer, whose row a flush committed and the cache evicted, was dropped; rows now
+  come from a transaction opened after the cache's last flush, and a live edge without its row is `ErrCorruptWire`.
 - **The shard memory test follows the compact ID set (RHO-1031)** — `TestShardMemoryIsAccounted` asked for at least 8 B a
   node and 16 B a relationship in the ID sets; it now asks for 1 to 8 and 2 to 16. It was red in the slow tier of 4.107.32.
+
 
 ## [4.107.32] - 2026-12-03
 

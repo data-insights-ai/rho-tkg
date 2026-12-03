@@ -53,7 +53,7 @@ func TestLiveRowMissingIsCorruption(t *testing.T) {
 	if err := bs.DeleteNode(gone); err != nil {
 		t.Fatal(err)
 	}
-	if err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	if err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		if err := txn.Delete(storepkg.NodeKey(base.SnowflakeID())); err != nil {
 			return err
 		}

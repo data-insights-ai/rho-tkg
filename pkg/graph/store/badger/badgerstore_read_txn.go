@@ -28,6 +28,24 @@ func (bs *Store) view(fn func(txn *badgerv4.Txn) error) (err error) {
 	return bs.db.View(fn)
 }
 
+// viewCommitted runs fn on the store's committed view when it is current, else in a new read transaction. The view
+// holds every commit whose rows left the write buffer, so a read that takes the buffer and the entity cache first
+// sees what a new transaction shows, without waiting for a commit in flight.
+func (bs *Store) viewCommitted(fn func(txn *badgerv4.Txn) error) (err error) {
+	bs.wbMu.Lock()
+	v := bs.asOfSnap.view
+	if v == nil || bs.asOfSnap.gen != bs.commitGen.Load() || bs.rawWrites.Load() {
+		bs.wbMu.Unlock()
+		return bs.view(fn)
+	}
+	v.refs.Add(1)
+	bs.wbMu.Unlock()
+	pin := bs.vlogReaders.enter() // before the first Get on the view, as pinAsOfView
+	defer bs.unpinAsOfView(v, pin)
+	defer recoverBadgerPanic(&err)
+	return fn(v.txn)
+}
+
 // recoverBadgerPanic turns a panic out of badger into ErrCorruptWire. badger
 // parses a table block's trailer before it verifies the block's checksum
 // (table/table.go:575-604), so a damaged trailer panics the reader even under

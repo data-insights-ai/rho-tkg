@@ -132,7 +132,7 @@ func (bs *Store) GetNode(nid types.NodeID) (*types.Node, error) {
 	var n *types.Node
 	// Read before the snapshot opens — see LoadCleanAt.
 	epoch := bs.nodeCache.FlushEpoch()
-	err := bs.view(func(txn *badgerv4.Txn) error {
+	err := bs.viewCommitted(func(txn *badgerv4.Txn) error {
 		item, err := txn.Get(storepkg.NodeKey(id))
 		if err == badgerv4.ErrKeyNotFound {
 			return bs.nodeRowMissing(nid, rev)
@@ -252,7 +252,7 @@ func (bs *Store) NodeIntegrityHash(nid types.NodeID) (string, error) {
 	var n *types.Node
 	// Read before the snapshot opens — see LoadCleanAt.
 	epoch := bs.nodeCache.FlushEpoch()
-	err := bs.view(func(txn *badgerv4.Txn) error {
+	err := bs.viewCommitted(func(txn *badgerv4.Txn) error {
 		item, err := txn.Get(storepkg.NodeKey(id))
 		if err == badgerv4.ErrKeyNotFound {
 			return bs.nodeRowMissing(nid, rev)
@@ -941,7 +941,7 @@ func (bs *Store) prefetchNodeNoFill(nid types.NodeID, promote bool, t *storecont
 	// Read from Badger without holding any lock.
 	bs.nodeRowDecodes.Add(1)
 	bs.nodeRowPointReads.Add(1)
-	err = bs.view(func(txn *badgerv4.Txn) error {
+	err = bs.viewCommitted(func(txn *badgerv4.Txn) error {
 		item, err := txn.Get(storepkg.NodeKey(id))
 		if err == badgerv4.ErrKeyNotFound {
 			return bs.nodeRowMissing(nid, rev)

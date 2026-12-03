@@ -206,7 +206,9 @@ its open for every commit in flight): they read one committed view per store (`a
 [badger.md](badger.md) rule 7). A flush opens it under `flushMu` after its commit and installs it in the `wbMu`
 section that moves `commitGen` and drops the flushed rows; `Clear` installs its view before it releases `idxMu`. An
 indexed read takes `wbMu` once, to see that its chain has no buffered history and to take a reference on the view,
-and reads with no lock held. One step leaves the blocking order: after a direct commit, `update` renews the view
+and reads with no lock held; the node and by-start read doors read the same view (`viewCommitted`). The tiered
+store's global index keeps one view of its own, installed after each batch before its entries leave the pending
+set (`ownerIndex.read`). One step leaves the blocking order: after a direct commit, `update` renews the view
 under `flushMu.TryLock`, from any caller, whatever it holds. It never waits for `flushMu` (a caller inside a flush or
 `Clear`, also one that holds `wbMu`, already holds it and the renewal is skipped), then takes only `wbMu`.
 

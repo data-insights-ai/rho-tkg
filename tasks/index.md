@@ -96,7 +96,6 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-45 | Whether a backfill with valid times before 2026-01-01 is accepted | parked: default stands (refused) | later | - | [rho-write](rho-write.md) |
 | RHO-1012 | A caller sets the clock new IDs are minted at | review | next | - | [rho-write](rho-write.md) |
 | RHO-1005 | A purge by ID that reaches an edge on another shard charges that open and can be resumed | parked: waits for a caller whose purged nodes have such edges | later | - | [rho-write](rho-write.md) |
-| RHO-1032 | A read inside a transaction does not wait for a flush in flight | building | next | the coordinating session | [rho-write](rho-write.md) |
 | RHO-1033 | A row on disk without its day entry is detected, and the global index syncs only for a durable flush | idea | later | - | [rho-write](rho-write.md) |
 | RHO-1034 | The counter clock on darwin/arm64 is corrected, and linux/arm64 reads the counter | parked: waits for a host of each kind to run it on | later | - | [rho-write](rho-write.md) |
 | RHO-1038 | Two open points of the change log in memory | idea | later | - | [rho-write](rho-write.md) |

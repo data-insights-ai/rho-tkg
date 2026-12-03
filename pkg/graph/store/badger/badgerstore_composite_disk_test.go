@@ -293,7 +293,7 @@ func TestCompositeDisk_CreateAbort(t *testing.T) {
 	if err := bs.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if err := bs.db.Update(func(txn *badgerv4.Txn) error { return txn.Set(storepkg.NodeKey(2), []byte{0xFF, 0x00}) }); err != nil {
+	if err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error { return txn.Set(storepkg.NodeKey(2), []byte{0xFF, 0x00}) }); err != nil {
 		t.Fatal(err)
 	}
 	bs.nodeCache.EvictForTest(2)

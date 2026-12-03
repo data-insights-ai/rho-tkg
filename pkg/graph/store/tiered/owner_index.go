@@ -56,6 +56,71 @@ type ownerIndex struct {
 	syncMu sync.Mutex
 	dirty  atomic.Bool
 	pend   ownerPending
+	// view is the index's committed read transaction: a batch installs a new one before its entries leave pend, so
+	// a read that misses pend finds them here; nil while a direct write runs. Guarded by viewMu.
+	viewMu sync.Mutex
+	view   *ownerView
+}
+
+// ownerView is one committed read transaction of the index and the number of its users.
+type ownerView struct {
+	txn  *badgerv4.Txn
+	refs atomic.Int32
+}
+
+// read runs fn on the index's committed view, else in a new read transaction.
+func (idx *ownerIndex) read(fn func(txn *badgerv4.Txn) error) error {
+	idx.viewMu.Lock()
+	v := idx.view
+	if v == nil {
+		idx.viewMu.Unlock()
+		return idx.db.View(fn)
+	}
+	v.refs.Add(1)
+	idx.viewMu.Unlock()
+	defer idx.release(v)
+	return fn(v.txn)
+}
+
+// renew installs a view opened after every commit so far.
+func (idx *ownerIndex) renew() {
+	v := &ownerView{txn: idx.db.NewTransaction(false)}
+	v.refs.Store(1)
+	idx.viewMu.Lock()
+	old := idx.view
+	idx.view = v
+	idx.viewMu.Unlock()
+	idx.release(old)
+}
+
+// stale removes the view, so reads open their own transaction until the next renew.
+func (idx *ownerIndex) stale() {
+	idx.viewMu.Lock()
+	old := idx.view
+	idx.view = nil
+	idx.viewMu.Unlock()
+	idx.release(old)
+}
+
+// release gives up one reference; the last one ends the view's transaction while the database is open. viewMu
+// keeps the database from closing between the check and the discard.
+func (idx *ownerIndex) release(v *ownerView) {
+	if v == nil || v.refs.Add(-1) != 0 {
+		return
+	}
+	idx.viewMu.Lock()
+	defer idx.viewMu.Unlock()
+	if !idx.db.IsClosed() {
+		v.txn.Discard()
+	}
+}
+
+// close drops the view and closes the database under viewMu, so no last release discards beside the close.
+func (idx *ownerIndex) close() error {
+	idx.stale()
+	idx.viewMu.Lock()
+	defer idx.viewMu.Unlock()
+	return idx.db.Close()
 }
 
 // ownerPending holds the index's entries not yet written: cur takes new
@@ -190,6 +255,9 @@ func (ts *Store) writePendingLocked(idx *ownerIndex) error {
 	p.batch = &batch
 	p.mu.Unlock()
 	err := idx.writeEntries(&batch)
+	if err == nil {
+		idx.renew() // before the entries leave pend
+	}
 	p.mu.Lock()
 	p.batch = nil
 	if err != nil {
@@ -307,6 +375,7 @@ func (ts *Store) openOwnerIndex(create bool) (*ownerIndex, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("graph: load owner index: %w", err)
 	}
+	idx.renew()
 	return idx, nil
 }
 
@@ -391,6 +460,10 @@ func (ts *Store) DropUniqueOwnerIndex(label uint16, key string) error {
 	}
 	delete(idx.ready, ownerDecl{label, key})
 	delete(idx.declared, ownerDecl{label, key})
+	idx.syncMu.Lock() // no batch installs a view between these two
+	defer idx.syncMu.Unlock()
+	idx.stale()
+	defer idx.renew()
 	if err := idx.db.DropPrefix(ownerPrefix(label, key)); err != nil {
 		return fmt.Errorf("graph: drop owner index claims: %w", err)
 	}
@@ -447,6 +520,8 @@ func (ts *Store) SeedUniqueOwner(label uint16, key, valueKey string, id types.No
 	if err := ts.writePendingLocked(idx); err != nil {
 		return err
 	}
+	idx.stale()
+	defer idx.renew()
 	err = idx.db.Update(func(txn *badgerv4.Txn) error {
 		if _, err := txn.Get(k); err == nil {
 			return nil
@@ -522,7 +597,7 @@ func (ts *Store) UniqueOwner(label uint16, key, valueKey string) (types.NodeID, 
 	}
 	var id types.NodeID
 	found := false
-	err = idx.db.View(func(txn *badgerv4.Txn) error {
+	err = idx.read(func(txn *badgerv4.Txn) error {
 		item, err := txn.Get(k)
 		if errors.Is(err, badgerv4.ErrKeyNotFound) {
 			return nil
@@ -573,6 +648,10 @@ func (ts *Store) clearOwnerIndex() error {
 	if err := ts.writePending(idx); err != nil {
 		return err
 	}
+	idx.syncMu.Lock() // no batch installs a view between these two
+	defer idx.syncMu.Unlock()
+	idx.stale()
+	defer idx.renew()
 	if err := idx.db.DropPrefix([]byte{'U'}, []byte{'R'}, []byte{'D'}, []byte{dayEntryTag}, []byte{edgeEntryTag}); err != nil {
 		return fmt.Errorf("graph: clear owner index: %w", err)
 	}
@@ -641,7 +720,8 @@ func (ts *Store) closeOwnerIndex() error {
 	if ts.ownerIdx == nil {
 		return nil
 	}
-	err := errors.Join(ts.writePending(ts.ownerIdx), ts.ownerIdx.db.Close())
+	err := ts.writePending(ts.ownerIdx)
+	err = errors.Join(err, ts.ownerIdx.close())
 	ts.ownerIdx = nil
 	return err
 }

@@ -246,7 +246,9 @@ Each rule says what rho does; an open gap is a `tasks/index.md` item, a closed o
    reader waited behind it. The as-of write hook and every indexed as-of read (point, walk and history-bounds
    doors) therefore open none and read the view: a flush opens it after its commit, under `flushMu` and outside
    `wbMu`, and installs it in the `wbMu` section that moves `commitGen` and drops the flushed rows, so a view that
-   is current sees every key that is in neither write buffer and never a part of a flush. The hook reads it under
+   is current sees every key that is in neither write buffer and never a part of a flush. The read doors after
+   the buffer and the cache read it too (`viewCommitted`: `GetNode`, the integrity hash, the node prefetch and the
+   by-start gather), so a writer's reads do not wait for the background flush (RHO-1032). The hook reads it under
    `wbMu`; a read takes one `wbMu` section (its chain has no buffered history, the view is current), keeps the view
    by reference and reads it with no lock held, beside other readers (a read-only transaction may serve several
    goroutines: `iterator.go:453-458`; `Get` and `NewIterator` write only the atomic iterator count,
@@ -518,7 +520,11 @@ Badger features that fit a rho need, and one risk. Built: 1 (the shard mover), 2
     reverse `Seek` lands on the largest key at or below it (`iterator.go:746-748`). In reverse badger does not
     test the prefix (`hasPrefix`, `iterator.go:717-724`), so the gather stops at its own bounds, and badger's skip of
     deleted keys (rule 12) can run on before the run's start until a live key; forward the prefix ends it. The
-    transaction ends before `fn` runs (rule 7). `badgerstore_adjacency_by_start.go`.
+    transaction ends before `fn` runs (rule 7). An entry taken from the write buffer can belong to a row a flush
+    commits and the cache evicts after the gather's transaction opened, so after a cache miss the row is read from
+    that transaction only while the cache's flush epoch is unchanged, else from one opened after it moved (the scan
+    snapshot's rule); a live relationship without its row is `ErrCorruptWire` (RHO-1036).
+    `badgerstore_adjacency_by_start.go`.
 14. **To measure**: `MetricsEnabled` (default, rho leaves it on) registers expvar counters per directory; with many
     shards opened over a process's life they accumulate. `Subscribe` is not durable and cannot replace the change
     log. `ExternalMagicVersion` could guard the format at badger level beside rho's `wire_format_version`; changing

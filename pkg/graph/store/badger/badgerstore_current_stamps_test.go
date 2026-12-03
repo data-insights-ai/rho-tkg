@@ -187,7 +187,7 @@ func writeRawRow(t *testing.T, k curKind, bs *Store, id int64, raw []byte) {
 	if err := bs.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if err := bs.db.Update(func(txn *badgerv4.Txn) error { return txn.Set(k.key(id), raw) }); err != nil {
+	if err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error { return txn.Set(k.key(id), raw) }); err != nil {
 		t.Fatal(err)
 	}
 	k.evict(bs, id)

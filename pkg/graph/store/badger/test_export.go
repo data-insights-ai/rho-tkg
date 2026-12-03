@@ -40,7 +40,11 @@ func (bs *Store) UnlockFlushMuForTest() { bs.flushMu.Unlock() }
 
 // DBForTest returns the underlying *badgerv4.DB so corruption-injection tests in
 // pkg/graph can write malformed entries directly. Not for production use.
-func (bs *Store) DBForTest() *badgerv4.DB { return bs.db }
+// From then on the read doors open their own transactions, so they see the raw writes.
+func (bs *Store) DBForTest() *badgerv4.DB {
+	bs.rawWrites.Store(true)
+	return bs.db
+}
 
 // RelTemporalIndexBuildsForTest reports how many relationship temporal
 // indexes this store has built (create and rebuild at open). Not for

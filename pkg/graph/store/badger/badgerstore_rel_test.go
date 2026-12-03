@@ -561,7 +561,7 @@ func TestBadgerStoreRelsByTypePropagatesCorruptionError(t *testing.T) {
 	bs.relCache.ResetForTest()
 
 	// Inject corrupt rel value.
-	err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.RelKey(500), []byte("corrupt"))
 	})
 	if err != nil {
@@ -592,7 +592,7 @@ func TestBadgerStoreOutgoingRelsPropagatesCorruptionError(t *testing.T) {
 
 	bs.relCache.ResetForTest()
 
-	err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.RelKey(500), []byte("corrupt"))
 	})
 	if err != nil {
@@ -620,7 +620,7 @@ func TestBadgerStoreIncomingRelsPropagatesCorruptionError(t *testing.T) {
 
 	bs.relCache.ResetForTest()
 
-	err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.RelKey(500), []byte("corrupt"))
 	})
 	if err != nil {
@@ -1408,7 +1408,7 @@ func TestBadgerStoreOutgoingForNodesCorruptionError(t *testing.T) {
 	// Evict from cache and corrupt on-disk data.
 	bs.relCache.ResetForTest()
 
-	err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.RelKey(500), []byte("corrupt"))
 	})
 	if err != nil {
@@ -1436,7 +1436,7 @@ func TestBadgerStoreIncomingForNodesCorruptionError(t *testing.T) {
 	// Evict from cache and corrupt on-disk data.
 	bs.relCache.ResetForTest()
 
-	err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.RelKey(500), []byte("corrupt"))
 	})
 	if err != nil {
@@ -1551,7 +1551,7 @@ func corruptRelWireAfterFlush(t *testing.T, bs *Store, w storepkg.RelWire) {
 	}
 	id := snowflake.ID(w.ID)
 	bs.relCache.ResetForTest()
-	if err := bs.db.Update(func(txn *badgerv4.Txn) error {
+	if err := bs.DBForTest().Update(func(txn *badgerv4.Txn) error {
 		return txn.Set(storepkg.RelKey(id), data)
 	}); err != nil {
 		t.Fatalf("corrupt rel wire: %v", err)

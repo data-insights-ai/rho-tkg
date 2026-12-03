@@ -644,34 +644,6 @@ IDs a simulated day writes to fall in one time bucket can only wait on the wall 
 `TestIDClockMintsAtCallersTime` (`pkg/graph/id_clock_test.go`): 3,001 nodes and 3,000 relationships under a fixed
 clock mint at that instant, each relationship ID above the one before.
 
-### RHO-1032 A read inside a transaction does not wait for a flush in flight
-
-- area: RHO
-- kind: perf
-- provides: PERF
-- state: building
-- release: next
-- owner: the coordinating session
-- depends: -
-- blocks: -
-- links: branch `rho-1032`; RHO-1030 (released in 4.107.31: a commit on the tiered and sharded store does not flush)
-
-#### Goal
-
-`GetNode`, `GatherAdjacentByValidStart`, the by-start day read and `UniqueOwner` open a badger transaction, whose
-read timestamp waits for every commit in flight (badger `txn.go:78-95`). Since commits no longer flush, the
-background flush has a commit in flight most of the time: in a 20 s trace of a writer on real lines these waits are
-14.6 % of its time (1.9 % before 4.107.31). The reads go through the committed view a flush installs after its
-commit, as the as-of index does (`badgerstore_asof_index_snap.go`): pending, then flushing, then that view; the
-global index gets its own view.
-
-#### Test
-
-As a relation: a writer whose transactions read between writes takes at most 1.2 times as long beside the
-background flush as with the flush idle. As results: beside a flush loop every changed read door returns the rows a
-store with the flush stopped returns, under random writes, deletes, updates and reads, a shard that reopens and a
-day moving to cold.
-
 ### RHO-1033 A row on disk without its day entry is detected, and the global index syncs only for a durable flush
 
 - area: RHO
@@ -734,4 +706,3 @@ darwin/arm64, and the counter path on linux/arm64, each built and run on a host 
    clean close's clear of the store marker and the reference shard's close; `markLogInMemory` would then write the
    marker again (it checks only `ref.Closing()`, `store/tiered/tieredstore_changelog_mem.go:20-23`), and the next
    open would refuse a cursor although nothing was lost.
-

@@ -601,7 +601,7 @@ func (d *byStartDays) read(rd *byStartRead) error {
 	if h := rd.ts.daySeekHook; h != nil {
 		h()
 	}
-	err := idx.db.View(func(txn *badgerv4.Txn) error {
+	err := idx.read(func(txn *badgerv4.Txn) error {
 		opts := badgerv4.DefaultIteratorOptions
 		opts.PrefetchValues = false
 		opts.Prefix = d.prefix
