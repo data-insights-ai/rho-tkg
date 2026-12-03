@@ -131,9 +131,13 @@ func (p *ownerPending) putClaim(k []byte, v []byte) {
 	p.mu.Unlock()
 }
 
-// putDays makes the day entries keys pending.
-func (p *ownerPending) putDays(keys [][]byte) {
+// putDays makes the type keys typeKeys and the day entries keys pending in
+// one hold, the type keys first, so no batch takes a day entry without them.
+func (p *ownerPending) putDays(typeKeys, keys [][]byte) {
 	p.mu.Lock()
+	for _, k := range typeKeys {
+		p.cur.putClaim(string(k), nil)
+	}
 	for _, k := range keys {
 		p.cur.putDay(k)
 	}
@@ -211,7 +215,7 @@ func (ts *Store) writePending(idx *ownerIndex) error {
 func (idx *ownerIndex) writeEntries(e *ownerEntries) error {
 	wb := idx.db.NewWriteBatch()
 	defer wb.Cancel()
-	for k, v := range e.claims {
+	for k, v := range e.claims { // the type keys before the day entries
 		if err := wb.Set([]byte(k), v); err != nil {
 			return err
 		}

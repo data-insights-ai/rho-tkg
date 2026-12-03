@@ -181,11 +181,13 @@ func relTypeName(ops Ops, id snowflake.ID, token int) (string, error) {
 
 // ChangeRelationship returns the ID, the type name and the relationship a
 // relationship put record holds (ChangeRelPut: a create, a replace or an
-// in-place update; ChangeForeignIncoming), from one decode of the record. The
-// relationship is the row the write stored, built as a fetch builds it: a
-// Rels().Get right after the write gives the same ends, type, valid interval,
-// properties, version and transaction stamps; a later write to it is not in
-// it. want, given the type name, says whether the row is built; nil builds
+// in-place update; ChangeForeignIncoming), from one decode of the record. For
+// a ChangeRelPut the relationship is the row the write stored, built as a
+// fetch builds it: a Rels().Get right after the write gives the same ends,
+// type, valid interval, properties, version and transaction stamps; a later
+// write to it is not in it. A ChangeForeignIncoming record holds the stub the
+// sharded store keeps on the end node's shard for a relationship whose own
+// shard is another, as that shard stored it. want, given the type name, says whether the row is built; nil builds
 // every row. Without the row nothing beyond ChangeIdentity's decode is spent.
 //
 // Any other record holds no relationship's current row and gives (0, "", nil,

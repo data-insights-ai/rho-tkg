@@ -145,8 +145,9 @@ func (t *dayEntryTable) reset() {
 }
 
 // The global index lists under keyspace 'T' each (direction, type) that has a
-// day entry: the key 'T' direction type, put with the first such entry in
-// the same batch, so it is synced before any row the entry lists. The key 'T'
+// day entry: the key 'T' direction type, made pending with the first such
+// entry and before it, its bit set only after: no batch writes a day entry
+// before its type's key, and a batch writes the type keys first. The key 'T'
 // alone says the index lists them all; an index made before it did lists
 // none, and every direction and type may have days. A read of a direction
 // and type without days seeks no day entry.
@@ -291,11 +292,10 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 			return err
 		}
 	}
+	idx.pend.putDays(typeKeys, keys) // written and synced before the rows (syncOwnerIndexBeforeRows)
 	for _, k := range typeKeys {
-		ts.dayTypes.add(k[1] == 1, binary.BigEndian.Uint16(k[2:]))
-		idx.pend.putClaim(k, nil) // in the batch of the day entries
+		ts.dayTypes.add(k[1] == 1, binary.BigEndian.Uint16(k[2:])) // after its key is pending: no writer skips the key before
 	}
-	idx.pend.putDays(keys) // written and synced before the rows (syncOwnerIndexBeforeRows)
 	for _, k := range keys {
 		ts.dayEntries.add(k)
 	}
