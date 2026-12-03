@@ -157,8 +157,9 @@ type ChangeRecord struct {
 //
 // Semantics:
 //   - Records are returned in ascending LSN order; LSNs are strictly monotonic
-//     across the lifetime of a store (preserved across restart) and gap-free on
-//     the happy path. A failed flush can leave a permanent gap (the LSN was
+//     across the lifetime of a store (preserved across a clean restart) and gap-free on
+//     the happy path. After a process kill the LSNs of units that were not yet flushed
+//     are minted again for other records. A failed flush can leave a permanent gap (the LSN was
 //     consumed but its record never committed) — consumers must tolerate gaps
 //     and rely only on monotonic ascending order.
 //   - Only DURABLY-COMMITTED records are visible: a record buffered but not yet
