@@ -77,8 +77,8 @@ func TestShardMemoryIsAccounted(t *testing.T) {
 	if dense.SketchesDense != 1 || dense.Sketches < 16384 || dense.Sketches > 16384+1024 {
 		t.Fatalf("6,000 values: %d dense sketches of %d B, want one of 16,384 B and its struct", dense.SketchesDense, dense.Sketches)
 	}
-	if grown := dense.IDSets - m.IDSets; grown < 8*6000 {
-		t.Fatalf("6,000 nodes grew the ID sets by %d B, want at least 8 B a node", grown)
+	if grown := dense.IDSets - m.IDSets; grown < 6000 || grown > 8*6000 {
+		t.Fatalf("6,000 nodes grew the ID sets by %d B, want 1 to 8 B a node", grown)
 	}
 	put(6000, 8000)
 	if again := ts.MemoryStats().Reference; again.Sketches != dense.Sketches || again.SketchesDense != 1 {
@@ -119,8 +119,8 @@ func TestShardMemoryIsAccounted(t *testing.T) {
 	if err := ts.PutRelationshipsBatch(rels); err != nil {
 		t.Fatalf("PutRelationshipsBatch: %v", err)
 	}
-	if grown := ts.MemoryStats().Reference.IDSets - before; grown < 16*2000 {
-		t.Fatalf("2,000 rels of one type grew the ID sets by %d B, want at least 16 B a rel (its ID and its type index entry)", grown)
+	if grown := ts.MemoryStats().Reference.IDSets - before; grown < 2*2000 || grown > 16*2000 {
+		t.Fatalf("2,000 rels of one type grew the ID sets by %d B, want 2 to 16 B a rel (its ID and its type index entry)", grown)
 	}
 
 	sig := types.NewNode(types.NodeID(gen.Generate()), sigTok, nil)

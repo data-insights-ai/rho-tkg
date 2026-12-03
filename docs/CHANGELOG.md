@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The shard memory test follows the compact ID set (RHO-1031)** — `TestShardMemoryIsAccounted` asked for at least 8 B a
+  node and 16 B a relationship in the ID sets; it now asks for 1 to 8 and 2 to 16. It was red in the slow tier of 4.107.32.
+
 ## [4.107.32] - 2026-12-03
 
 ### Changed
