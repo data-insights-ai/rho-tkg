@@ -1266,3 +1266,41 @@ Per point, when it is taken up.
 #### Open points
 
 - None beyond the list above.
+
+### RHO-1036 A read by valid start keeps an edge a flush commits beside it
+
+- area: RHO
+- kind: fix
+- provides: CORRECT
+- state: review
+- release: next
+- owner: the coordinating session
+- depends: -
+- blocks: RHO-1032
+- links: branch `rho-1036`; `TestGatherKeepsAnEdgeTheFlushCommitsBesideIt`,
+  `TestGatherBesideTheFlushHoldsEveryEarlierEdge`, `TestGatherBesideDeletesReportsNoCorruption`,
+  `TestGatherReportsALiveEdgeWithoutRowAsCorruption`
+
+#### Goal
+
+`ForEachAdjacentByValidStart` and `ForEachAdjacentEnd` return every live edge written before the read began. A gather
+took an edge's entry from the write buffer, read its row in a transaction opened before the flush committed it, and
+by then the flush had marked the row clean and the cache had evicted it: the edge was passed over with no error.
+
+#### What was built
+
+- `adjByStartRowsLocked` reads a row its transaction lacks again in a new transaction, which holds every commit
+  whose rows left the buffer; the found path reads nothing more. Still missing: a relationship no longer live is
+  passed over, a live one is `ErrCorruptWire` naming it (`relRowMissingLocked`). The gather holds `idxMu` for
+  reading, so no delete runs between its entry and its row.
+- Other doors with the same shape: the adjacency, the type index, the valid-time adjacency and the point reads read
+  each row in a transaction opened after the cache missed (`prefetchRel`, `getRelLocked`, `prefetchNode`); the
+  batched lends and the scans re-pin when the cache's flush epoch moved (`txnAfterMiss`); the as-of reads take
+  entries and rows from one view and decline a chain with buffered history. None has the window.
+- Tests: the deterministic gather beside a flush (red on 4.107.32), the stress of one writer and three readers with a
+  1 ms flush and a cache of 64 (before 151 of 176,634 gathers short, after none, also under `-race`), deletes racing
+  the gathers without a corruption error, and a live edge without its row reported as corruption.
+
+#### Open points
+
+- None.
