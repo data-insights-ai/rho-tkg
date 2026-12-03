@@ -173,15 +173,19 @@ func MapBytes[K comparable, V any](n int) int64 { return mapBytes(n, sizeOf[K]()
 // AllocBytes is the heap one allocation of n bytes takes (allocBytes).
 func AllocBytes(n int64) int64 { return allocBytes(n) }
 
-// Bytes estimates the set's heap: its chunks at capacity and their directory,
-// or, while encoded, the stream it keeps and its anchors. It walks the chunk
-// directory, O(len/512).
+// Bytes estimates the set's heap: its blocks' gaps at capacity and the block
+// directory, or, while encoded, the stream it keeps and its anchors. It walks
+// the block directory.
 func (s *IDSet) Bytes() int64 {
 	if e := s.enc; e != nil {
 		return allocBytes(int64(sizeOf[encodedIDs]())) + allocBytes(int64(cap(e.b))) + // #nosec G115 -- a type's size
 			allocBytes(int64(cap(e.anchors))*int64(sizeOf[idAnchor]())) // #nosec G115 -- a type's size
 	}
-	return chunksBytes(&s.s)
+	b := allocBytes(int64(cap(s.blocks)) * int64(sizeOf[idBlock]())) // #nosec G115 -- a type's size
+	for i := range s.blocks {
+		b += allocBytes(int64(cap(s.blocks[i].gaps)))
+	}
+	return b
 }
 
 // Bytes estimates the sketch's heap: its struct and the sparse map of the

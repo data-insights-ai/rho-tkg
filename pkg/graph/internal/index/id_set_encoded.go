@@ -6,21 +6,8 @@ import (
 	"math"
 )
 
-// Encoded IDSet (R3 cold open).
-//
-// An open from a trusted image used to insert each of the image's IDs one at a
-// time (a binary search of the chunks and one append each): 1.4 ms for 50,000
-// IDs, half the CPU of a read-only open at ai-soc's configuration. A handle
-// that serves one read and closes does not need the sorted chunks at all: it
-// asks whether an ID is in the set, or lists it. NewIDSetEncoded wraps the
-// image's own encoding (ascending IDs as uvarint gaps, the first from 0) after
-// one validating pass, and keeps an anchor every idAnchorStride IDs, so Has
-// binary-searches the anchors and decodes at most idAnchorStride-1 gaps
-// (about 0.1 us against 0.05 us for the chunks), and Ascend decodes the
-// stream. The set is immutable in this form: its readers need no lock among
-// themselves, as for the chunks. The first Add or Remove (a write, under the
-// caller's exclusive lock) builds the chunks from the stream and the set is
-// an ordinary one from then on.
+// An encoded IDSet keeps the open image's own stream with an anchor every idAnchorStride IDs, read-only until
+// its first write builds the blocks.
 
 // idAnchorStride is how many IDs lie between two anchors.
 const idAnchorStride = 64
@@ -118,7 +105,7 @@ func (e *encodedIDs) ascend(fn func(id int64) bool) {
 	}
 }
 
-// thaw builds the chunks of an encoded set and drops the encoded form: the
+// thaw builds the blocks of an encoded set and drops the encoded form: the
 // first write. The caller holds the exclusive lock a write needs.
 func (s *IDSet) thaw() {
 	e := s.enc
@@ -126,17 +113,5 @@ func (s *IDSet) thaw() {
 		return
 	}
 	s.enc = nil
-	var buf [orderedKeyChunk]int64
-	k := 0
-	e.ascend(func(id int64) bool {
-		buf[k] = id
-		if k++; k == len(buf) {
-			s.s.appendRun(buf[:k]) // exact chunks, as an ascending stream of Add makes them
-			k = 0
-		}
-		return true
-	})
-	if k > 0 {
-		s.s.appendRun(buf[:k])
-	}
+	e.ascend(func(id int64) bool { s.appendAbove(id); return true })
 }

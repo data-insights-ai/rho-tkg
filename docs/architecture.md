@@ -242,8 +242,8 @@ optionally on disk; a clean `Close` writes an *open image* so the next open skip
 applies that older image and decodes only the entities written since it (OPENIMAGE); with `OpenImageInterval`
 the store also writes one periodically while it runs, so a store that never closes cleanly reopens from the last
 one. What stays in RAM
-per entity is bounded (EXISTMAP): the live ID sets and the rel-type index are sorted chunks of IDs (~8 B each;
-OPENWALK: ~16 B per rel in all), the write revisions a fixed striped table (128 KB per kind), the integrity-hash
+per entity is bounded (EXISTMAP): the live ID sets and the rel-type index are ascending blocks of gap-coded IDs (about
+2 to 3 B an ID minted close together, a rel in two sets; RHO-1031), the write revisions a fixed striped table (128 KB per kind), the integrity-hash
 cache at most 64 K entries, the label and rel-type tx-membership sidecars only the entities that left a label or type
 (TXMEMBERS). With the label and adjacency indexes on disk a clean open walks no key per entity. A property
 index kept on disk (nodes: `PropertyIndexOnDisk`, `PropertyIndexOnDiskLabels`; relationships:

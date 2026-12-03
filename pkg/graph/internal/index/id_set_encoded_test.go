@@ -208,7 +208,7 @@ func TestIDSetEncodedAnchorsAreSparse(t *testing.T) {
 
 // TestIDSetBytesFollowsItsForm pins IDSet.Bytes (MEMACCT): an encoded set
 // counts its own stream and anchors, not the bytes after it in the image, and
-// its first Add counts the chunks it thaws into, at least 8 B an ID.
+// its first Add counts the blocks it thaws into, at least the stream's bytes.
 func TestIDSetBytesFollowsItsForm(t *testing.T) {
 	const n = 10_000
 	ids := idPattern(n, 1<<42, func(int) int64 { return 3 })
@@ -222,7 +222,7 @@ func TestIDSetBytesFollowsItsForm(t *testing.T) {
 		t.Fatalf("encoded set of %d B of stream counts %d B, want its stream and anchors only", len(stream), enc)
 	}
 	set.Add(ids[n-1] + 1)
-	if thawed := set.Bytes(); thawed < 8*n || thawed > 16*n {
-		t.Fatalf("thawed set of %d IDs counts %d B, want 8 to 16 B an ID", n+1, thawed)
+	if thawed := set.Bytes(); thawed < int64(len(stream)) || thawed > 2*int64(len(stream)) {
+		t.Fatalf("thawed set of %d IDs counts %d B, want its %d B of stream to twice that", n+1, thawed, len(stream))
 	}
 }
