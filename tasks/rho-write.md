@@ -615,6 +615,60 @@ either shard, and that a shard-open limit of 1 refuses the purge before it remov
 
 - None.
 
+### RHO-1030 A commit on a store whose feed reads flush does not wait for the store's writes
+
+- area: RHO
+- kind: perf
+- provides: PERF
+- state: review
+- release: next
+- owner: the coordinating session
+- depends: -
+- blocks: -
+- links: branch `rho-1030`; `TestWriterTimeDoesNotFollowCommitCount`, `TestFeedHoldsEveryRecordUpToCommittedLSN`;
+  RHO-36
+
+#### Goal
+
+A single writer on the tiered store spends its time writing, not waiting at each commit. Before, about a fifth of
+the writer's time on a consumer's ingest went to four waits at the commit, all of them one full-store flush.
+
+#### What was found
+
+Runtime traces of a consumer's single writer (one transaction per reader part), split by who ended each wait:
+
+- badger's write goroutine writing the flush (`request.Wait`, 6.6 % of the writer's time);
+- the global index's `msync` before every row flush (`syncOwnerIndexBeforeRows`, 6.0 %);
+- the shard's own 100 ms flush loop holding `flushMu`, doing the same flush (5.9 %);
+- `readTs` waits: a WriteBatch waiting for its own commit, and reads waiting for the flush loop's commits (5.0 %).
+
+The commit flushed so that the unit's records were in the feed on return, but every tiered and sharded feed read
+(`ForEachChange`, `ChangeFeed`, `LastCommittedLSN`, `DropChangesThrough`) flushes before it reads.
+
+#### What was built
+
+- `store.FeedFlushCapability` is `MintedLSN()`: the highest LSN minted, without a flush (tiered, sharded).
+- `Core.flushUnitLocked` returns that head for such a store and does not flush; plain badger and memory flush as
+  before; `DurableCommit` still flushes durably after the commit.
+- Promise: every feed read after a unit holds its records up to its `CommittedLSN`. A process kill can lose a
+  committed unit of the last ~100 ms (the default async window, `docs/persistence.md`).
+- Tests: `TestWriterTimeDoesNotFollowCommitCount` (20,000 edges in transactions of 100 take at most 1.2 times
+  those of 10,000, with a follower pulling; before 1.93 times, after 1.02), `TestFeedHoldsEveryRecordUpToCommittedLSN`.
+
+#### Open steps
+
+- M1, reads without the `readTs` wait: `GetNode`, `GatherAdjacentByValidStart`, the by-start day read and
+  `UniqueOwner` open a badger transaction, which waits for every commit in flight (badger `txn.go:78-95`); in the
+  traces 2.3 to 2.6 % of the writer's time, and more once the flushes run in the background (2.9 % in a synthetic
+  run without commit flushes). They can read pending, flushing, then the view a flush installs after its commit, as
+  the as-of index does (`badgerstore_asof_index_snap.go`); the global index needs its own view.
+- S2, the global index's sync: a non-durable store with the by-start adjacency syncs the index before every row
+  flush (`owner_index.go:623`), so no row is on disk without its day entry after a power loss. badger's `Sync`
+  covers only the active memtable WAL (`db.go:705-710`): entries written before an index memtable switch can
+  still be lost while their rows stay, and nothing detects it; the by-start read then misses those rows. Proposal:
+  sync only before a durable flush; the index stamps a batch sequence, each row flush the sequence it needs, and a
+  writable open refuses (or rebuilds from that shard's rows) a shard that needs more than the index holds.
+
 ### RHO-1012 A caller sets the clock new IDs are minted at
 
 - area: RHO

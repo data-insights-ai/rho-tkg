@@ -82,8 +82,16 @@ func (s *Store) LastCommittedLSN() (uint64, error) {
 	return w, nil
 }
 
-// LastCommittedLSNFlushes declares that LastCommittedLSN flushes the store (store.FeedFlushCapability).
-func (s *Store) LastCommittedLSNFlushes() {}
+// MintedLSN returns the highest LSN minted so far without a flush (store.FeedFlushCapability).
+func (s *Store) MintedLSN() (uint64, error) {
+	if err := s.checkOpen(); err != nil {
+		return 0, err
+	}
+	if !s.logEnabled {
+		return 0, nil
+	}
+	return s.changeLogAlloc.mintedHighWater(), nil
+}
 
 // ChangeFeed materializes up to limit committed records with LSN > afterLSN, in
 // ascending store-global LSN order. limit <= 0 returns all available.

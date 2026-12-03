@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **A commit on the tiered and the sharded store does not flush (RHO-1030)** — `Commit` and a batch's end return the
+  minted head as `CommittedLSN`; every feed read flushes first, so it holds the unit's records. A process kill can
+  now lose a committed unit of the last ~100 ms (the default async window); `DurableCommit` keeps it on disk.
+
 ## [4.107.30] - 2026-12-03
 
 ### Added

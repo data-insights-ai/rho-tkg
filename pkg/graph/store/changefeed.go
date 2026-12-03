@@ -193,11 +193,11 @@ type ChangeFeedCapability interface {
 	LastCommittedLSN() (uint64, error)
 }
 
-// FeedFlushCapability is OPTIONAL. A feed backend whose LastCommittedLSN flushes
-// the whole store before it returns implements it, so a commit flushes only through that read.
+// FeedFlushCapability is OPTIONAL. A feed backend whose every read flushes the whole store first implements it, so a
+// transaction or batch ends without a flush and takes its LSN from MintedLSN.
 type FeedFlushCapability interface {
-	// LastCommittedLSNFlushes declares that LastCommittedLSN flushes the store.
-	LastCommittedLSNFlushes()
+	// MintedLSN returns the highest LSN minted so far, without a flush; 0 with the log off.
+	MintedLSN() (uint64, error)
 }
 
 // ChangeLogStatusCapability is OPTIONAL. A backend that exposes

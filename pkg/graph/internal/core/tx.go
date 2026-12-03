@@ -724,7 +724,7 @@ func (tx *GraphTx) Commit() error {
 		tx.g.mu.Unlock()
 		return err
 	}
-	// The records were written with their rows; the commit flushes them so the feed holds them on return.
+	// The unit's LSN: every feed read that follows holds the records up to it.
 	if tx.writePathUsed {
 		lsn, err := tx.g.flushUnitLocked()
 		if err != nil {
@@ -798,8 +798,8 @@ func (tx *GraphTx) registrySizes() [3]int {
 	return [3]int{tx.g.labels.Len(), tx.g.relTypes.Len(), tx.g.propKeys.Len()}
 }
 
-// CommittedLSN returns the change feed's highest LSN when Commit returned, which holds every record of
-// the transaction; 0 for a transaction that wrote nothing or with the change log off.
+// CommittedLSN returns the transaction's LSN: every feed read after Commit holds its records up to it; 0 for a
+// transaction that wrote nothing or with the change log off.
 func (tx *GraphTx) CommittedLSN() uint64 {
 	tx.mu.Lock()
 	defer tx.mu.Unlock()
