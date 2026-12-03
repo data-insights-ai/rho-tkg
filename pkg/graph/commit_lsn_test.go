@@ -104,9 +104,9 @@ func TestBatchCommittedLSN(t *testing.T) {
 	}
 }
 
-// TestCommitFoldsTheShardsOnce: a commit on the tiered store checks out the reference shard once,
-// and the feed holds the transaction's records up to its CommittedLSN.
-func TestCommitFoldsTheShardsOnce(t *testing.T) {
+// TestCommitLSNEndsTheFeed: after a commit on the tiered store the feed holds the transaction's records up to its
+// CommittedLSN.
+func TestCommitLSNEndsTheFeed(t *testing.T) {
 	t.Parallel()
 	ts, err := tiered.New(tiered.Config{DataDir: t.TempDir(), RefLabels: []string{"File"},
 		ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC, FlushInterval: 1<<63 - 1, ChangeLog: true})
@@ -119,14 +119,6 @@ func TestCommitFoldsTheShardsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
-	refAccesses := func() uint64 {
-		t.Helper()
-		st, err := g.Tier().ShardAccessStats()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return st.Reference
-	}
 	tx, err := g.Tx().Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -137,12 +129,8 @@ func TestCommitFoldsTheShardsOnce(t *testing.T) {
 	if _, err := tx.AddNode([]string{"Proc"}, map[string]any{"n": int64(2)}); err != nil {
 		t.Fatal(err)
 	}
-	before := refAccesses()
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
-	}
-	if got := refAccesses() - before; got != 1 {
-		t.Fatalf("the commit checked out the reference shard %d times, want 1", got)
 	}
 	recs, err := g.Replication().ChangeFeed(0, 0)
 	if err != nil {

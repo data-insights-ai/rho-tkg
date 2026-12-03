@@ -291,6 +291,20 @@ func (ts *Store) LastCommittedLSN() (uint64, error) {
 // LastCommittedLSNFlushes declares that LastCommittedLSN flushes the store (store.FeedFlushCapability).
 func (ts *Store) LastCommittedLSNFlushes() {}
 
+// MintedLSN returns the highest LSN minted so far without a flush (store.MintedLSNCapability).
+func (ts *Store) MintedLSN() (uint64, error) {
+	if err := ts.checkOpen(); err != nil {
+		return 0, err
+	}
+	if err := ts.changeLogFenceErr(); err != nil {
+		return 0, err
+	}
+	if !ts.logEnabled {
+		return 0, nil
+	}
+	return ts.changeLogAlloc.mintedHighWater(), nil
+}
+
 // ChangeFeed materializes up to limit committed records with LSN > afterLSN, in
 // ascending LSN order (the store-global order). limit <= 0 returns all available.
 func (ts *Store) ChangeFeed(afterLSN uint64, limit int) ([]storecontract.ChangeRecord, error) {

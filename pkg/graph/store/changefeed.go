@@ -157,8 +157,9 @@ type ChangeRecord struct {
 //
 // Semantics:
 //   - Records are returned in ascending LSN order; LSNs are strictly monotonic
-//     across the lifetime of a store (preserved across restart) and gap-free on
-//     the happy path. A failed flush can leave a permanent gap (the LSN was
+//     across the lifetime of a store (preserved across a clean restart) and gap-free on
+//     the happy path. After a process kill the LSNs of units that were not yet flushed
+//     are minted again for other records. A failed flush can leave a permanent gap (the LSN was
 //     consumed but its record never committed) — consumers must tolerate gaps
 //     and rely only on monotonic ascending order.
 //   - Only DURABLY-COMMITTED records are visible: a record buffered but not yet
@@ -194,10 +195,17 @@ type ChangeFeedCapability interface {
 }
 
 // FeedFlushCapability is OPTIONAL. A feed backend whose LastCommittedLSN flushes
-// the whole store before it returns implements it, so a commit flushes only through that read.
+// the whole store before it returns implements it.
 type FeedFlushCapability interface {
 	// LastCommittedLSNFlushes declares that LastCommittedLSN flushes the store.
 	LastCommittedLSNFlushes()
+}
+
+// MintedLSNCapability is OPTIONAL. A feed backend whose every read flushes the whole store first implements it, so a
+// transaction or batch ends without a flush and takes its LSN from MintedLSN.
+type MintedLSNCapability interface {
+	// MintedLSN returns the highest LSN minted so far, without a flush; 0 with the log off.
+	MintedLSN() (uint64, error)
 }
 
 // ChangeLogStatusCapability is OPTIONAL. A backend that exposes
