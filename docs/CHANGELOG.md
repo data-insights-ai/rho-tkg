@@ -6,11 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.32] - 2026-12-03
+
 ### Changed
 
 - **A live ID set holds about 2 to 3 B an ID instead of 8 (RHO-1031)** — `index.IDSet` keeps blocks of a full first ID
   and gaps coded without their trailing zero bits; same answers and image format (`TestIDSetHeapPerMintedID`,
-  `TestIDSetMatchesSortedSlice`, `TestIDSetCostWithinFactorOfChunks`).
+  `TestIDSetMatchesSortedSlice`, `TestIDSetCostWithinFactorOfChunks`). A lookup costs 1.2 to 2.6 times the
+  chunks' (0.16 to 0.30 µs); IDs that were not minted and are thinned by removals can take up to about twice the chunks' bytes.
 
 ## [4.107.31] - 2026-12-03
 

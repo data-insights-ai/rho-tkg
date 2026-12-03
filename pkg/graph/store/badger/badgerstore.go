@@ -527,7 +527,7 @@ type Store struct {
 	// In-memory indexes (source of truth while running).
 	// Protected by idxMu for concurrent read/write access.
 	idxMu                     sync.RWMutex
-	nodeIDs                   indexpkg.IDSet                                // live node IDs (EXISTMAP: sorted chunks, ~8 B per ID)
+	nodeIDs                   indexpkg.IDSet                                // live node IDs (EXISTMAP: gap-coded blocks, about 2 to 3 B per minted ID)
 	nodeHashes                map[types.NodeID]string                       // lazy cache of current node integrity hashes (NodeIntegrityHash fills, every node-row write drops), at most nodeHashLimit() entries (EXISTMAP)
 	nodeHashCap               int                                           // test switch for nodeHashLimit; 0 = nodeHashCacheCap
 	nodeHashDoor              nodeHashDoor                                  // admits a hash on its node's second lookup (HASHFILL), under idxMu
