@@ -95,5 +95,6 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-44 | Sigma's page purge reaches rho's purge by ID on ai-soc's path | parked: Sigma's page purge finds only pages an earlier version wrote; it waits for Sigma units of its own to purge | later | - | [rho-write](rho-write.md) |
 | RHO-45 | Whether a backfill with valid times before 2026-01-01 is accepted | parked: default stands (refused) | later | - | [rho-write](rho-write.md) |
 | RHO-1012 | A caller sets the clock new IDs are minted at | review | next | - | [rho-write](rho-write.md) |
+| RHO-1030 | A commit on a store whose feed reads flush does not wait for the store's writes | review | next | the coordinating session | [rho-write](rho-write.md) |
 | RHO-1005 | A purge by ID that reaches an edge on another shard charges that open and can be resumed | parked: waits for a caller whose purged nodes have such edges | later | - | [rho-write](rho-write.md) |
 | RHO-1029 | rho reads its clock from the CPU's counter on Linux as on Apple Silicon | review | next | the coordinating session | [rho-write](rho-write.md) |

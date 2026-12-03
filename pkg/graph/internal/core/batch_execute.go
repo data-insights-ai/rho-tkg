@@ -650,7 +650,7 @@ func (b *BatchBuilder) Execute() (*BatchResult, error) {
 			groupErr = fmt.Errorf("graph: group commit: %w", err)
 		}
 	}
-	// The records were written with their rows; the batch's end flushes them so the feed holds them on return.
+	// The unit's LSN: every feed read that follows holds the records up to it.
 	if groupErr == nil {
 		lsn, err := b.g.flushUnitLocked()
 		if err != nil {

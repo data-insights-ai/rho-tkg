@@ -426,17 +426,17 @@ func (c *Core) appliedLSNLocked() (uint64, error) {
 // backend does not (nothing to flush — it is non-durable by design).
 type storeFlusher interface{ Flush() error }
 
-// flushUnitLocked ends a transaction or batch: with the change log on it flushes the store, so the unit's
-// records are in the feed, and answers the feed's highest LSN; 0 with the log off. Caller holds c.mu.Lock.
-// A feed whose head read flushes the store is the unit's only flush.
+// flushUnitLocked ends a transaction or batch and answers its LSN, 0 with the log off: a feed whose reads flush
+// gives its minted head unflushed; any other store is flushed first. Caller holds c.mu.Lock.
 func (c *Core) flushUnitLocked() (uint64, error) {
 	if !c.changeLogEnabled {
 		return 0, nil
 	}
-	if !c.feedFlushes {
-		if err := c.flushStoreLocked(); err != nil {
-			return 0, err
-		}
+	if c.feedHead != nil {
+		return c.feedHead.MintedLSN()
+	}
+	if err := c.flushStoreLocked(); err != nil {
+		return 0, err
 	}
 	if c.changeFeed == nil {
 		return 0, nil

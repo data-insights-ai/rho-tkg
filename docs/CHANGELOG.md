@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The commit clock reads the CPU's counter on linux/amd64 (RHO-1029)** — `Core.now` takes its instant from
   rho-mclock's `Wall`, re-read from the system clock every second, keeping its monotonic floor; ID minting gets the
   counter from rho-mclock 0.3.0.
+- **A commit on the tiered and the sharded store does not flush (RHO-1030)** — `Commit` and a batch's end return the
+  minted head as `CommittedLSN`; every feed read flushes first, so it holds the unit's records. A process kill can
+  now lose a committed unit of the last ~100 ms (the default async window); `DurableCommit` keeps it on disk.
 
 ## [4.107.30] - 2026-12-03
 
