@@ -15,8 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - **A read of a node's relationships by valid start keeps an edge a flush commits beside it (RHO-1036)** — an
-  edge taken from the write buffer whose row the flush committed and the cache evicted was dropped; its row is
-  now read again in a new transaction, and a live relationship still without its row is `ErrCorruptWire`.
+  edge new or moved in the write buffer, whose row a flush committed and the cache evicted, was dropped; rows now
+  come from a transaction opened after the cache's last flush, and a live edge without its row is `ErrCorruptWire`.
 
 ## [4.107.32] - 2026-12-03
 

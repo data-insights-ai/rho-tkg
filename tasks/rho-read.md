@@ -1277,29 +1277,37 @@ Per point, when it is taken up.
 - owner: the coordinating session
 - depends: -
 - blocks: RHO-1032
-- links: branch `rho-1036`; `TestGatherKeepsAnEdgeTheFlushCommitsBesideIt`,
-  `TestGatherBesideTheFlushHoldsEveryEarlierEdge`, `TestGatherBesideDeletesReportsNoCorruption`,
-  `TestGatherReportsALiveEdgeWithoutRowAsCorruption`
+- links: branch `rho-1036`; `badgerstore_adjacency_by_start_flush_test.go`, `pkg/graph/by_start_churn_test.go`
 
 #### Goal
 
-`ForEachAdjacentByValidStart` and `ForEachAdjacentEnd` return every live edge written before the read began. A gather
-took an edge's entry from the write buffer, read its row in a transaction opened before the flush committed it, and
-by then the flush had marked the row clean and the cache had evicted it: the edge was passed over with no error.
+`ForEachAdjacentByValidStart` and `ForEachAdjacentEnd` answer the store as of one instant. A gather took an edge's
+entry from the write buffer and read its row in a transaction opened before a flush committed it; by then the
+flush had marked the row clean and the cache had evicted it. A new edge was passed over (no row), a moved edge too
+(the old row, starting elsewhere), with no error.
 
 #### What was built
 
-- `adjByStartRowsLocked` reads a row its transaction lacks again in a new transaction, which holds every commit
-  whose rows left the buffer; the found path reads nothing more. Still missing: a relationship no longer live is
-  passed over, a live one is `ErrCorruptWire` naming it (`relRowMissingLocked`). The gather holds `idxMu` for
-  reading, so no delete runs between its entry and its row.
-- Other doors with the same shape: the adjacency, the type index, the valid-time adjacency and the point reads read
-  each row in a transaction opened after the cache missed (`prefetchRel`, `getRelLocked`, `prefetchNode`); the
-  batched lends and the scans re-pin when the cache's flush epoch moved (`txnAfterMiss`); the as-of reads take
+- The invariant (`gatherAdjacentByStartLocked`): every write of a row or an entry holds `idxMu` exclusively, so
+  under the gather's read lock flushes only move ops from the buffer to badger. The buffer, read first, holds every
+  op not committed when the transaction opens and decides a key both hold; a row comes from the cache (every row
+  not yet flushed), else from the transaction while the cache's flush epoch is unchanged, else from a transaction
+  opened after the epoch moved (`scanSnapshot.txnAfterMiss`, one per move). A paged read is one instant per page.
+- Pairs checked: an entry on disk whose relationship a flush moved or deleted after the entry was read: the move or
+  delete was in the buffer, whose delete hides the entry; a buffered entry whose relationship was moved again: the
+  buffer keeps the newer op per key, so the older entry is a delete; a dirty cached row starting elsewhere than its
+  entry: the write that moved it deleted that entry in the buffer. Each is a case of the tests below.
+- A row still missing from an epoch-correct transaction: a relationship no longer live is passed over, a live
+  one is `ErrCorruptWire` naming it.
+- Other doors: the adjacency, the type index, the valid-time adjacency and the point reads open a transaction per
+  row after the cache missed; the batched lends and the scans use the same epoch rule; the as-of reads take
   entries and rows from one view and decline a chain with buffered history. None has the window.
-- Tests: the deterministic gather beside a flush (red on 4.107.32), the stress of one writer and three readers with a
-  1 ms flush and a cache of 64 (before 151 of 176,634 gathers short, after none, also under `-race`), deletes racing
-  the gathers without a corruption error, and a live edge without its row reported as corruption.
+- Tests: an edge new beside a flush, an edge moved once or twice beside a flush (red on 4.107.32), the churn of
+  creates, moves, history writes, deletes and history truncations on an on-disk store with a cache of 16, a 1 ms
+  flush and value-log GC (before 45 to 71 of about 10,000 gathers wrong per seed, after none, also under
+  `-race`), the tiered churn with days going cold, closing, reopening and moving between volumes, the re-read cost
+  (2,000 rows: one more transaction, about 1.05 times the found path's time; per row it was 2,001), deletes racing
+  gathers without a corruption error, and a live edge without its row as corruption.
 
 #### Open points
 

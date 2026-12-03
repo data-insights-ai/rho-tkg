@@ -230,6 +230,15 @@ type adjByStartEntry struct {
 // caller's idxMu read lock: the buffered entries of the range first, then one
 // read transaction for the committed entries and the rows (docs/badger.md
 // section 7 rules 4 and 7).
+//
+// The answer is the store as of the read lock: every write of a row or an
+// entry holds idxMu exclusively, so while the gather runs the store only moves
+// ops from the buffer to badger. The buffer, read first, holds every op not
+// yet committed when the transaction opens, and its op decides a key both
+// hold, so the merged entries are the store's. A row comes from the cache,
+// which holds every written row not yet flushed; or, after a miss, from the
+// transaction while the cache's flush epoch is unchanged (no row turned clean
+// since it opened); or from one opened after the epoch moved.
 func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16, incoming bool, starts storecontract.ValidStartRange, descending bool, after *AdjacentByStartPos, limit int, t *storecontract.ReadTally, dst []AdjacentByStartRow) ([]AdjacentByStartRow, *AdjacentByStartPos, error) {
 	if starts.From > starts.To || bs.typeLenLocked(typeToken) == 0 {
 		return dst, nil, nil // a store without a relationship of the type has no entry of it
@@ -346,14 +355,20 @@ func (bs *Store) gatherAdjacentByStartLocked(nid types.NodeID, typeToken uint16,
 }
 
 // adjByStartRowsLocked appends to dst the live row of each taken entry whose
-// start is the entry's: from the entity cache, else read in txn and counted
-// before its decode. A row txn lacks is read again in a new transaction, since
-// the entry may come from a buffer a flush committed after txn opened. An entry
-// whose row starts elsewhere, or is gone because the relationship is no longer
-// live, is passed over; a live relationship without a row is corruption.
-// Caller holds idxMu.
+// start is the entry's: from the entity cache, else from txn while the cache's
+// flush epoch is still epoch, else from a transaction opened after the epoch
+// moved (scanSnapshot's rule: one per move, not one per row). A row read so is
+// the relationship's latest; one that is missing belongs to a relationship no
+// longer live, passed over, or to a live one, which is corruption. Caller holds
+// idxMu.
 func (bs *Store) adjByStartRowsLocked(txn *badgerv4.Txn, taken []adjByStartEntry, epoch uint64, t *storecontract.ReadTally, dst *[]AdjacentByStartRow) error {
 	axis := bs.validAxis.Get()
+	var fresh *scanSnapshot
+	defer func() {
+		if fresh != nil {
+			fresh.close()
+		}
+	}()
 	for _, e := range taken {
 		key := []byte(e.key)
 		sid := storepkg.ParseRelIDFromAdjKey(key)
@@ -364,14 +379,15 @@ func (bs *Store) adjByStartRowsLocked(txn *badgerv4.Txn, taken []adjByStartEntry
 			continue
 		case indexpkg.CacheHit:
 		default:
-			var err error
-			r, err = bs.adjByStartRow(txn, id, t)
-			if errors.Is(err, badgerv4.ErrKeyNotFound) {
-				err = bs.view(func(fresh *badgerv4.Txn) error {
-					r, err = bs.adjByStartRow(fresh, id, t)
-					return err
-				})
+			rows, pinned := txn, epoch
+			if bs.relCache.FlushEpoch() != epoch { // read after the miss
+				if fresh == nil {
+					fresh = newScanSnapshot(bs, bs.relCache.FlushEpoch)
+				}
+				rows, pinned = fresh.txnAfterMiss(), fresh.pinned
 			}
+			var err error
+			r, err = bs.adjByStartRow(rows, id, t)
 			if errors.Is(err, badgerv4.ErrKeyNotFound) {
 				if err := bs.relRowMissingLocked(id, bs.liveRelRevLocked(id)); !errors.Is(err, ErrRelNotFound) {
 					return err
@@ -381,7 +397,7 @@ func (bs *Store) adjByStartRowsLocked(txn *badgerv4.Txn, taken []adjByStartEntry
 			if err != nil {
 				return err
 			}
-			bs.relCache.LoadCleanAt(sid, r, epoch)
+			bs.relCache.LoadCleanAt(sid, r, pinned)
 		}
 		if start := storepkg.AdjByStartOfKey(key); axis.RelStart(r) == start {
 			*dst = append(*dst, AdjacentByStartRow{Start: start, Rel: r})

@@ -521,8 +521,9 @@ Badger features that fit a rho need, and one risk. Built: 1 (the shard mover), 2
     test the prefix (`hasPrefix`, `iterator.go:717-724`), so the gather stops at its own bounds, and badger's skip of
     deleted keys (rule 12) can run on before the run's start until a live key; forward the prefix ends it. The
     transaction ends before `fn` runs (rule 7). An entry taken from the write buffer can belong to a row a flush
-    commits and the cache evicts after the gather's transaction opened, so a row that transaction lacks is read
-    again in a new one; a live relationship still without its row is `ErrCorruptWire` (RHO-1036).
+    commits and the cache evicts after the gather's transaction opened, so after a cache miss the row is read from
+    that transaction only while the cache's flush epoch is unchanged, else from one opened after it moved (the scan
+    snapshot's rule); a live relationship without its row is `ErrCorruptWire` (RHO-1036).
     `badgerstore_adjacency_by_start.go`.
 14. **To measure**: `MetricsEnabled` (default, rho leaves it on) registers expvar counters per directory; with many
     shards opened over a process's life they accumulate. `Subscribe` is not durable and cannot replace the change
