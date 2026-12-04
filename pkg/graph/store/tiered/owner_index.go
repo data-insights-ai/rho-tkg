@@ -396,6 +396,13 @@ func (ts *Store) ownerIndexLocked(create bool) (*ownerIndex, error) {
 // DeclareUniqueOwnerIndex declares the owner index of (label, key);
 // idempotent. Claims follow with PutUniqueOwner.
 func (ts *Store) DeclareUniqueOwnerIndex(label uint16, key string) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.declareUniqueOwnerIndex(label, key) })
+	}
+	return ts.declareUniqueOwnerIndex(label, key)
+}
+
+func (ts *Store) declareUniqueOwnerIndex(label uint16, key string) error {
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -489,6 +496,9 @@ func (ts *Store) UniqueOwnerIndexDeclared(label uint16, key string) bool {
 // flush of the row it backs writes it first, durable as the row is
 // (syncOwnerIndexBeforeRows). The caller puts it before the row.
 func (ts *Store) PutUniqueOwner(label uint16, key, valueKey string, id types.NodeID) error {
+	if ts != nil && ts.streams != nil {
+		return ts.ownerStream(label, key, valueKey).PutUniqueOwner(label, key, valueKey, id)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -544,6 +554,13 @@ func (ts *Store) SeedUniqueOwner(label uint16, key, valueKey string, id types.No
 // for every row that existed at its declaration (writers claim from the
 // declaration on), so lookups may answer from it.
 func (ts *Store) MarkUniqueOwnerIndexReady(label uint16, key string) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.markUniqueOwnerIndexReady(label, key) })
+	}
+	return ts.markUniqueOwnerIndexReady(label, key)
+}
+
+func (ts *Store) markUniqueOwnerIndexReady(label uint16, key string) error {
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -584,6 +601,9 @@ func (ts *Store) UniqueOwnerIndexReady(label uint16, key string) bool {
 // UniqueOwner returns the last claimant of valueKey under (label, key); the
 // caller checks that its row holds the value.
 func (ts *Store) UniqueOwner(label uint16, key, valueKey string) (types.NodeID, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.ownerStream(label, key, valueKey).UniqueOwner(label, key, valueKey)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, false, err
 	}

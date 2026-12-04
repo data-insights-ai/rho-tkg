@@ -40,7 +40,12 @@ type shardVia func(*BadgerStore) shardNodeReads
 func directReads(s *BadgerStore) shardNodeReads { return s }
 
 // NewReadSnapshot returns a store.ReadSnapshot over the reference shard.
-func (ts *Store) NewReadSnapshot() storecontract.ReadSnapshot { return &readSnapshot{ts: ts} }
+func (ts *Store) NewReadSnapshot() storecontract.ReadSnapshot {
+	if ts != nil && ts.streams != nil {
+		return &streamsSnapshot{ts: ts, subs: make([]storecontract.ReadSnapshot, len(ts.streams))}
+	}
+	return &readSnapshot{ts: ts}
+}
 
 type readSnapshot struct {
 	ts    *Store

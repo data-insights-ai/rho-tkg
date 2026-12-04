@@ -41,6 +41,17 @@ func validTimed(validFrom types.Instant) bool { return validFrom != types.Unboun
 // (untimed: the store's clock), when it mints this label, else the lane's
 // generator.
 func (c *Core) mintNodeIDAt(lane, primaryLabel uint16, validFrom types.Instant) (types.NodeID, error) {
+	return c.mintNodeIDAtStream(0, lane, primaryLabel, validFrom)
+}
+
+// mintNodeIDAtStream is mintNodeIDAt in the write stream a store with streams
+// mints in (stream 0 for every other store).
+func (c *Core) mintNodeIDAtStream(stream int, lane, primaryLabel uint16, validFrom types.Instant) (types.NodeID, error) {
+	if sm, ok := c.validTimeMint.(storepkg.StreamMintCapability); ok && sm.Streams() > 1 {
+		if id, ok, err := sm.MintNodeIDAtStream(stream, primaryLabel, validFrom, validTimed(validFrom)); ok || err != nil {
+			return id, err
+		}
+	}
 	if c.validTimeMint != nil {
 		if id, ok, err := c.validTimeMint.MintNodeIDAt(primaryLabel, validFrom, validTimed(validFrom)); ok || err != nil {
 			return id, err
@@ -53,6 +64,17 @@ func (c *Core) mintNodeIDAt(lane, primaryLabel uint16, validFrom types.Instant) 
 // node's window, when it mints, else the lane's generator. ends, when set, is
 // the store's read of the create's ends, which the mint uses instead of asking again.
 func (c *Core) mintRelIDAt(lane uint16, startID types.NodeID, validFrom types.Instant, ends *generatedcreate.RelEnds) (types.RelID, error) {
+	return c.mintRelIDAtStream(0, lane, startID, validFrom, ends)
+}
+
+// mintRelIDAtStream is mintRelIDAt in the write stream a store with streams
+// mints in (stream 0 for every other store).
+func (c *Core) mintRelIDAtStream(stream int, lane uint16, startID types.NodeID, validFrom types.Instant, ends *generatedcreate.RelEnds) (types.RelID, error) {
+	if sm, ok := c.validTimeMint.(storepkg.StreamMintCapability); ok && sm.Streams() > 1 {
+		if id, ok, err := sm.MintRelIDAtStream(stream, startID, validFrom, validTimed(validFrom)); ok || err != nil {
+			return id, err
+		}
+	}
 	if c.validTimeMint != nil && ends != nil && c.relEnds != nil {
 		if id, ok, err := c.relEnds.MintRelIDAtEnds(*ends, validFrom, validTimed(validFrom)); ok || err != nil {
 			return id, err

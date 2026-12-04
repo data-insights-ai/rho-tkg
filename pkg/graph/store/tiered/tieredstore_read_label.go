@@ -11,6 +11,9 @@ import (
 // --- Label/type queries ---
 
 func (ts *Store) NodesByLabel(token uint16, opts QueryOpts) ([]*types.Node, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.sNodesByLabel(token, opts)
+	}
 	return ts.nodesByLabel(token, opts, false)
 }
 
@@ -116,6 +119,9 @@ func (ts *Store) nodesByLabel(token uint16, opts QueryOpts, metered bool) ([]*ty
 }
 
 func (ts *Store) RelationshipsByType(token uint16, opts QueryOpts) ([]*types.Relationship, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.sRelationshipsByType(token, opts)
+	}
 	ts.noteTypeScan("RelationshipsByType")
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
@@ -217,6 +223,9 @@ var _ storecontract.PropertyKeysLookupCapability = (*Store)(nil)
 // before, the graph asked once per numeric form and each ask walked every
 // shard).
 func (ts *Store) NodesByLabelAndPropertyKeys(labelToken uint16, key string, valueKeys []string, opts QueryOpts) ([]*types.Node, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.sNodesByLabelAndPropertyKeys(labelToken, key, valueKeys, opts)
+	}
 	return ts.nodesByLabelPropertyKeys(labelToken, key, opts, func() ([]string, error) { return valueKeys, nil })
 }
 

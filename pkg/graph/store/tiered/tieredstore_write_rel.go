@@ -31,6 +31,10 @@ func (ts *Store) relIDExists(id types.RelID) (bool, error) {
 }
 
 func (ts *Store) PutRelationship(r *types.Relationship) error {
+	if ts != nil && ts.streams != nil {
+		ts.noteLegs(r)
+		return ts.streamOfRel(r.ID()).PutRelationship(r)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -100,6 +104,10 @@ const (
 )
 
 func (ts *Store) PutRelationshipGeneratedID(r *types.Relationship, proof generatedcreate.Proof) error {
+	if ts != nil && ts.streams != nil {
+		ts.noteLegs(r)
+		return ts.streamOfRel(r.ID()).PutRelationshipGeneratedID(r, proof)
+	}
 	if !proof.Valid() {
 		return ts.PutRelationship(r)
 	}
@@ -123,6 +131,10 @@ func (ts *Store) PutRelationshipGeneratedID(r *types.Relationship, proof generat
 }
 
 func (ts *Store) PutRelationshipGeneratedIDWithEndpointHashes(r *types.Relationship, proof generatedcreate.Proof) (string, string, error) {
+	if ts != nil && ts.streams != nil {
+		ts.noteLegs(r)
+		return ts.streamOfRel(r.ID()).PutRelationshipGeneratedIDWithEndpointHashes(r, proof)
+	}
 	if !proof.Valid() {
 		err := ts.PutRelationship(r)
 		if err != nil {
@@ -155,6 +167,9 @@ func (ts *Store) PutRelationshipGeneratedIDWithEndpointHashes(r *types.Relations
 // ReadRelEnds reads in one shared take of the reference shard's lock whether a
 // create's two ends live there and, when both do, their integrity hashes.
 func (ts *Store) ReadRelEnds(start, end types.NodeID) (generatedcreate.RelEnds, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.sReadRelEnds(start, end)
+	}
 	ends := generatedcreate.RelEnds{Start: start, End: end}
 	if err := ts.checkOpen(); err != nil {
 		return ends, err
@@ -171,6 +186,10 @@ func (ts *Store) ReadRelEnds(start, end types.NodeID) (generatedcreate.RelEnds, 
 // PutRelationshipGeneratedIDWithEnds is PutRelationshipGeneratedIDWithEndpointHashes
 // using what ReadRelEnds read of r's ends under the caller's entity locks on them.
 func (ts *Store) PutRelationshipGeneratedIDWithEnds(r *types.Relationship, ends generatedcreate.RelEnds, proof generatedcreate.Proof) (string, string, error) {
+	if ts != nil && ts.streams != nil {
+		ts.noteLegs(r)
+		return ts.streamOfRel(r.ID()).PutRelationshipGeneratedIDWithEnds(r, ends, proof)
+	}
 	if !proof.Valid() || r == nil || !ends.StartRef || !ends.EndRef || ends.Start != r.StartNodeID() || ends.End != r.EndNodeID() {
 		return ts.PutRelationshipGeneratedIDWithEndpointHashes(r, proof)
 	}
@@ -344,12 +363,18 @@ func (ts *Store) putRelationshipWithEndpointHashesLocked(r *types.Relationship, 
 			return "", "", err
 		}
 		defer endCheckin()
-		if fromHash, err = startShard.NodeIntegrityHash(r.StartNodeID()); err != nil {
+		hashOf := func(shard *BadgerStore, id types.NodeID) (string, error) {
+			if ts.isForeign(id.SnowflakeID()) {
+				return ts.foreignHash(id)
+			}
+			return shard.NodeIntegrityHash(id)
+		}
+		if fromHash, err = hashOf(startShard, r.StartNodeID()); err != nil {
 			return "", "", err
 		}
 		toHash = fromHash
 		if r.StartNodeID() != r.EndNodeID() {
-			if toHash, err = endShard.NodeIntegrityHash(r.EndNodeID()); err != nil {
+			if toHash, err = hashOf(endShard, r.EndNodeID()); err != nil {
 				return "", "", err
 			}
 		}
@@ -386,7 +411,11 @@ func (ts *Store) putRelationshipWithEndpointHashesLocked(r *types.Relationship, 
 		return fromHash, toHash, nil
 	}
 	if startShard == endShard {
-		if err := startShard.PutRelationship(r); err != nil {
+		put := startShard.PutRelationship
+		if ts.isForeign(startID) || ts.isForeign(endID) {
+			put = startShard.PutRelationshipCoLocated // a foreign end is checked in its own stream
+		}
+		if err := put(r); err != nil {
 			return restoreHashes(err)
 		}
 		return fromHash, toHash, nil
@@ -418,6 +447,9 @@ func (ts *Store) putRelationshipWithEndpointHashesLocked(r *types.Relationship, 
 }
 
 func (ts *Store) ReplaceRelationship(r *types.Relationship) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(r.ID()).ReplaceRelationship(r)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

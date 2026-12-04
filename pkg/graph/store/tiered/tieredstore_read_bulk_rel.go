@@ -155,6 +155,9 @@ func (ts *Store) RelationshipCount() (int, error) {
 }
 
 func (ts *Store) RelCountByType(token uint16) (int, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.sSum(func(st *Store) (int, error) { return st.RelCountByType(token) })
+	}
 	return ts.RelCountByTypeMetered(token, nil)
 }
 
@@ -314,6 +317,9 @@ func (ts *Store) AllRelIDs(opts QueryOpts) ([]types.RelID, error) {
 }
 
 func (ts *Store) ForEachRelID(fn func(types.RelID) bool) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sForEachRelID(fn)
+	}
 	ts.noteTypeScan("ForEachRelID")
 	if err := ts.checkOpen(); err != nil {
 		return err

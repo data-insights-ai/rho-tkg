@@ -114,6 +114,13 @@ func (ts *Store) forEachTemporalIndexShard(refs []temporalIndexShardRef, fn func
 }
 
 func (ts *Store) CreatePropertyIndex(labelToken uint16, propertyKey string) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.createPropertyIndex(labelToken, propertyKey) })
+	}
+	return ts.createPropertyIndex(labelToken, propertyKey)
+}
+
+func (ts *Store) createPropertyIndex(labelToken uint16, propertyKey string) error {
 	return ts.CreatePropertyIndexWithOptions(labelToken, propertyKey, storecontract.PropertyIndexOptions{})
 }
 
@@ -128,6 +135,13 @@ var _ storecontract.PropertyIndexOptionsCapability = (*Store)(nil)
 // options. RangeCounts is refused with ErrCapabilityNotSupported: tiered
 // answers no range count.
 func (ts *Store) CreatePropertyIndexWithOptions(labelToken uint16, propertyKey string, opts storecontract.PropertyIndexOptions) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.createPropertyIndexWithOptions(labelToken, propertyKey, opts) })
+	}
+	return ts.createPropertyIndexWithOptions(labelToken, propertyKey, opts)
+}
+
+func (ts *Store) createPropertyIndexWithOptions(labelToken uint16, propertyKey string, opts storecontract.PropertyIndexOptions) error {
 	if err := ts.validatePropertyIndexDDL(storecontract.ValidateLabelToken(labelToken), propertyKey, opts); err != nil {
 		return err
 	}
@@ -148,6 +162,13 @@ func (ts *Store) CreatePropertyIndexCharged(labelToken uint16, propertyKey strin
 // DropPropertyIndex removes the node property index from every shard.
 // ErrIndexNotFound if the anchor holds none.
 func (ts *Store) DropPropertyIndex(labelToken uint16, propertyKey string) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.dropPropertyIndex(labelToken, propertyKey) })
+	}
+	return ts.dropPropertyIndex(labelToken, propertyKey)
+}
+
+func (ts *Store) dropPropertyIndex(labelToken uint16, propertyKey string) error {
 	if err := ts.validatePropertyIndexDDL(storecontract.ValidateLabelToken(labelToken), propertyKey, storecontract.PropertyIndexOptions{}); err != nil {
 		return err
 	}

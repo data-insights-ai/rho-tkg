@@ -75,8 +75,12 @@ func vtInIDRange(t time.Time) bool {
 	return !t.Before(idlayout.Epoch) && t.Sub(idlayout.Epoch).Microseconds() <= vtMaxMicros
 }
 
-func vtID(c int64) int64 {
-	return (c>>vtStepBits)<<vtTimeShift | vtField<<vtNodeShift | c&(1<<vtStepBits-1)
+func (ts *Store) vtID(c int64) int64 {
+	field := int64(vtField)
+	if ts.stream.field != 0 {
+		field = ts.stream.field
+	}
+	return (c>>vtStepBits)<<vtTimeShift | field<<vtNodeShift | c&(1<<vtStepBits-1)
 }
 
 // MintsAtValidTime reports whether the store mints (Config.MintAtValidFrom).
@@ -86,6 +90,9 @@ func (ts *Store) MintsAtValidTime() bool { return ts.calendar }
 // clock). A reference label, or a store without MintAtValidFrom, is left to
 // the caller's generator (ok false).
 func (ts *Store) MintNodeIDAt(primaryLabel uint16, at types.Instant, set bool) (types.NodeID, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.MintNodeIDAtStream(0, primaryLabel, at, set)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, false, err
 	}
@@ -103,6 +110,9 @@ func (ts *Store) MintNodeIDAt(primaryLabel uint16, at types.Instant, set bool) (
 // carry that (a "valid from forever" stamp): its stored ValidFrom answers
 // every valid-time read, the ID's time only places it.
 func (ts *Store) MintRelIDAt(start types.NodeID, at types.Instant, set bool) (types.RelID, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.MintRelIDAtStream(0, start, at, set)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, false, err
 	}
@@ -116,6 +126,9 @@ func (ts *Store) MintRelIDAt(start types.NodeID, at types.Instant, set bool) (ty
 
 // MintRelIDAtEnds is MintRelIDAt using what ReadRelEnds read of the start node.
 func (ts *Store) MintRelIDAtEnds(ends generatedcreate.RelEnds, at types.Instant, set bool) (types.RelID, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.MintRelIDAtStream(0, ends.Start, at, set)
+	}
 	if !ends.StartRef {
 		return ts.MintRelIDAt(ends.Start, at, set)
 	}
@@ -205,7 +218,7 @@ func (ts *Store) mintAt(t time.Time, home *time.Time) (int64, error) {
 		w.lo, w.hi, w.used = c, c, true
 	}
 	w.lo, w.hi = min(w.lo, c), max(w.hi, c)
-	return vtID(c), nil
+	return ts.vtID(c), nil
 }
 
 // vtWindowFor returns the cursors of the window [ws, we), made on first use.
@@ -286,3 +299,6 @@ func (ts *Store) saveExactVTLeases() error {
 	}
 	return errs
 }
+
+// vtID is the ID of counter c on the store's own field.
+func vtID(c int64) int64 { return (&Store{}).vtID(c) }

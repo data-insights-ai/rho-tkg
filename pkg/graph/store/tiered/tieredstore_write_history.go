@@ -14,6 +14,9 @@ import (
 // --- Atomic replace + history ---
 
 func (ts *Store) ReplaceNodeWithHistory(current *types.Node, prevVersion uint32, prevState *types.Node) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(current.ID()).ReplaceNodeWithHistory(current, prevVersion, prevState)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -61,6 +64,9 @@ func (ts *Store) ReplaceNodeWithHistory(current *types.Node, prevVersion uint32,
 }
 
 func (ts *Store) ReplaceRelWithHistory(current *types.Relationship, prevVersion uint32, prevState *types.Relationship) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(current.ID()).ReplaceRelWithHistory(current, prevVersion, prevState)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -208,6 +214,9 @@ func (ts *Store) TruncateNodeHistory(nid types.NodeID, keepVersions int) error {
 }
 
 func (ts *Store) PutRelVersion(rid types.RelID, version uint32, r *types.Relationship) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).PutRelVersion(rid, version, r)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -636,6 +645,9 @@ func (ts *Store) rollbackPlainDeletedRelationships(committed []*types.Relationsh
 // write fails, the in/ leg is restored via PutRelIncoming so callers never
 // observe a phantom delete-with-history that left a dangling in/ entry.
 func (ts *Store) DeleteRelWithHistory(rid types.RelID, prevVersion uint32, tombstone *types.Relationship) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).DeleteRelWithHistory(rid, prevVersion, tombstone)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

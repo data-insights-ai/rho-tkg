@@ -374,6 +374,7 @@ func (n *NodeOps) ByLabelAndPropertyCtx(ctx context.Context, label, key string, 
 	if err := n.c.budgetSupported(ctx, "ByLabelAndProperty"); err != nil {
 		return nil, err
 	}
+	opts.LocalStream = storepkg.LocalStreamOf(ctx)
 	return n.ByLabelAndProperty(label, key, value, opts.WithReadMeter(storepkg.ReadMeterFrom(ctx), "ByLabelAndProperty"))
 }
 

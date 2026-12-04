@@ -165,6 +165,9 @@ func (ts *Store) NodeCount() (int, error) {
 var _ storecontract.MemberCountMeteredCapability = (*Store)(nil)
 
 func (ts *Store) NodeCountByLabel(token uint16) (int, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.sSum(func(st *Store) (int, error) { return st.NodeCountByLabel(token) })
+	}
 	return ts.NodeCountByLabelMetered(token, nil)
 }
 
@@ -400,6 +403,9 @@ func (ts *Store) AllNodeIDs(opts QueryOpts) ([]types.NodeID, error) {
 // outside shard checkouts.
 
 func (ts *Store) ForEachNodeID(fn func(types.NodeID) bool) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sForEachNodeID(fn)
+	}
 	ts.noteTypeScan("ForEachNodeID")
 	if err := ts.checkOpen(); err != nil {
 		return err

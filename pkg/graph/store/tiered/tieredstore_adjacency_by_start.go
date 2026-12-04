@@ -322,6 +322,9 @@ func (ts *Store) KeepsAdjacencyByValidStart() bool { return ts.adjByStart }
 // ID). Each day entry visited counts one candidate, each closed shard opened
 // one shard open before the open. fn runs with no shard checked out.
 func (ts *Store) ForEachAdjacentRelByValidStart(nid types.NodeID, typeToken uint16, incoming bool, starts storecontract.ValidStartRange, descending bool, t *storecontract.ReadTally, fn func(*types.Relationship) bool) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sEachByStart(nid, typeToken, incoming, starts, descending, t, false, func(_ *byStartRead, row badger.AdjacentByStartRow) bool { return fn(row.Rel) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -344,6 +347,31 @@ func (ts *Store) ForEachAdjacentRelByValidStart(nid types.NodeID, typeToken uint
 // each hands fn the read's rows that start in starts, in its order, after
 // starts.After when it is set.
 func (rd *byStartRead) each(starts storecontract.ValidStartRange, fn func(badger.AdjacentByStartRow) bool) error {
+	it := rd.iter(starts)
+	if it == nil {
+		return nil
+	}
+	for {
+		src, err := it.head()
+		if err != nil || src == nil {
+			return err
+		}
+		if !fn(src.pop()) {
+			return nil
+		}
+	}
+}
+
+// byStartIter is a read's two sources, the node's own shard and its listed days.
+type byStartIter struct {
+	rd   *byStartRead
+	own  *byStartSource
+	days *byStartDays
+}
+
+// iter is the read's sources of the rows that start in starts, after
+// starts.After when it is set; nil when none can.
+func (rd *byStartRead) iter(starts storecontract.ValidStartRange) *byStartIter {
 	if p := starts.After; p != nil {
 		// No day before the place's holds a row after it.
 		if rd.desc {
@@ -355,28 +383,26 @@ func (rd *byStartRead) each(starts storecontract.ValidStartRange, fn func(badger
 			return nil
 		}
 	}
-	own := &byStartSource{starts: starts}
-	days := &byStartDays{starts: starts, prefix: dayEntryPrefix(rd.incoming, rd.nid.SnowflakeID(), rd.tok)}
-	for {
-		a, err := own.head(rd)
-		if err != nil {
-			return err
-		}
-		b, err := days.head(rd)
-		if err != nil {
-			return err
-		}
-		src := own
-		switch {
-		case a == nil && b == nil:
-			return nil
-		case a == nil || b != nil && rd.before(b.row(), a.row()):
-			src = b
-		}
-		if !fn(src.pop()) {
-			return nil
-		}
+	return &byStartIter{rd: rd, own: &byStartSource{starts: starts}, days: &byStartDays{starts: starts, prefix: dayEntryPrefix(rd.incoming, rd.nid.SnowflakeID(), rd.tok)}}
+}
+
+// head is the source holding the next row in the read's order, nil when none is left.
+func (it *byStartIter) head() (*byStartSource, error) {
+	a, err := it.own.head(it.rd)
+	if err != nil {
+		return nil, err
 	}
+	b, err := it.days.head(it.rd)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case a == nil:
+		return b, nil
+	case b != nil && it.rd.before(b.row(), a.row()):
+		return b, nil
+	}
+	return a, nil
 }
 
 // byStartRead is one read's node, type, direction, order and tally.
@@ -456,7 +482,7 @@ func (s *byStartSource) checkout(rd *byStartRead) (*BadgerStore, func(), error) 
 		move.unlock()
 		return nil, nil, err
 	}
-	if !store.HasNodeID(rd.nid.SnowflakeID()) { // as badger, each gather tests the node
+	if !rd.ts.isForeign(rd.nid.SnowflakeID()) && !store.HasNodeID(rd.nid.SnowflakeID()) { // as badger, each gather tests the node
 		checkin()
 		move.unlock()
 		return nil, nil, ErrNodeNotFound

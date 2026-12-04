@@ -530,7 +530,7 @@ func (ts *Store) routeNodeShardProbed(id types.NodeID, mode routeMode, probes, o
 		refCheckin()
 		return nil, nil, false, err
 	}
-	if ref.HasNodeID(raw) {
+	if ref.HasNodeID(raw) || ts.isForeign(raw) { // a foreign node's legs in this stream lie with the reference part
 		return ref, refCheckin, false, nil
 	}
 	refCheckin()

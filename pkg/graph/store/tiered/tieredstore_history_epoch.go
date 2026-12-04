@@ -33,6 +33,9 @@ var _ storecontract.HistoryEpochCapability = (*Store)(nil)
 // closed event shard or an archive not yet opened no kept token can match and
 // the answer is 0, no token (store.HistoryEpochCapability).
 func (ts *Store) NodeHistoryEpoch(nid types.NodeID) (uint64, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).NodeHistoryEpoch(nid)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}
@@ -50,6 +53,9 @@ func (ts *Store) NodeHistoryEpoch(nid types.NodeID) (uint64, error) {
 
 // RelHistoryEpoch is NodeHistoryEpoch for relationships.
 func (ts *Store) RelHistoryEpoch(rid types.RelID) (uint64, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).RelHistoryEpoch(rid)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}

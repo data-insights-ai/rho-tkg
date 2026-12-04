@@ -86,10 +86,16 @@ func (ts *Store) shardForNodeCreate(n *types.Node) (*BadgerStore, func(), error)
 }
 
 func (ts *Store) PutNode(n *types.Node) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(n.ID()).PutNode(n)
+	}
 	return ts.putNode(n, true)
 }
 
 func (ts *Store) PutNodeGeneratedID(n *types.Node, proof generatedcreate.Proof) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(n.ID()).PutNodeGeneratedID(n, proof)
+	}
 	if !proof.Valid() {
 		return ts.PutNode(n)
 	}

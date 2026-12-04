@@ -387,6 +387,13 @@ func (ts *Store) restorePromotionVolume() error {
 // SaveRegistries persists both registries atomically in one call (no
 // read-modify-write race between the two halves).
 func (ts *Store) SaveRegistries(labelReg *registrypkg.LabelRegistry, relTypeReg *registrypkg.RelTypeRegistry) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.saveRegistries(labelReg, relTypeReg) })
+	}
+	return ts.saveRegistries(labelReg, relTypeReg)
+}
+
+func (ts *Store) saveRegistries(labelReg *registrypkg.LabelRegistry, relTypeReg *registrypkg.RelTypeRegistry) error {
 	if err := ts.checkWritable(); err != nil {
 		return err
 	}
@@ -507,6 +514,9 @@ func (ts *Store) LoadRelTypeRegistry(reg *registrypkg.RelTypeRegistry) (int, err
 
 // SetLabelRegistry wires the ontology to the label registry for token resolution.
 func (ts *Store) SetLabelRegistry(reg *registrypkg.LabelRegistry) {
+	if ts != nil && ts.streams != nil {
+		ts.sSetLabelRegistry(reg)
+	}
 	if ts.closed.Load() {
 		return
 	}

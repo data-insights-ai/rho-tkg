@@ -315,10 +315,16 @@ func (ts *Store) AllRelHistoryIDsFrom(after types.RelID, limit int) ([]types.Rel
 	return rawToRelIDs(raw), nil
 }
 func (ts *Store) ForEachRelHistoryID(fn func(types.RelID) bool) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sForEachRelHistoryIDByDepth(DepthAll, fn)
+	}
 	return ts.ForEachRelHistoryIDByDepth(DepthAll, fn)
 }
 
 func (ts *Store) ForEachRelHistoryIDByDepth(depth ShardDepth, fn func(types.RelID) bool) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sForEachRelHistoryIDByDepth(depth, fn)
+	}
 	ts.noteTypeScan("ForEachRelHistoryIDByDepth")
 	if err := ts.checkOpen(); err != nil {
 		return err

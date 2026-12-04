@@ -32,6 +32,10 @@ const (
 type Config struct {
 	// DataDir is the root data directory. Required unless InMemory is true.
 	DataDir string
+	// Streams (PROTOTYPE) is the number of write streams of the one graph,
+	// each a store under DataDir/stream-NN; 0 or 1: none.
+	Streams int
+	stream  streamSpec
 	// InMemory creates in-memory shards (testing only).
 	InMemory bool
 	// ReadOnly opens an existing on-disk store without writing a file: every
@@ -486,6 +490,12 @@ type Store struct {
 	// and no file is written.
 	readOnly bool
 
+	// streams (PROTOTYPE) are the write streams this router routes to; nil
+	// for a store without them. stream is this store's place as a stream.
+	streams []*Store
+	stream  streamSpec
+	legs    *[legStripes]legSet
+
 	// validAxis is the store's valid axis (round 11,
 	// store.ValidAxisCapability): the reference shard's, which holds the mode
 	// key; passed to every shard it opens.
@@ -802,6 +812,9 @@ func (ts *Store) openWarmShards(cfg Config, entries []ShardEntry, warmIdx []int,
 
 // New creates a Store with a reference shard and one hot event shard.
 func New(cfg Config) (*Store, error) {
+	if cfg.Streams > 1 {
+		return newStreams(cfg)
+	}
 	openStart := time.Now()
 	if !cfg.InMemory && cfg.DataDir == "" {
 		return nil, fmt.Errorf("graph: Config.DataDir required unless InMemory")
@@ -891,6 +904,7 @@ func New(cfg Config) (*Store, error) {
 		clock = time.Now
 	}
 	ts := &Store{
+		stream:                cfg.stream,
 		clock:                 clock,
 		readOnly:              cfg.ReadOnly,
 		calendar:              cfg.MintAtValidFrom,
@@ -1511,6 +1525,13 @@ func (ts *Store) MetaSetDurableRaising(key string, value []byte, marker uint16) 
 // are shared across event + reference shards (they index the same Property
 // type), so a single canonical registry stored on refShard is sufficient.
 func (ts *Store) SavePropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.savePropertyKeyRegistry(reg) })
+	}
+	return ts.savePropertyKeyRegistry(reg)
+}
+
+func (ts *Store) savePropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) error {
 	if ts == nil {
 		return ErrNilStore
 	}
@@ -1555,6 +1576,9 @@ func (ts *Store) newShardStore(cfg BadgerStoreConfig) (*BadgerStore, error) {
 // every open shard and on each shard opened later (DICT; the graph installs
 // its own at open).
 func (ts *Store) SetNameRegistries(labels *registrypkg.LabelRegistry, relTypes *registrypkg.RelTypeRegistry) {
+	if ts != nil && ts.streams != nil {
+		ts.sSetNameRegistries(labels, relTypes)
+	}
 	if ts == nil {
 		return
 	}
@@ -1627,6 +1651,9 @@ func (ts *Store) ValueDictionaryStats() []storecontract.ValueDictionaryStats {
 }
 
 func (ts *Store) SetPropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) {
+	if ts != nil && ts.streams != nil {
+		ts.sSetPropertyKeyRegistry(reg)
+	}
 	if ts == nil {
 		return
 	}
@@ -1662,6 +1689,11 @@ func (ts *Store) SetPropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) {
 
 // Close closes all shards and saves the catalog. Idempotent via sync.Once.
 func (ts *Store) Close() error {
+	if ts != nil && ts.streams != nil {
+		for _, st := range ts.streams {
+			_ = st.Close()
+		}
+	}
 	if ts == nil {
 		return ErrNilStore
 	}
@@ -1873,6 +1905,9 @@ func (ts *Store) checkWritable() error {
 func (ts *Store) checkOpen() error {
 	if ts == nil {
 		return ErrNilStore
+	}
+	if ts.streams != nil && streamsTrace {
+		traceUnrouted()
 	}
 	if ts.closeCh == nil || ts.refShard == nil {
 		return ErrStoreClosed

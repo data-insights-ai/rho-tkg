@@ -16,6 +16,9 @@ var _ storecontract.HistoryPresenceCapability = (*Store)(nil)
 // checkoutStoreForRead and answer by a per-ID key probe (badger
 // Config.HistoryPresenceProbeOnly).
 func (ts *Store) HasNodeHistory(nid types.NodeID) (bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).HasNodeHistory(nid)
+	}
 	return ts.hasNodeHistoryVia(nid, directReads, nil)
 }
 
@@ -42,6 +45,9 @@ func (ts *Store) hasNodeHistoryVia(nid types.NodeID, via shardVia, opens *storec
 // HasRelHistory is HasNodeHistory for relationships, walking the shards
 // GetRelHistory reads.
 func (ts *Store) HasRelHistory(rid types.RelID) (bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).HasRelHistory(rid)
+	}
 	return ts.hasRelHistoryCharged(rid, nil)
 }
 

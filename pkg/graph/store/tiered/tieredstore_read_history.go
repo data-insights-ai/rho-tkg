@@ -13,6 +13,9 @@ import (
 // --- History reads ---
 
 func (ts *Store) GetNodeVersion(nid types.NodeID, version uint32) (*types.Node, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).GetNodeVersion(nid, version)
+	}
 	return ts.getNodeVersionVia(nid, version, directReads, nil)
 }
 
@@ -162,6 +165,9 @@ func (ts *Store) NodeAsOfWalk(nid types.NodeID, txTime types.Instant) (*types.No
 }
 
 func (ts *Store) NodeHistoryVersionsFrom(nid types.NodeID, startVersion uint32, limit int) ([]*types.Node, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).NodeHistoryVersionsFrom(nid, startVersion, limit)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -501,10 +507,16 @@ func (ts *Store) forEachHistoryShardMode(skip *BadgerStore, hold *[]func(), mode
 }
 
 func (ts *Store) ForEachNodeHistoryID(fn func(types.NodeID) bool) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sForEachNodeHistoryIDByDepth(DepthAll, fn)
+	}
 	return ts.ForEachNodeHistoryIDByDepth(DepthAll, fn)
 }
 
 func (ts *Store) ForEachNodeHistoryIDByDepth(depth ShardDepth, fn func(types.NodeID) bool) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sForEachNodeHistoryIDByDepth(depth, fn)
+	}
 	ts.noteTypeScan("ForEachNodeHistoryIDByDepth")
 	if err := ts.checkOpen(); err != nil {
 		return err

@@ -184,6 +184,14 @@ func (ts *Store) KeepsAdjacentEnds() bool { return ts.adjByStart }
 // with a cold shard's day taken from its edge entries when it is named, and
 // named when it is not.
 func (ts *Store) ForEachAdjacentEnd(nid types.NodeID, typeToken uint16, incoming bool, starts storecontract.ValidStartRange, descending bool, t *storecontract.ReadTally, fn func(storecontract.AdjacentEnd) bool) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sEachByStart(nid, typeToken, incoming, starts, descending, t, true, func(rd *byStartRead, row badger.AdjacentByStartRow) bool {
+			if end, ok := rd.named[row.Rel.ID()]; ok {
+				return fn(end)
+			}
+			return fn(storecontract.AdjacentEndOf(row.Rel, row.Start, incoming))
+		})
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

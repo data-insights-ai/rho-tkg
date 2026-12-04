@@ -87,6 +87,9 @@ func (ts *Store) NodeHistoryStampsMetered(nid types.NodeID, t *storecontract.Rea
 // RelHistoryStamps is NodeHistoryStamps for relationships, walking the shards
 // GetRelHistory reads and folding GetRelHistory when two or more hold rows.
 func (ts *Store) RelHistoryStamps(rid types.RelID) (types.Instant, types.Instant, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).RelHistoryStamps(rid)
+	}
 	return ts.RelHistoryStampsMetered(rid, nil)
 }
 
@@ -95,6 +98,9 @@ func (ts *Store) RelHistoryStamps(rid types.RelID) (types.Instant, types.Instant
 // snapshot, which counts its decodes too; store.RelStampsMeteredCapability;
 // nil: none).
 func (ts *Store) RelHistoryStampsMetered(rid types.RelID, t *storecontract.ReadTally) (types.Instant, types.Instant, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).RelHistoryStampsMetered(rid, t)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, 0, false, err
 	}
