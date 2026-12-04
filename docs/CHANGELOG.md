@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **An edge create on the tiered store takes the shards' index locks three times instead of twelve (RHO-1044)** —
+  it reads its two reference ends' existence and hashes once for the mint and the write; a hash fill takes the lock
+  shared. With RHO-1037, eight plain writers on one store reach 1.2 to 1.8 times one writer; they then wait on the
+  store's index lock (RHO-1048).
+- **Writers on different shards no longer meet on the entity locks and the type cache (RHO-1037)** — the entity stripe is a
+  mix of the whole ID over 65,536 stripes, and a known relationship type takes the type cache shared; eight writers on
+  their own days reach 1.7 to 1.8 times one writer's rate on a quiet host, 1.0 to 1.1 before (`TestMeasureWritersOnOwnDays`).
+
 ## [4.107.36] - 2026-12-04
 
 ### Changed

@@ -14,7 +14,7 @@ import (
 
 // nodeCreateMu/relCreateMu (whole-store mutexes held across the
 // ENTIRE create operation — duplicate-ID check AND the physical shard write)
-// were replaced with a 256-shard per-raw-ID striped lock (internal/locks.Manager,
+// were replaced with a 65,536-stripe per-raw-ID striped lock (internal/locks.Manager,
 // the same primitive used elsewhere in this codebase for entity-level
 // serialization). The invariant these tests exist to prove: the per-ID lock is
 // STILL held continuously from check through commit (so two concurrent

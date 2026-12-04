@@ -158,3 +158,12 @@ func (ts *Store) ensureRelWindowShards(rels ...*types.Relationship) error {
 	}
 	return nil
 }
+
+// ensureRelWindowShardOfRefEnds is ensureRelWindowShards for one relationship
+// whose two ends were read on the reference shard.
+func (ts *Store) ensureRelWindowShardOfRefEnds(r *types.Relationship) error {
+	if !ts.calendar || !ts.relsByMint.enabled || ts.refTyped(r) {
+		return nil
+	}
+	return ts.ensureWindowShard(r.ID().SnowflakeID())
+}

@@ -149,7 +149,48 @@ func (ts *Store) PutRelationshipGeneratedIDWithEndpointHashes(r *types.Relations
 	ts.relCreateLocks.LockEntity(id)
 	defer ts.relCreateLocks.UnlockEntity(id)
 
-	return ts.putRelationshipWithEndpointHashesLocked(r)
+	return ts.putRelationshipWithEndpointHashesLocked(r, nil)
+}
+
+// ReadRelEnds reads in one shared take of the reference shard's lock whether a
+// create's two ends live there and, when both do, their integrity hashes.
+func (ts *Store) ReadRelEnds(start, end types.NodeID) (generatedcreate.RelEnds, error) {
+	ends := generatedcreate.RelEnds{Start: start, End: end}
+	if err := ts.checkOpen(); err != nil {
+		return ends, err
+	}
+	ref, refCheckin, err := ts.checkoutRefShard()
+	if err != nil {
+		return ends, err
+	}
+	defer refCheckin()
+	ends.StartRef, ends.EndRef, ends.FromHash, ends.ToHash, err = ref.RelEndHashes(start, end)
+	return ends, err
+}
+
+// PutRelationshipGeneratedIDWithEnds is PutRelationshipGeneratedIDWithEndpointHashes
+// using what ReadRelEnds read of r's ends under the caller's entity locks on them.
+func (ts *Store) PutRelationshipGeneratedIDWithEnds(r *types.Relationship, ends generatedcreate.RelEnds, proof generatedcreate.Proof) (string, string, error) {
+	if !proof.Valid() || r == nil || !ends.StartRef || !ends.EndRef || ends.Start != r.StartNodeID() || ends.End != r.EndNodeID() {
+		return ts.PutRelationshipGeneratedIDWithEndpointHashes(r, proof)
+	}
+	if err := ts.checkOpen(); err != nil {
+		return "", "", err
+	}
+	if err := storecontract.ValidateRelationshipWrite(r); err != nil {
+		return "", "", err
+	}
+	if err := ts.checkRotation(); err != nil {
+		return "", "", err
+	}
+	if err := ts.ensureRelWindowShardOfRefEnds(r); err != nil {
+		return "", "", err
+	}
+	id := r.ID().SnowflakeID()
+	ts.relCreateLocks.LockEntity(id)
+	defer ts.relCreateLocks.UnlockEntity(id)
+
+	return ts.putRelationshipWithEndpointHashesLocked(r, &ends)
 }
 
 func (ts *Store) putRelationshipLocked(r *types.Relationship, mode relCreateMode) error {
@@ -204,7 +245,7 @@ func (ts *Store) putRelationshipLocked(r *types.Relationship, mode relCreateMode
 		if err := ts.relCreateCheck(r.ID(), mint, mode); err != nil {
 			return err
 		}
-		if err := ts.writeDayEntries(r, mintES, mint); err != nil {
+		if err := ts.writeDayEntries(r, mintES, mint, false); err != nil {
 			return err
 		}
 		return mint.PutRelationshipCoLocated(r)
@@ -269,8 +310,9 @@ func (ts *Store) putRelationshipLocked(r *types.Relationship, mode relCreateMode
 
 // putRelationshipWithEndpointHashesLocked is the generated-ID create with
 // endpoint-hash capture: a fresh ID needs no duplicate probe and has no earlier
-// life.
-func (ts *Store) putRelationshipWithEndpointHashesLocked(r *types.Relationship) (string, string, error) {
+// life. refEnds, when set, is ReadRelEnds' answer that both ends live on the
+// reference shard, with their hashes: the caller's entity locks on the ends keep it.
+func (ts *Store) putRelationshipWithEndpointHashesLocked(r *types.Relationship, refEnds *generatedcreate.RelEnds) (string, string, error) {
 	if err := storecontract.ValidateRelationshipWrite(r); err != nil {
 		return "", "", err
 	}
@@ -279,31 +321,42 @@ func (ts *Store) putRelationshipWithEndpointHashesLocked(r *types.Relationship) 
 	relType := r.TypeToken().Value()
 	relID := r.ID().SnowflakeID()
 
-	startShard, startCheckin, err := ts.shardForNodeIDExisting(r.StartNodeID())
-	if err != nil {
-		return "", "", err
-	}
-	defer startCheckin()
-	endShard, endCheckin, err := ts.shardForNodeIDExisting(r.EndNodeID())
-	if err != nil {
-		return "", "", err
-	}
-	defer endCheckin()
-
-	entityShard := startShard
-	inShard := endShard
-
-	fromHash, err := entityShard.NodeIntegrityHash(r.StartNodeID())
-	if err != nil {
-		return "", "", err
-	}
-	toHash := fromHash
-	if r.StartNodeID() != r.EndNodeID() {
-		toHash, err = inShard.NodeIntegrityHash(r.EndNodeID())
+	var startShard, endShard *BadgerStore
+	var fromHash, toHash string
+	if refEnds != nil {
+		ref, refCheckin, err := ts.checkoutRefShard()
 		if err != nil {
 			return "", "", err
 		}
+		defer refCheckin()
+		startShard, endShard = ref, ref
+		fromHash, toHash = refEnds.FromHash, refEnds.ToHash
+	} else {
+		var startCheckin, endCheckin func()
+		var err error
+		startShard, startCheckin, err = ts.shardForNodeIDExisting(r.StartNodeID())
+		if err != nil {
+			return "", "", err
+		}
+		defer startCheckin()
+		endShard, endCheckin, err = ts.shardForNodeIDExisting(r.EndNodeID())
+		if err != nil {
+			return "", "", err
+		}
+		defer endCheckin()
+		if fromHash, err = startShard.NodeIntegrityHash(r.StartNodeID()); err != nil {
+			return "", "", err
+		}
+		toHash = fromHash
+		if r.StartNodeID() != r.EndNodeID() {
+			if toHash, err = endShard.NodeIntegrityHash(r.EndNodeID()); err != nil {
+				return "", "", err
+			}
+		}
 	}
+
+	entityShard := startShard
+	inShard := endShard
 	ig := r.Integrity()
 	if ig == nil {
 		ig = &types.RelIntegrity{}
@@ -324,7 +377,7 @@ func (ts *Store) putRelationshipWithEndpointHashesLocked(r *types.Relationship) 
 			return restoreHashes(err)
 		}
 		defer mintES.checkinStore()
-		if err := ts.writeDayEntries(r, mintES, mint); err != nil {
+		if err := ts.writeDayEntries(r, mintES, mint, refEnds != nil); err != nil {
 			return restoreHashes(err)
 		}
 		if err := mint.PutRelationshipCoLocated(r); err != nil {

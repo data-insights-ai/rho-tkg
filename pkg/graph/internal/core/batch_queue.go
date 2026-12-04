@@ -289,7 +289,7 @@ func (b *BatchBuilder) AddRelationship(typeName string, startNode, endNode *type
 		return nil, fmt.Errorf("graph: batch relationship type: %w", err)
 	}
 
-	id, err := b.g.mintRelIDAt(b.genLane, startID, validFrom)
+	id, err := b.g.mintRelIDAt(b.genLane, startID, validFrom, nil)
 	if err != nil {
 		return nil, fmt.Errorf("graph: batch relationship ID: %w", err)
 	}

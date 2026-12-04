@@ -4,7 +4,7 @@ package badger
 // of stripes (EXISTMAP: a map of one revision per entity cost ~39 B per node).
 // A reader captures an entity's revision, reads its row without the lock, and
 // compares the revision under the lock before it trusts the row (prefetch
-// handoff, fillNodeHash). Every write and delete of an entity bumps its stripe
+// handoff, fillNodeHashShared). Every write and delete of an entity bumps its stripe
 // to a value never seen before (next only grows), so a changed entity never
 // compares equal; an entity sharing the stripe of a written one compares
 // unequal too, which only forces the locked re-read. 0 means "unknown" and
