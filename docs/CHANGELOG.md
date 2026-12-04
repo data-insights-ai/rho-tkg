@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **badger's table-builder pool keeps one first buffer per allocator** — rho builds against its own copy of
+  ristretto v2.2.0 (`third_party/ristretto`, one change), so a flush's grown buffers are freed when the build ends;
+  a consumer needs the same `replace` line (`TestTableBuilderPoolHoldsOneFirstBuffer`).
+
 ## [4.107.35] - 2026-12-04
 
 ### Fixed
