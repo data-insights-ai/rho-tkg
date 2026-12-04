@@ -33,6 +33,12 @@ var wmDay = time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 // wmOpen opens a tiered store on disk as a consumer's writer has it: nodes on the reference shard, edges on one day.
 func wmOpen(t *testing.T) *graph.Graph {
 	t.Helper()
+	return wmOpenCold(t, 24*time.Hour)
+}
+
+// wmOpenCold is wmOpen with the age at which a day shard turns cold.
+func wmOpenCold(t *testing.T, coldAfter time.Duration) *graph.Graph {
+	t.Helper()
 	dir := t.TempDir()
 	if d := os.Getenv("RHO_MEASURE_DIR"); d != "" {
 		dir = fmt.Sprintf("%s/wm-%d", d, time.Now().UnixNano())
@@ -44,7 +50,7 @@ func wmOpen(t *testing.T) *graph.Graph {
 		ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC,
 		MintAtValidFrom: true, RelsByMint: true, AdjacencyByValidStart: true,
 		Clock:     func() time.Time { return time.UnixMilli(clock.Load()) },
-		ColdAfter: 24 * time.Hour, IdleTimeout: 2 * time.Second, MaxOpenColdShards: 2,
+		ColdAfter: coldAfter, IdleTimeout: 2 * time.Second, MaxOpenColdShards: 2,
 		AdjacencyIndexOnDisk: true, LabelIndexOnDisk: true, PropertyIndexOnDisk: true,
 		ChangeLog: true, ChangeLogInMemory: true, DisablePlannerStats: true,
 		CacheBudgetBytes: 64 << 20, NoCompression: true,

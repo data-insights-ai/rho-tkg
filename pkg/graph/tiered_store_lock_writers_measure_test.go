@@ -1,7 +1,6 @@
 //go:build measure
 
-// Wall-time relation, run by hand on a quiet host (RHO_MEASURE_DIR names where the stores lie, a tmpfs folder
-// keeps the disk out of the rate):
+// Wall-time relation, run by hand on a quiet host (RHO_MEASURE_DIR names where the stores lie, such as a tmpfs):
 //
 //	go test -tags measure -run TestMeasureWritersOnOneStore -v ./pkg/graph
 
@@ -23,15 +22,16 @@ import (
 const (
 	slEdges     = 200_000 // edges per run, whatever the writer count
 	slRounds    = 2       // rounds back to back; the best rate per writer count counts
-	slBar8      = 4.0     // eight writers reach at least this factor of one writer's rate
+	slBarEdge   = 3.5     // own days, edge: eight writers reach at least this factor of one writer's rate
+	slBarLine   = 2.5     // own days, line: the same bar for writers that also create nodes
 	slLockShare = 0.2     // at most this share of all lock wait is waited at the stores' index locks
+	slDayMillis = int64(24 * time.Hour / time.Millisecond)
 )
 
-// slRun writes slEdges edges with k writers through the plain doors, each writer on its own nodes, all on one day,
-// beside a follower that drops the change log. Mode edge links existing nodes; mode line creates a new start node
-// by key before every second edge. It returns edges per second.
-func slRun(t *testing.T, mode string, k int) float64 {
-	g := wmOpen(t)
+// slRun writes slEdges edges with k plain writers on their own nodes, on one day or a day each, and returns edges
+// per second; mode line creates a new start node by key before every second edge.
+func slRun(t *testing.T, mode string, ownDays bool, k int) float64 {
+	g := wmOpenCold(t, 40*24*time.Hour)
 	defer func() { _ = g.Close() }()
 	ctx := context.Background()
 	for _, l := range []string{"P", "F"} {
@@ -88,7 +88,11 @@ func slRun(t *testing.T, mode string, k int) float64 {
 					}
 					from = n.ID()
 				}
-				props := map[string]any{"tkg_valid_from": at + int64(x*k+i), "rec": "r" + strconv.Itoa(i) + "-" + strconv.Itoa(x)}
+				start := at + int64(x*k+i)
+				if ownDays {
+					start -= int64(i) * slDayMillis
+				}
+				props := map[string]any{"tkg_valid_from": start, "rec": "r" + strconv.Itoa(i) + "-" + strconv.Itoa(x)}
 				if _, err := g.Rels().AddByID(ctx, "E", from, ends[i][1][(x*7)%wmNodes], props); err != nil {
 					errs[i] = err
 					return
@@ -111,8 +115,8 @@ func slRun(t *testing.T, mode string, k int) float64 {
 	return float64(per*k) / wall.Seconds()
 }
 
-// slLockWait returns the lock wait the mutex profile holds, in all and at the badger stores' index locks: a sample
-// counts for the index lock when a store method released a read-write lock that others waited for.
+// slLockWait returns the lock wait in the mutex profile, in all and at the stores' index locks: the samples where
+// a store method or the lock's own type released a read-write lock.
 func slLockWait() (total, store int64) {
 	recs := make([]runtime.BlockProfileRecord, 1024)
 	for {
@@ -132,7 +136,7 @@ func slLockWait() (total, store int64) {
 			if strings.HasPrefix(f.Function, "sync.(*RWMutex).") {
 				rw = true
 			} else if !strings.HasPrefix(f.Function, "sync.") && !strings.HasPrefix(f.Function, "internal/sync.") {
-				if rw && strings.Contains(f.Function, "/store/badger.(*Store).") {
+				if strings.Contains(f.Function, "/store/badger.(*shardMu).") || (rw && strings.Contains(f.Function, "/store/badger.(*Store).")) {
 					store += r.Cycles
 				}
 				break
@@ -145,45 +149,49 @@ func slLockWait() (total, store int64) {
 	return total, store
 }
 
-// TestMeasureWritersOnOneStore: eight plain writers on their own nodes on one store reach at least four times one
-// writer's rate, and less than a fifth of their lock wait is waited at the stores' index locks.
+// TestMeasureWritersOnOneStore: eight plain writers on a day each reach slBarEdge and slBarLine times one writer's
+// rate, and in every shape at most a fifth of their lock wait is at the stores' index locks.
 func TestMeasureWritersOnOneStore(t *testing.T) {
 	if runtime.GOMAXPROCS(0) < 8 {
 		t.Skip("needs eight threads")
 	}
-	for _, mode := range []string{"edge", "line"} {
-		t.Run(mode, func(t *testing.T) {
-			slRun(t, mode, 1) // warms the process, not counted
-			best := map[int]float64{}
-			counts := []int{1, 2, 4, 8}
-			for r := range slRounds {
-				for _, k := range counts {
-					rate := slRun(t, mode, k)
-					load, _ := os.ReadFile("/proc/loadavg")
-					t.Logf("%s round %d writers %d: %.0f edges/s (load %s)", mode, r, k, rate, strings.SplitN(string(load), " ", 2)[0])
-					best[k] = max(best[k], rate)
+	for _, ownDays := range []bool{true, false} {
+		for _, mode := range []string{"edge", "line"} {
+			name := map[bool]string{true: "own days", false: "one day"}[ownDays] + " " + mode
+			t.Run(name, func(t *testing.T) {
+				slRun(t, mode, ownDays, 1) // warms the process, not counted
+				best := map[int]float64{}
+				counts := []int{1, 2, 4, 8}
+				for r := range slRounds {
+					for _, k := range counts {
+						rate := slRun(t, mode, ownDays, k)
+						load, _ := os.ReadFile("/proc/loadavg")
+						t.Logf("%s round %d writers %d: %.0f edges/s (load %s)", name, r, k, rate, strings.SplitN(string(load), " ", 2)[0])
+						best[k] = max(best[k], rate)
+					}
 				}
-			}
-			for _, k := range counts {
-				t.Logf("%s writers %d: best %.0f edges/s, %.2f times one writer", mode, k, best[k], best[k]/best[1])
-			}
-			total0, store0 := slLockWait()
-			prev := runtime.SetMutexProfileFraction(1)
-			slRun(t, mode, 8)
-			runtime.SetMutexProfileFraction(prev)
-			total, store := slLockWait()
-			total, store = total-total0, store-store0
-			share := 0.0
-			if total > 0 {
-				share = float64(store) / float64(total)
-			}
-			t.Logf("%s writers 8: %.0f %% of all lock wait is at the stores' index locks", mode, 100*share)
-			if best[8] < slBar8*best[1] {
-				t.Errorf("%s: eight writers reach %.2f times one writer's rate, want at least %.1f", mode, best[8]/best[1], slBar8)
-			}
-			if share > slLockShare {
-				t.Errorf("%s: %.0f %% of all lock wait is at the stores' index locks, want at most %.0f %%", mode, 100*share, 100*slLockShare)
-			}
-		})
+				for _, k := range counts {
+					t.Logf("%s writers %d: best %.0f edges/s, %.2f times one writer", name, k, best[k], best[k]/best[1])
+				}
+				total0, store0 := slLockWait()
+				prev := runtime.SetMutexProfileFraction(1)
+				slRun(t, mode, ownDays, 8)
+				runtime.SetMutexProfileFraction(prev)
+				total, store := slLockWait()
+				total, store = total-total0, store-store0
+				share := 0.0
+				if total > 0 {
+					share = float64(store) / float64(total)
+				}
+				t.Logf("%s writers 8: %.0f %% of all lock wait is at the stores' index locks", name, 100*share)
+				bar := map[string]float64{"edge": slBarEdge, "line": slBarLine}[mode]
+				if ownDays && best[8] < bar*best[1] {
+					t.Errorf("%s: eight writers reach %.2f times one writer's rate, want at least %.1f", name, best[8]/best[1], bar)
+				}
+				if share > slLockShare {
+					t.Errorf("%s: %.0f %% of all lock wait is at the stores' index locks, want at most %.0f %%", name, 100*share, 100*slLockShare)
+				}
+			})
+		}
 	}
 }
