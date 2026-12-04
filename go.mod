@@ -5,8 +5,8 @@ go 1.26.9
 require (
 	github.com/bds421/rho-mclock v0.3.0
 	github.com/bds421/rho-snowflake-2026 v1.3.2
-	github.com/dgraph-io/badger/v4 v4.9.2
-	github.com/dgraph-io/ristretto/v2 v2.2.0
+	github.com/dgraph-io/badger/v4 v4.9.6
+	github.com/dgraph-io/ristretto/v2 v2.4.2
 	github.com/klauspost/compress v1.20.2
 	github.com/vmihailenco/msgpack/v5 v5.4.1
 	golang.org/x/sys v0.44.0

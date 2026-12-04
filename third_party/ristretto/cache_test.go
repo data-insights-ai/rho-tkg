@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: © Hypermode Inc. <hello@hypermode.com>
+ * SPDX-FileCopyrightText: © 2017-2025 Istari Digital, Inc.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -118,6 +118,39 @@ func TestUpdateMaxCost(t *testing.T) {
 	val, ok := c.Get(1)
 	require.True(t, ok)
 	require.NotNil(t, val)
+	c.Del(1)
+}
+
+func TestRemainingCost(t *testing.T) {
+	c, err := NewCache(&Config[int, int]{
+		NumCounters: 10,
+		MaxCost:     100,
+		BufferItems: 64,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(100), c.RemainingCost())
+
+	// Set allowed into cache
+	require.True(t, c.Set(1, 1, 1))
+	c.Wait()
+	_, ok := c.Get(1)
+	require.True(t, ok)
+
+	expectedUsed := 1 + itemSize
+	require.Equal(t, c.MaxCost()-expectedUsed, c.RemainingCost())
+
+	// Set rejected due to exceeding capacity
+	require.True(t, c.Set(2, 2, 99))
+	c.Wait()
+	_, ok = c.Get(2)
+	require.False(t, ok)
+	// No change in RemainingCost
+	require.Equal(t, c.MaxCost()-expectedUsed, c.RemainingCost())
+
+	// RemainingCost is still MaxCost() - Used after UpdateMaxCost()
+	c.UpdateMaxCost(1000)
+	require.Equal(t, int64(1000), c.MaxCost())
+	require.Equal(t, c.MaxCost()-expectedUsed, c.RemainingCost())
 	c.Del(1)
 }
 
@@ -353,6 +386,96 @@ func TestCacheGet(t *testing.T) {
 	val, ok = c.Get(0)
 	require.False(t, ok)
 	require.Zero(t, val)
+}
+
+func TestCacheIterValues(t *testing.T) {
+	c, err := NewCache(&Config[string, int]{
+		NumCounters:        100,
+		MaxCost:            10,
+		BufferItems:        64,
+		IgnoreInternalCost: true,
+		Metrics:            true,
+	})
+	require.NoError(t, err)
+
+	expectedValues := map[string]int{
+		"a": 1,
+		"b": 2,
+		"c": 3,
+		"d": 4,
+	}
+	for k, v := range expectedValues {
+		key, conflict := z.KeyToHash(k)
+		i := Item[int]{
+			Key:      key,
+			Conflict: conflict,
+			Value:    v,
+		}
+		c.storedItems.Set(&i)
+	}
+
+	resultValues := make([]int, 0)
+	c.IterValues(func(v int) (stop bool) {
+		resultValues = append(resultValues, v)
+		return false
+	})
+
+	expectedSlice := make([]int, 0, len(expectedValues))
+	for _, v := range expectedValues {
+		expectedSlice = append(expectedSlice, v)
+	}
+	require.ElementsMatch(t, expectedSlice, resultValues)
+}
+
+func TestCacheIterValuesNil(t *testing.T) {
+	// Test that calling IterValues on a nil cache is safe and doesn't panic
+	var c *Cache[int, int]
+
+	callbackCalled := false
+	c.IterValues(func(v int) (stop bool) {
+		callbackCalled = true
+		return false
+	})
+
+	// Callback should never be called on a nil cache
+	require.False(t, callbackCalled)
+}
+
+func TestCacheIterValuesAfterClose(t *testing.T) {
+	c, err := NewCache(&Config[int, int]{
+		NumCounters:        100,
+		MaxCost:            10,
+		BufferItems:        64,
+		IgnoreInternalCost: true,
+		Metrics:            true,
+	})
+	require.NoError(t, err)
+
+	expectedCacheLen := 5
+	for k := 0; k < expectedCacheLen; k++ {
+		c.Set(k, k*10, 1)
+	}
+	c.Wait()
+
+	// Verify values exist before closing
+	resultsBefore := make([]int, 0)
+	c.IterValues(func(v int) (stop bool) {
+		resultsBefore = append(resultsBefore, v)
+		return false
+	})
+	require.Len(t, resultsBefore, expectedCacheLen)
+
+	c.Close()
+
+	// Try to iterate after close - should not panic and callback should not be called
+	callbackCalled := false
+	c.IterValues(func(v int) (stop bool) {
+		callbackCalled = true
+		return false
+	})
+
+	// Callback should never be called on a closed cache
+	require.False(t, callbackCalled)
 }
 
 // retrySet calls SetWithTTL until the item is accepted by the cache.
@@ -818,13 +941,13 @@ func TestBlockOnClear(t *testing.T) {
 	}
 }
 
-// Regression test for bug https://github.com/hypermodeinc/ristretto/issues/167
+// Regression test for bug https://github.com/dgraph-io/ristretto/issues/167
 func TestDropUpdates(t *testing.T) {
-	originalSetBugSize := setBufSize
-	defer func() { setBufSize = originalSetBugSize }()
+	originalSetBufSize := setBufSize
+	defer func() { setBufSize = originalSetBufSize }()
 
 	test := func() {
-		// dropppedMap stores the items dropped from the cache.
+		// droppedMap stores the items dropped from the cache.
 		droppedMap := make(map[int]struct{})
 		lastEvictedSet := int64(-1)
 
@@ -848,10 +971,11 @@ func TestDropUpdates(t *testing.T) {
 		setBufSize = 10
 
 		c, err := NewCache(&Config[int, string]{
-			NumCounters: 100,
-			MaxCost:     10,
-			BufferItems: 64,
-			Metrics:     true,
+			NumCounters:        100,
+			MaxCost:            10,
+			BufferItems:        64,
+			IgnoreInternalCost: true,
+			Metrics:            true,
 			OnEvict: func(item *Item[string]) {
 				handler(nil, item.Value)
 			},
@@ -870,7 +994,7 @@ func TestDropUpdates(t *testing.T) {
 		// Wait for all items to be processed: prevents next c.Set from getting dropped
 		c.Wait()
 		// This will cause eviction from the cache.
-		require.True(t, c.Set(1, "", 10))
+		require.True(t, c.Set(1, "1", 10))
 
 		// Close() calls Clear(), which can cause the (key, value) pair of (1, nil) to be passed to
 		// the OnEvict() callback if it was still in the setBuf. This fixes a panic in OnEvict:
@@ -878,7 +1002,7 @@ func TestDropUpdates(t *testing.T) {
 		c.Wait()
 		c.Close()
 
-		require.NotEqual(t, -1, lastEvictedSet)
+		require.NotEqual(t, int64(-1), lastEvictedSet)
 	}
 
 	// Run the test 100 times since it's not reliable.
