@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,6 +173,96 @@ func TestAdjacentEnds_WriteBesideANamingIsSeen(t *testing.T) {
 	want := e.rows(t, endsAll, false)
 	if got, _ := e.ends(t, endsAll, false); got != want {
 		t.Errorf("after a write beside the naming the door names %s, the rows %s", got, want)
+	}
+}
+
+// A read that names a day while a write to that day waits for the day's readers: the read after the write
+// names what the rows give.
+func TestAdjacentEnds_NamingWhileAWriteWaitsIsSeen(t *testing.T) {
+	e := endsOpen(t)
+	e.seal()
+	ctx := context.Background()
+	waiting := make(chan struct{})
+	var once sync.Once
+	tiered.SetUpgradeWaitHookForTest(e.ts, func() { once.Do(func() { close(waiting) }) })
+	wrote := make(chan error, 1)
+	started, inWindow := false, false
+	tiered.SetNameGatheredHookForTest(e.ts, func() {
+		if started {
+			return
+		}
+		started = true
+		go func() { // the write to the day waits for this read, which holds the day's handle
+			wrote <- e.g.Tx().RunContext(ctx, func(tx *graphpkg.GraphTx) error {
+				_, err := tx.AddRelationshipByID("CHILD", e.parents[2], e.hub, map[string]any{"tkg_valid_from": int64(byStartDay(2, 9))})
+				return err
+			})
+		}()
+		select {
+		case <-waiting:
+		case <-time.After(10 * time.Second):
+			return
+		}
+		inWindow = true
+		if err := e.g.Rels().ForEachAdjacentEnd(ctx, e.hub, "CHILD", true, endsAll, false, func(storepkg.AdjacentEnd) bool { return true }); err != nil {
+			t.Error(err)
+		}
+	})
+	// Another node's read of the same day starts the write and holds the day while the hub's day is named.
+	if err := e.g.Rels().ForEachAdjacentEnd(ctx, e.parents[0], "CHILD", false, endsAll, false, func(storepkg.AdjacentEnd) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	tiered.SetNameGatheredHookForTest(e.ts, nil)
+	tiered.SetUpgradeWaitHookForTest(e.ts, nil)
+	if !inWindow {
+		t.Fatal("the write did not wait for the day's readers")
+	}
+	want := e.rows(t, endsAll, false)
+	if got, _ := e.ends(t, endsAll, false); got != want {
+		t.Errorf("after a naming while the write waited the door names %s, the rows %s", got, want)
+	}
+}
+
+// Readers of a node's adjacent ends run while one relationship is written to a closed day; after they stop, the
+// door names what the rows give. Each round's readers name the day again from its closed shard.
+func TestAdjacentEnds_ReadersBesideOneWriteSeeIt(t *testing.T) {
+	e := endsOpen(t)
+	ctx := context.Background()
+	add := func(at types.Instant) {
+		e.tx(t, func(tx *graphpkg.GraphTx) error {
+			_, err := tx.AddRelationshipByID("CHILD", e.parents[2], e.hub, map[string]any{"tkg_valid_from": int64(at)})
+			return err
+		})
+	}
+	for i := range 20 {
+		add(byStartDay(2, 11) + types.Instant(i)) // the day's name goes stale
+		e.seal()
+		var stop atomic.Bool
+		var wg sync.WaitGroup
+		for r := range 3 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for !stop.Load() {
+					if err := e.g.Rels().ForEachAdjacentEnd(ctx, e.hub, "CHILD", true, endsAll, r == 1, func(storepkg.AdjacentEnd) bool { return true }); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}()
+		}
+		time.Sleep(time.Millisecond)
+		add(byStartDay(2, 10) + types.Instant(i))
+		time.Sleep(20 * time.Millisecond)
+		stop.Store(true)
+		wg.Wait()
+		want := e.rows(t, endsAll, false)
+		if got, _ := e.ends(t, endsAll, false); got != want {
+			t.Fatalf("round %d: after the readers stopped the door names %s, the rows %s", i, got, want)
+		}
 	}
 }
 

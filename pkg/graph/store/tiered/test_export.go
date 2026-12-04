@@ -432,3 +432,6 @@ func (ts *Store) SealsForTest() int64 { return ts.seals.Load() }
 
 // SetNameGatheredHookForTest sets the hook a naming runs with its rows gathered (nil clears it).
 func SetNameGatheredHookForTest(ts *Store, hook func()) { ts.nameGatheredHook = hook }
+
+// SetUpgradeWaitHookForTest sets the hook a writable upgrade runs while it waits for the read-only handle's readers (nil clears it).
+func SetUpgradeWaitHookForTest(ts *Store, hook func()) { ts.upgradeWaitHook = hook }

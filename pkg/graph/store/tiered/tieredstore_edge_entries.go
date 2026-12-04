@@ -28,11 +28,12 @@ import (
 //
 // A mark is trusted while nothing can have changed the rows it was made
 // from: it holds this open's number (nameSession) and the shard's writeEpoch,
-// which every writable checkout of the cold shard and every change of its
-// tier raises before a row can change. The naming reads the rows from the
-// shard's read-only handle and holds its pin until the mark is put, and a
-// writer waits for that pin, so a mark is never made from rows a writer
-// changed meanwhile. A mark that is not trusted costs the read the shard, as
+// which every writable checkout of the cold shard raises once its handle is
+// writable, before a row can change, and every change of its tier raises.
+// The naming reads the epoch with the handle under the shard's lock and names
+// only from a read-only handle, so a writer's raise comes after every epoch a
+// mark can hold, also one read while the writer waited for the handle's
+// readers. A mark that is not trusted costs the read the shard, as
 // without it, and the day is named again. The entries of a naming carry its
 // number, so those an earlier naming left are passed over.
 

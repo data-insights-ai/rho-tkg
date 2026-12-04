@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A read of a node's adjacent ends hands out a relationship written to a cold day beside readers (RHO-1041)** —
+  a read that named the day while the write waited for the day's readers left the new relationship out until the
+  day's next write, a tier change or a reopen; the write now marks the day's names stale once its handle is writable.
+
 ## [4.107.34] - 2026-12-04
 
 ### Fixed

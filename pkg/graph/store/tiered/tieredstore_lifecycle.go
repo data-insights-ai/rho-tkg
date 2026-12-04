@@ -208,6 +208,9 @@ func (es *EventShard) openColdWritableLocked(ts *Store, own int64) error {
 		gate := newGateWait(own, false, false)
 		for !es.tryGateLocked(gate) {
 			es.shardMu.Unlock()
+			if h := ts.upgradeWaitHook; h != nil {
+				h()
+			}
 			time.Sleep(gatePoll)
 			es.shardMu.Lock()
 		}
@@ -233,7 +236,6 @@ func (es *EventShard) openColdWritableLocked(ts *Store, own int64) error {
 // or upgrade if needed, wake a no-rows mark, and schedule growth of a small
 // handle. own is the caller's pin count. Caller holds es.shardMu.
 func (es *EventShard) writableColdLocked(ts *Store, own int64, opens *storecontract.ReadTally) (bool, error) {
-	es.writeEpoch.Add(1) // before the handle can write: a day named from this shard is no longer trusted
 	opened := es.store == nil || es.storeRO
 	if opened {
 		if opens == nil {
@@ -248,6 +250,9 @@ func (es *EventShard) writableColdLocked(ts *Store, own int64, opens *storecontr
 			return false, err
 		}
 	}
+	// The handle is writable and nothing is written yet: no day named
+	// from this shard before now is trusted.
+	es.writeEpoch.Add(1)
 	if err := es.wakeNoRowsLocked(ts); err != nil {
 		return opened, err
 	}
