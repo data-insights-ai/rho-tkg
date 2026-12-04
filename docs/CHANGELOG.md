@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.37] - 2026-12-04
+
 ### Changed
 
 - **An edge create on the tiered store takes the shards' index locks three times instead of twelve (RHO-1044)** —

@@ -81,7 +81,6 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-1006 | The composite, temporal and high-frequency index DDL take the caller's context and meter | idea | 5.18 | - | [rho-read](rho-read.md) |
 | RHO-33 | rho's bytes and commit cost per committed line are measured over a whole run | designed | 5.18 | - | [rho-write](rho-write.md) |
 | RHO-34 | A hot shard takes more than one writer's rate | idea | 5.20 | - | [rho-write](rho-write.md) |
-| RHO-1037 | Writers on different shards no longer meet on the entity-lock stripes and the relationship-type cache | review | next | the coordinating session | [rho-write](rho-write.md) |
 | RHO-35 | Raw rows older than the installation's retention are purged, so rho's disk stays flat | building | 5.13.4 | - | [rho-write](rho-write.md) |
 | RHO-36 | The flush pass over every open writable shard has a bounded cost | idea | 5.20 | - | [rho-write](rho-write.md) |
 | RHO-37 | badger's Clear invalidates every cached relationship column | parked: not on ai-soc's path, not reproduced | later | - | [rho-write](rho-write.md) |
@@ -103,3 +102,4 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-1042 | A day shard made again in one open does not trust a mark of the shard before it | idea | later | - | [rho-read](rho-read.md) |
 | RHO-1043 | Several write transactions open at once | design | next | - | [rho-write](rho-write.md) |
 | RHO-1048 | Writers on different nodes do not wait for one lock of the store | design | next | - | [rho-write](rho-write.md) |
+| RHO-1050 | A transaction beside plain writes to the same nodes loses an update and can fail its rollback | idea | next | - | [rho-write](rho-write.md) |
