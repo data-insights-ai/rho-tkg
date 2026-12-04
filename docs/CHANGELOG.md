@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Writers on different shards no longer meet on the entity locks and the type cache (RHO-1037)** — the entity stripe is a
   mix of the whole ID over 65,536 stripes, and a known relationship type takes the type cache shared; eight writers on
-  their own days reach 3.4 to 4.1 times one writer's rate, 1.5 to 1.7 before (`TestMeasureWritersOnOwnDays`).
+  their own days reach 1.7 to 1.8 times one writer's rate on a quiet host, 1.0 to 1.1 before (`TestMeasureWritersOnOwnDays`).
 
 ## [4.107.33] - 2026-12-03
 

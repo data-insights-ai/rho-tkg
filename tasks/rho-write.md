@@ -122,8 +122,10 @@ days queued behind each other, and the cache was taken exclusive on every create
 #### Test
 
 - `TestMeasureWritersOnOwnDays` (`-tags measure`, by hand): the tiered store with the change log on and a follower, W
-  writers each on its own day; eight writers at least 2.4 times one writer's rate. Before: 1.5 to 1.7 times;
-  after: 3.4 to 4.1 times (best of three rounds, a busy test host); one writer the same rate within noise.
+  writers each on its own day; eight writers at least 1.4 times one writer's rate. On a quiet host, best of three
+  rounds, twice, back to back: before 1.04 and 1.02 times, after 1.78 and 1.70 times (eight writers 119,000 and
+  111,000 edges a second against 67,000 and 66,000); one writer the same rate within noise. A busy host gave the
+  builder 1.5 to 1.7 before and 3.4 to 4.1 after, with a starved single writer: not a figure to quote.
 - `TestShardIndexSpreadsIDs`, `TestManagerPairsInOppositeOrders`, `TestEdgeCreatesRacingEndDeletesLeaveNoOrphan`,
   `TestRelTypeCacheUnderConcurrentCreatesAndRollback`, and the existing lock tests.
 

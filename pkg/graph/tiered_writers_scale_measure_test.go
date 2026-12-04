@@ -24,7 +24,7 @@ const (
 	wsEdges     = 160_000 // edges per run, whatever the writer count
 	wsNodes     = 500     // Process and File nodes per writer
 	wsRounds    = 3       // rounds back to back; the best rate per writer count counts
-	wsBar8      = 2.4     // eight writers reach at least this factor of one writer's rate
+	wsBar8      = 1.4     // eight writers reach at least this factor of one writer's rate (a quiet host: 1.7 to 1.8, 1.0 to 1.1 before)
 	wsDayMillis = int64(24 * time.Hour / time.Millisecond)
 )
 
