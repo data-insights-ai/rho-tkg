@@ -342,25 +342,6 @@ In ai-soc: `TestStoreLayoutMatchesTheAgreedTable` asserts the store's configurat
 
 - Needs the maintainer with ai-soc and Sigma.
 
-### RHO-1028 The live relationship IDs on disk for stores with the adjacency on disk
-
-- area: RHO
-- kind: perf
-- provides: MEM
-- state: idea
-- release: later
-- owner: -
-- depends: -
-- blocks: -
-- links: RHO-1027 (the type index on disk)
-
-#### Goal
-
-A badger store or tiered shard opened with `AdjacencyIndexOnDisk` keeps its type index on disk with one count per
-type in RAM, but still holds the live relationship ID set (`relIDs`, `store/badger/badgerstore.go`) in RAM, one
-entry per relationship. With the adjacency on disk that set moves to the entity keys too, so an open store holds
-nothing per relationship.
-
 ### RHO-1014 A consumer drops the part of the memory store's change log it has read
 
 - area: RHO
