@@ -11,7 +11,7 @@ naming this directory as a module of rho's repository at a rho commit:
 
   replace github.com/dgraph-io/ristretto/v2 => github.com/data-insights-ai/rho-tkg/third_party/ristretto/v2 <version>
 
-where <version> is what `go list -m github.com/data-insights-ai/rho-tkg/third_party/ristretto/v2@<rho commit or tag>`
+where <version> is what `go list -m github.com/data-insights-ai/rho-tkg/third_party/ristretto/v2@<rho commit>`
 prints (a pseudo-version v2.0.0-<time>-<commit>). The path needs /v2 because go.mod declares a /v2 module path;
 without it the go command refuses the version ("has post-v0 module path").
 
