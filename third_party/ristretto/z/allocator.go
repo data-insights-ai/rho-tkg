@@ -1,6 +1,8 @@
 /*
- * SPDX-FileCopyrightText: © Hypermode Inc. <hello@hypermode.com>
+ * SPDX-FileCopyrightText: © 2017-2025 Istari Digital, Inc.
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * Modified from upstream ristretto v2.4.2: AllocatorPool.Return keeps only an allocator's first buffer.
  */
 
 package z

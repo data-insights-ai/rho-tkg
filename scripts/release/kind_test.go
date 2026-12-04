@@ -22,6 +22,7 @@ func TestKindOf(t *testing.T) {
 		"pkg/internal/i/i.go":      []byte("package i\n\nfunc Old() {}\n"),
 		"pkg/a/m_test.go":          []byte("package a\n\nfunc TestX() {}\n"),
 		"scripts/tool/main.go":     []byte("package main\n\nfunc main() {}\n"),
+		"third_party/dep/d.go":     []byte("package d\n\nfunc Old() {}\n"),
 		"pkg/a/measure_helpers.go": []byte("//go:build measure\n\npackage a\n\nfunc Measured() {}\n"),
 	}
 	edit := func(p, src string) tree {
@@ -54,6 +55,7 @@ func TestKindOf(t *testing.T) {
 		{"unchanged", base, patch, ""},
 		{"a body change", edit("pkg/a/a.go", strings.Replace(string(base["pkg/a/a.go"]), "return x", "return x + 1", 1)), patch, ""},
 		{"a tool", edit("scripts/tool/main.go", "package main\n\nfunc main() {}\n\nfunc New() {}\n"), patch, ""},
+		{"a copied dependency's export removed", edit("third_party/dep/d.go", "package d\n"), patch, ""},
 		{"a test file's exports removed", edit("pkg/a/m_test.go", "package a\n"), patch, ""},
 		{"a measure-only export", edit("pkg/a/measure_helpers.go", "//go:build measure\n\npackage a\n\nfunc Measured() {}\n\nfunc More() {}\n"), patch, ""},
 		{"a new func", edit("pkg/a/a.go", aWith("\nfunc G() {}\n")), patch, "G is a new exported name"},
