@@ -40,6 +40,9 @@ func (ts *Store) shardForNode(primaryLabel uint16) *BadgerStore {
 // globally: reference entities all live on the reference shard (+ archive);
 // event labels have no global value index.
 func (ts *Store) IsReferenceLabel(name string) bool {
+	if ts != nil && ts.streams != nil {
+		return ts.home().IsReferenceLabel(name)
+	}
 	return ts.ontology.ClassifyByName(name) == ClassReference
 }
 
@@ -47,6 +50,9 @@ func (ts *Store) IsReferenceLabel(name string) bool {
 // Config.RefTypes: one of it between two reference nodes lives on the
 // reference shard whatever its mint instant.
 func (ts *Store) IsReferenceType(name string) bool {
+	if ts != nil && ts.streams != nil {
+		return ts.home().IsReferenceType(name)
+	}
 	_, ok := ts.refTypes[name]
 	return ok
 }

@@ -1,30 +1,32 @@
 package tiered
 
-// Write streams (PROTOTYPE, not for release). With Config.Streams = N > 1 the
-// store is one graph written through N streams: N tiered stores below one
-// router, each with its own reference part, days and owner index. A create
-// names its stream in its context (store.WithStream); the stream mints the ID
-// on its own node field (31 - stream), so every later door finds the entity's
-// stream from the ID alone. A relationship lives in the stream that wrote it,
-// whatever streams its ends live in. Reads by ID go to one stream; reads by
-// start, by label or by type fold the streams. The router covers the doors
-// of the program's levels path only; history moves, compaction, archive,
-// change log, close and reopen across streams are not built.
+// Write streams. With Config.Streams = N > 1 the store is one graph written
+// through N streams: N tiered stores below a router that holds no shard of its
+// own. A create names its stream in its context (store.WithStream); the stream
+// mints the ID on its own node field (31 - stream), so every later door finds
+// the entity's stream from the ID alone. A relationship lives in the stream
+// that wrote it, whatever streams its ends live in.
+//
+// Every door of the router is routed (by the entity's ID, a unique value's
+// hash, or the home stream for the store's meta and declarations), folded
+// over the streams, sent to every stream, or refused by name with
+// store.ErrStreamsRefused. A door no guard routes reaches the router's
+// checkOpen or checkWritable, which refuse it by name: the router has no
+// shard to answer from.
 
 import (
+	"encoding/binary"
 	"fmt"
 	"hash/fnv"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/generatedcreate"
-	registrypkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/registry"
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
-	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/badger"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
@@ -53,20 +55,23 @@ func (ts *Store) isForeign(raw snowflake.ID) bool {
 	return f >= ts.stream.base && f != ts.stream.field
 }
 
-// newStreams opens the router at cfg.DataDir and its streams below it.
+// newStreams opens the streams below cfg.DataDir and a router over them.
+// An open of a directory that holds data, a read-only open and the change log
+// are refused: a store with streams keeps no stream count to reopen by.
 func newStreams(cfg Config) (*Store, error) {
 	n := cfg.Streams
 	if n > maxStreams {
 		return nil, fmt.Errorf("graph: Config.Streams %d exceeds %d", n, maxStreams)
 	}
-	top := cfg
-	top.Streams = 0
-	top.MemTableSize, top.WarmMemTableSize = 8<<20, 8<<20 // the router holds meta only
-	ts, err := New(top)
-	if err != nil {
-		return nil, err
+	switch {
+	case cfg.ReadOnly:
+		return nil, refuseStreams("New (read-only open)")
+	case cfg.ChangeLog:
+		return nil, refuseStreams("New (change log)")
+	case !cfg.InMemory && dirHoldsData(cfg.DataDir):
+		return nil, refuseStreams("New (reopen)")
 	}
-	ts.legs = new([legStripes]legSet)
+	ts := &Store{closeCh: make(chan struct{}), legs: new(legCache)}
 	for s := 0; s < n; s++ {
 		sub := cfg
 		sub.Streams = 0
@@ -79,12 +84,48 @@ func newStreams(cfg Config) (*Store, error) {
 			for _, o := range ts.streams {
 				_ = o.Close()
 			}
-			_ = ts.Close()
 			return nil, fmt.Errorf("graph: stream %d: %w", s, err)
 		}
 		ts.streams = append(ts.streams, st)
 	}
 	return ts, nil
+}
+
+// dirHoldsData reports whether dir exists with an entry in it.
+func dirHoldsData(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) > 0
+}
+
+// refuseStreams is the refusal of door on a store with streams.
+func refuseStreams(door string) error {
+	return fmt.Errorf("%w: %s", storecontract.ErrStreamsRefused, door)
+}
+
+// tieredStoreMethod is the prefix of this package's Store methods in a stack.
+const tieredStoreMethod = "/pkg/graph/store/tiered.(*Store)."
+
+// refusedDoor is the refusal of the outermost exported Store method on the
+// stack: the door that reached the router's own state.
+func refusedDoor() error {
+	pc := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pc[:runtime.Callers(3, pc)])
+	door := "a door the router does not route"
+	for {
+		f, more := frames.Next()
+		i := strings.Index(f.Function, tieredStoreMethod)
+		if i < 0 {
+			if !strings.Contains(f.Function, "/pkg/graph/store/tiered.") {
+				break
+			}
+		} else if name := f.Function[i+len(tieredStoreMethod):]; name != "" && name[0] >= 'A' && name[0] <= 'Z' {
+			door = name
+		}
+		if !more {
+			break
+		}
+	}
+	return refuseStreams(door)
 }
 
 // Streams is the number of write streams; 1 without them.
@@ -98,10 +139,10 @@ func (ts *Store) Streams() int {
 // StreamStores is the streams' stores, nil without streams.
 func (ts *Store) StreamStores() []*Store { return ts.streams }
 
-// streamOfRaw is the stream that minted raw.
+// streamOfRaw is the stream that minted raw; an ID minted outside the streams'
+// fields lies in the home stream.
 func (ts *Store) streamOfRaw(raw snowflake.ID) *Store {
-	f := idField(raw)
-	if s := 31 - f; s >= 0 && int(s) < len(ts.streams) {
+	if s := 31 - idField(raw); s >= 0 && int(s) < len(ts.streams) {
 		return ts.streams[s]
 	}
 	return ts.streams[0]
@@ -110,6 +151,10 @@ func (ts *Store) streamOfRaw(raw snowflake.ID) *Store {
 func (ts *Store) streamOfNode(id types.NodeID) *Store { return ts.streamOfRaw(id.SnowflakeID()) }
 func (ts *Store) streamOfRel(id types.RelID) *Store   { return ts.streamOfRaw(id.SnowflakeID()) }
 
+// home is the stream that holds the store's meta and answers for the
+// declarations every stream holds.
+func (ts *Store) home() *Store { return ts.streams[0] }
+
 func (ts *Store) streamAt(s int) *Store {
 	if s < 0 {
 		s = -s
@@ -117,7 +162,10 @@ func (ts *Store) streamAt(s int) *Store {
 	return ts.streams[s%len(ts.streams)]
 }
 
-// all runs fn on every stream and then on the router, the first error kept.
+// streamIndex is st's place among the router's streams.
+func (ts *Store) streamIndex(st *Store) int { return int(31 - st.stream.field) }
+
+// all runs fn on every stream, the first error kept.
 func (ts *Store) all(fn func(*Store) error) error {
 	var first error
 	for _, st := range ts.streams {
@@ -125,10 +173,22 @@ func (ts *Store) all(fn func(*Store) error) error {
 			first = err
 		}
 	}
-	if err := fn(ts); err != nil && first == nil {
-		first = err
-	}
 	return first
+}
+
+// oneStream is the stream every ID of a batch lies in; ok false when they lie
+// in two or more, which no write spans.
+func oneStream[T any](ts *Store, items []T, of func(T) *Store) (*Store, bool) {
+	if len(items) == 0 {
+		return ts.home(), true
+	}
+	st := of(items[0])
+	for _, it := range items[1:] {
+		if of(it) != st {
+			return nil, false
+		}
+	}
+	return st, true
 }
 
 // --- Mint ---
@@ -166,7 +226,7 @@ func (ts *Store) MintRelIDAtStream(stream int, start types.NodeID, at types.Inst
 	return st.mintRelID(start, owner.refShard.HasNodeID(raw) || (archive != nil && archive.HasNodeID(raw)), at, set)
 }
 
-// --- Writes, routed by the entity's ID ---
+// --- Writes that read both ends, each in its own stream ---
 
 func (ts *Store) sReadRelEnds(start, end types.NodeID) (generatedcreate.RelEnds, error) {
 	ends := generatedcreate.RelEnds{Start: start, End: end}
@@ -200,68 +260,6 @@ func (ts *Store) foreignHash(id types.NodeID) (string, error) {
 	return ts.stream.router.streamOfNode(id).NodeIntegrityHash(id)
 }
 
-// --- Where a node's legs lie ---
-
-// legStripes guard legs: for each node, the streams other than its own that
-// hold legs of it, as a bit set. A read of a node's relationships asks its
-// own stream and these only. PROTOTYPE: in memory; a real stream keeps it at
-// the node's own stream.
-const legStripes = 256
-
-type legSet struct {
-	mu sync.Mutex
-	m  map[types.NodeID]uint32
-}
-
-// noteLegs records, before r is written, that its stream holds legs of each
-// end another stream owns.
-func (ts *Store) noteLegs(r *types.Relationship) {
-	w := ts.streamOfRel(r.ID()).stream.field
-	for _, n := range [2]types.NodeID{r.StartNodeID(), r.EndNodeID()} {
-		if ts.streamOfNode(n).stream.field == w {
-			continue
-		}
-		bit := uint32(1) << uint(31-w)
-		ls := &ts.legs[uint64(n)%legStripes]
-		ls.mu.Lock()
-		if ls.m == nil {
-			ls.m = map[types.NodeID]uint32{}
-		}
-		ls.m[n] |= bit
-		ls.mu.Unlock()
-	}
-}
-
-// streamsOf is n's own stream and the streams that hold legs of it.
-func (ts *Store) streamsOf(n types.NodeID) []*Store {
-	own := ts.streamOfNode(n)
-	ls := &ts.legs[uint64(n)%legStripes]
-	ls.mu.Lock()
-	bits := ls.m[n]
-	ls.mu.Unlock()
-	if bits == 0 {
-		return []*Store{own}
-	}
-	out := []*Store{own}
-	for s, st := range ts.streams {
-		if bits&(1<<uint(s)) != 0 && st != own {
-			out = append(out, st)
-		}
-	}
-	return out
-}
-
-// LegNodes is the number of nodes some stream other than their own holds legs of.
-func (ts *Store) LegNodes() int {
-	n := 0
-	for i := range ts.legs {
-		ts.legs[i].mu.Lock()
-		n += len(ts.legs[i].m)
-		ts.legs[i].mu.Unlock()
-	}
-	return n
-}
-
 // --- Unique owners: a value's claim lives in one stream, by its hash ---
 
 func (ts *Store) ownerStream(label uint16, key, valueKey string) *Store {
@@ -273,383 +271,112 @@ func (ts *Store) ownerStream(label uint16, key, valueKey string) *Store {
 	return ts.streams[int(h.Sum32()%uint32(len(ts.streams)))]
 }
 
-// --- Reads folded over the streams ---
+// --- Where a node's legs lie ---
 
-func (ts *Store) sGetNodesByIDsMetered(ids []types.NodeID, t *storecontract.ReadTally) ([]*types.Node, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	first := ts.streamOfNode(ids[0])
-	one := true
-	for _, id := range ids[1:] {
-		if ts.streamOfNode(id) != first {
-			one = false
-			break
-		}
-	}
-	if one {
-		return first.GetNodesByIDsMetered(ids, t)
-	}
-	var out []*types.Node
-	for _, id := range ids {
-		rows, err := ts.streamOfNode(id).GetNodesByIDsMetered([]types.NodeID{id}, t)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rows...)
-	}
-	return out, nil
-}
-
-func (ts *Store) sGetRelationshipsByIDsMetered(ids []types.RelID, t *storecontract.ReadTally) ([]*types.Relationship, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	first := ts.streamOfRel(ids[0])
-	one := true
-	for _, id := range ids[1:] {
-		if ts.streamOfRel(id) != first {
-			one = false
-			break
-		}
-	}
-	if one {
-		return first.GetRelationshipsByIDsMetered(ids, t)
-	}
-	var out []*types.Relationship
-	for _, id := range ids {
-		rows, err := ts.streamOfRel(id).GetRelationshipsByIDsMetered([]types.RelID{id}, t)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rows...)
-	}
-	return out, nil
-}
-
-func limitNodes(rows []*types.Node, opts QueryOpts) []*types.Node {
-	if opts.Limit > 0 && len(rows) > opts.Limit {
-		return rows[:opts.Limit]
-	}
-	return rows
-}
-
-func (ts *Store) sNodesByLabel(token uint16, opts QueryOpts) ([]*types.Node, error) {
-	if s := opts.LocalStream; s > 0 {
-		return ts.streamAt(s-1).NodesByLabel(token, opts)
-	}
-	var out []*types.Node
-	for _, st := range ts.streams {
-		rows, err := st.NodesByLabel(token, opts)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rows...)
-	}
-	return limitNodes(out, opts), nil
-}
-
-func (ts *Store) sNodesByLabelAndPropertyKeys(labelToken uint16, key string, valueKeys []string, opts QueryOpts) ([]*types.Node, error) {
-	if s := opts.LocalStream; s > 0 {
-		return ts.streamAt(s-1).NodesByLabelAndPropertyKeys(labelToken, key, valueKeys, opts)
-	}
-	var out []*types.Node
-	for _, st := range ts.streams {
-		rows, err := st.NodesByLabelAndPropertyKeys(labelToken, key, valueKeys, opts)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rows...)
-	}
-	return limitNodes(out, opts), nil
-}
-
-func (ts *Store) sOutgoing(nid types.NodeID, typeToken uint16, depth ShardDepth) ([]*types.Relationship, error) {
-	var out []*types.Relationship
-	for _, st := range ts.streamsOf(nid) {
-		rows, err := st.OutgoingRelationshipsByDepth(nid, typeToken, depth)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rows...)
-	}
-	return out, nil
-}
-
-func (ts *Store) sIncomingDegree(nid types.NodeID, typeToken uint16) (int, error) {
-	n := 0
-	for _, st := range ts.streamsOf(nid) {
-		m, err := st.IncomingDegree(nid, typeToken)
-		if err != nil {
-			return 0, err
-		}
-		n += m
-	}
-	return n, nil
-}
-
-// sEachByStart merges the streams' reads of a node's relationships by
-// (start, ID), each stream's read as the store's own.
-func (ts *Store) sEachByStart(nid types.NodeID, typeToken uint16, incoming bool, starts storecontract.ValidStartRange, descending bool, t *storecontract.ReadTally, named bool, fn func(*byStartRead, badger.AdjacentByStartRow) bool) error {
-	if err := ts.checkOpen(); err != nil {
-		return err
-	}
-	if !ts.adjByStart {
-		return storecontract.ErrAdjacencyByValidStartUnsupported
-	}
-	if typeToken == 0 {
-		return fmt.Errorf("%w: a relationship type is required", storecontract.ErrAdjacencyByValidStartUnsupported)
-	}
-	if err := storecontract.ValidateNodeID(nid); err != nil {
-		return err
-	}
-	if starts.From > starts.To {
-		return nil
-	}
-	its := make([]*byStartIter, 0, len(ts.streams))
-	for _, st := range ts.streamsOf(nid) {
-		rd := &byStartRead{ts: st, nid: nid, tok: typeToken, incoming: incoming, desc: descending, t: t}
-		if named {
-			rd.named = map[types.RelID]storecontract.AdjacentEnd{}
-		}
-		if it := rd.iter(starts); it != nil {
-			its = append(its, it)
-		}
-	}
-	for {
-		var best *byStartIter
-		var bestSrc *byStartSource
-		for _, it := range its {
-			src, err := it.head()
-			if err != nil {
-				return err
-			}
-			if src != nil && (bestSrc == nil || it.rd.before(src.row(), bestSrc.row())) {
-				best, bestSrc = it, src
-			}
-		}
-		if bestSrc == nil {
-			return nil
-		}
-		if !fn(best.rd, bestSrc.pop()) {
-			return nil
-		}
-	}
-}
-
-func (ts *Store) sForEachNodeID(fn func(types.NodeID) bool) error {
-	stop := false
-	for _, st := range ts.streams {
-		if err := st.ForEachNodeID(func(id types.NodeID) bool { stop = !fn(id); return !stop }); err != nil || stop {
-			return err
-		}
-	}
-	return nil
-}
-
-func (ts *Store) sForEachRelID(fn func(types.RelID) bool) error {
-	stop := false
-	for _, st := range ts.streams {
-		if err := st.ForEachRelID(func(id types.RelID) bool { stop = !fn(id); return !stop }); err != nil || stop {
-			return err
-		}
-	}
-	return nil
-}
-
-func (ts *Store) sForEachNodeHistoryIDByDepth(depth ShardDepth, fn func(types.NodeID) bool) error {
-	stop := false
-	for _, st := range ts.streams {
-		if err := st.ForEachNodeHistoryIDByDepth(depth, func(id types.NodeID) bool { stop = !fn(id); return !stop }); err != nil || stop {
-			return err
-		}
-	}
-	return nil
-}
-
-func (ts *Store) sForEachRelHistoryIDByDepth(depth ShardDepth, fn func(types.RelID) bool) error {
-	stop := false
-	for _, st := range ts.streams {
-		if err := st.ForEachRelHistoryIDByDepth(depth, func(id types.RelID) bool { stop = !fn(id); return !stop }); err != nil || stop {
-			return err
-		}
-	}
-	return nil
-}
-
-// --- Read snapshot: each stream's own, opened on its first read ---
-
-type streamsSnapshot struct {
-	ts    *Store
-	subs  []storecontract.ReadSnapshot
-	tally *storecontract.ReadTally
-}
-
-func (r *streamsSnapshot) of(raw snowflake.ID) storecontract.ReadSnapshot {
-	st := r.ts.streamOfRaw(raw)
-	for i, s := range r.ts.streams {
-		if s == st {
-			if r.subs[i] == nil {
-				r.subs[i] = s.NewReadSnapshot()
-				if r.tally != nil {
-					r.subs[i].(storecontract.ReadSnapshotMeterCapability).MeterReads(r.tally)
-				}
-			}
-			return r.subs[i]
-		}
-	}
-	return nil
-}
-
-func (r *streamsSnapshot) MeterReads(t *storecontract.ReadTally) {
-	r.tally = t
-	for _, s := range r.subs {
-		if s != nil {
-			s.(storecontract.ReadSnapshotMeterCapability).MeterReads(t)
-		}
-	}
-}
-
-func (r *streamsSnapshot) GetNode(id types.NodeID) (*types.Node, error) {
-	return r.of(id.SnowflakeID()).GetNode(id)
-}
-
-func (r *streamsSnapshot) LendNode(id types.NodeID) (*types.Node, error) {
-	return r.of(id.SnowflakeID()).(storecontract.ReadSnapshotLendCapability).LendNode(id)
-}
-
-func (r *streamsSnapshot) GetRelationship(id types.RelID) (*types.Relationship, error) {
-	return r.of(id.SnowflakeID()).GetRelationship(id)
-}
-
-func (r *streamsSnapshot) LendRelationship(id types.RelID) (*types.Relationship, error) {
-	return r.of(id.SnowflakeID()).(storecontract.ReadSnapshotLendCapability).LendRelationship(id)
-}
-
-func (r *streamsSnapshot) HasNodeHistory(id types.NodeID) (bool, error) {
-	return r.of(id.SnowflakeID()).HasNodeHistory(id)
-}
-
-func (r *streamsSnapshot) HasRelHistory(id types.RelID) (bool, error) {
-	return r.of(id.SnowflakeID()).HasRelHistory(id)
-}
-
-func (r *streamsSnapshot) NodeHistoryTemporalMeta(id types.NodeID) ([]storecontract.VersionTemporalMeta, error) {
-	return r.of(id.SnowflakeID()).NodeHistoryTemporalMeta(id)
-}
-
-func (r *streamsSnapshot) RelHistoryTemporalMeta(id types.RelID) ([]storecontract.VersionTemporalMeta, error) {
-	return r.of(id.SnowflakeID()).RelHistoryTemporalMeta(id)
-}
-
-func (r *streamsSnapshot) GetNodeVersion(id types.NodeID, version uint32) (*types.Node, error) {
-	return r.of(id.SnowflakeID()).GetNodeVersion(id, version)
-}
-
-func (r *streamsSnapshot) GetRelVersion(id types.RelID, version uint32) (*types.Relationship, error) {
-	return r.of(id.SnowflakeID()).GetRelVersion(id, version)
-}
-
-func (r *streamsSnapshot) GetNodeHistory(id types.NodeID) ([]*types.Node, error) {
-	return r.of(id.SnowflakeID()).GetNodeHistory(id)
-}
-
-func (r *streamsSnapshot) GetRelHistory(id types.RelID) ([]*types.Relationship, error) {
-	return r.of(id.SnowflakeID()).GetRelHistory(id)
-}
-
-func (r *streamsSnapshot) Release() {
-	for _, s := range r.subs {
-		if s != nil {
-			s.Release()
-		}
-	}
-}
-
-func (r *streamsSnapshot) Close() {
-	for i, s := range r.subs {
-		if s != nil {
-			s.Close()
-			r.subs[i] = nil
-		}
-	}
-}
-
-// --- Registries and declarations go to every stream ---
-
-func (ts *Store) sSetNameRegistries(labels *registrypkg.LabelRegistry, relTypes *registrypkg.RelTypeRegistry) {
-	for _, st := range ts.streams {
-		st.SetNameRegistries(labels, relTypes)
-	}
-}
-
-func (ts *Store) sSetLabelRegistry(reg *registrypkg.LabelRegistry) {
-	for _, st := range ts.streams {
-		st.SetLabelRegistry(reg)
-	}
-}
-
-func (ts *Store) sSetPropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) {
-	for _, st := range ts.streams {
-		st.SetPropertyKeyRegistry(reg)
-	}
-}
-
-func (ts *Store) sSetValidAxis(a types.ValidAxis) {
-	for _, st := range ts.streams {
-		st.SetValidAxis(a)
-	}
-}
-
-func (ts *Store) sRelationshipsByType(token uint16, opts QueryOpts) ([]*types.Relationship, error) {
-	var out []*types.Relationship
-	for _, st := range ts.streams {
-		rows, err := st.RelationshipsByType(token, opts)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rows...)
-	}
-	if opts.Limit > 0 && len(out) > opts.Limit {
-		out = out[:opts.Limit]
-	}
-	return out, nil
-}
-
-func (ts *Store) sSum(fn func(*Store) (int, error)) (int, error) {
-	n := 0
-	for _, st := range ts.streams {
-		m, err := fn(st)
-		if err != nil {
-			return 0, err
-		}
-		n += m
-	}
-	return n, nil
-}
-
-// streamsTrace (RHO_STREAMS_TRACE set) records each door that reaches the
-// router's own shards: a door the prototype does not route.
-var streamsTrace = os.Getenv("RHO_STREAMS_TRACE") != ""
-
-var (
-	unroutedMu sync.Mutex
-	unrouted   = map[string]int{}
+// A stream that writes a relationship with an end another stream owns marks
+// itself in the end's leg stub: a meta entry at the end's own stream, written
+// before the relationship. A read of a node's relationships asks the node's
+// own stream and the streams its stub marks. The stubs are read through a
+// cache of at most legStripes * legStripeEntries nodes.
+const (
+	legStripes       = 256
+	legStripeEntries = 256
+	legStubPrefix    = "streams/legs/"
 )
 
-func traceUnrouted() {
-	pc := make([]uintptr, 3)
-	n := runtime.Callers(3, pc)
-	frames := runtime.CallersFrames(pc[:n])
-	f, _ := frames.Next()
-	unroutedMu.Lock()
-	unrouted[f.Function]++
-	unroutedMu.Unlock()
+type legStripe struct {
+	mu sync.Mutex
+	m  map[types.NodeID]uint32
 }
 
-// UnroutedDoors are the doors that reached the router's own shards, with their counts (RHO_STREAMS_TRACE).
-func UnroutedDoors() map[string]int {
-	unroutedMu.Lock()
-	defer unroutedMu.Unlock()
-	return maps.Clone(unrouted)
+type legCache [legStripes]legStripe
+
+// legStubKey is the meta key of n's leg stub.
+func legStubKey(n types.NodeID) string {
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], uint64(n))
+	return legStubPrefix + string(b[:])
+}
+
+// legBitsLocked is n's stub, from the cache or read from n's own stream; the
+// stripe's lock is held.
+func (ts *Store) legBitsLocked(ls *legStripe, n types.NodeID) (uint32, error) {
+	if bits, ok := ls.m[n]; ok {
+		return bits, nil
+	}
+	raw, err := ts.streamOfNode(n).MetaGet(legStubKey(n))
+	if err != nil {
+		return 0, err
+	}
+	var bits uint32
+	if len(raw) == 4 {
+		bits = binary.BigEndian.Uint32(raw)
+	}
+	if ls.m == nil {
+		ls.m = make(map[types.NodeID]uint32, legStripeEntries)
+	}
+	if len(ls.m) >= legStripeEntries {
+		for k := range ls.m { // one entry leaves, in map order
+			delete(ls.m, k)
+			break
+		}
+	}
+	ls.m[n] = bits
+	return bits, nil
+}
+
+// noteLegs marks r's stream in the stub of each end another stream owns,
+// before r is written.
+func (ts *Store) noteLegs(r *types.Relationship) error {
+	w := ts.streamOfRel(r.ID())
+	bit := uint32(1) << uint(ts.streamIndex(w))
+	for _, n := range [2]types.NodeID{r.StartNodeID(), r.EndNodeID()} {
+		own := ts.streamOfNode(n)
+		if own == w {
+			continue
+		}
+		ls := &ts.legs[uint64(n)%legStripes]
+		ls.mu.Lock()
+		bits, err := ts.legBitsLocked(ls, n)
+		if err == nil && bits&bit == 0 {
+			var b [4]byte
+			binary.BigEndian.PutUint32(b[:], bits|bit)
+			if err = own.MetaSet(legStubKey(n), b[:]); err == nil {
+				ls.m[n] = bits | bit
+			}
+		}
+		ls.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// streamsOf is n's own stream and the streams its stub marks.
+func (ts *Store) streamsOf(n types.NodeID) ([]*Store, error) {
+	own := ts.streamOfNode(n)
+	ls := &ts.legs[uint64(n)%legStripes]
+	ls.mu.Lock()
+	bits, err := ts.legBitsLocked(ls, n)
+	ls.mu.Unlock()
+	if err != nil || bits == 0 {
+		return []*Store{own}, err
+	}
+	out := []*Store{own}
+	for s, st := range ts.streams {
+		if bits&(1<<uint(s)) != 0 && st != own {
+			out = append(out, st)
+		}
+	}
+	return out, nil
+}
+
+// dropLegCache empties the stub cache (Clear).
+func (ts *Store) dropLegCache() {
+	for i := range ts.legs {
+		ts.legs[i].mu.Lock()
+		ts.legs[i].m = nil
+		ts.legs[i].mu.Unlock()
+	}
 }

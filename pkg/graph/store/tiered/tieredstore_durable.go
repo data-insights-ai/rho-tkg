@@ -11,6 +11,9 @@ import (
 // DurableFlushSupported implements store.DurableFlushCapability: false for an
 // InMemory tiered store (its shards have no write-ahead log).
 func (ts *Store) DurableFlushSupported() bool {
+	if ts != nil && ts.streams != nil {
+		return ts.home().DurableFlushSupported()
+	}
 	return ts != nil && !ts.inMemory
 }
 
@@ -26,6 +29,9 @@ func (ts *Store) DurableFlushSupported() bool {
 // its last sync is not fsynced again. Every shard is attempted; the errors are
 // joined, and a failed shard keeps its pending operations for the next flush.
 func (ts *Store) DurableFlush() error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.DurableFlush() })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

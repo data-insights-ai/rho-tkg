@@ -41,6 +41,9 @@ func shardAnswer(f, t types.Instant, has bool, err error) (shardStamps, error) {
 // same rows, exact on every shape, paid only by entities whose history spans
 // shards.
 func (ts *Store) NodeHistoryStamps(nid types.NodeID) (types.Instant, types.Instant, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).NodeHistoryStamps(nid)
+	}
 	return ts.NodeHistoryStampsMetered(nid, nil)
 }
 
@@ -49,6 +52,9 @@ func (ts *Store) NodeHistoryStamps(nid types.NodeID) (types.Instant, types.Insta
 // snapshot, which counts its decodes too; store.NodeStampsMeteredCapability;
 // nil: none).
 func (ts *Store) NodeHistoryStampsMetered(nid types.NodeID, t *storecontract.ReadTally) (types.Instant, types.Instant, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).NodeHistoryStampsMetered(nid, t)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, 0, false, err
 	}
@@ -155,6 +161,9 @@ var _ storecontract.HistorySuffixCapability = (*Store)(nil)
 // between is opened and charged again and a holder that appeared since the
 // count ends the walk with ErrHistorySpansShards. No holder: nothing visited.
 func (ts *Store) NodeHistoryNewestFirst(nid types.NodeID, t *storecontract.ReadTally, visit func(storecontract.VersionTemporalMeta, bool) bool) (bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).NodeHistoryNewestFirst(nid, t, visit)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return false, err
 	}

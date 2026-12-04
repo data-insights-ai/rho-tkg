@@ -32,8 +32,8 @@ const (
 type Config struct {
 	// DataDir is the root data directory. Required unless InMemory is true.
 	DataDir string
-	// Streams (PROTOTYPE) is the number of write streams of the one graph,
-	// each a store under DataDir/stream-NN; 0 or 1: none.
+	// Streams is the number of write streams of the one graph, each a store
+	// under DataDir/stream-NN; 0 or 1: none (tieredstore_streams.go).
 	Streams int
 	stream  streamSpec
 	// InMemory creates in-memory shards (testing only).
@@ -490,11 +490,12 @@ type Store struct {
 	// and no file is written.
 	readOnly bool
 
-	// streams (PROTOTYPE) are the write streams this router routes to; nil
-	// for a store without them. stream is this store's place as a stream.
+	// streams are the write streams this router routes to; nil for a store
+	// without them. stream is this store's place as a stream; legs caches
+	// the router's leg stubs (tieredstore_streams.go).
 	streams []*Store
 	stream  streamSpec
-	legs    *[legStripes]legSet
+	legs    *legCache
 
 	// validAxis is the store's valid axis (round 11,
 	// store.ValidAxisCapability): the reference shard's, which holds the mode
@@ -1475,6 +1476,9 @@ func (ts *Store) markWritableAtOpen(cutoff time.Time, promote bool) error {
 // MetaGet delegates to the reference shard (which is always present and
 // persistent). The graph-layer schema_version marker lives there.
 func (ts *Store) MetaGet(key string) ([]byte, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.home().MetaGet(key)
+	}
 	if ts == nil {
 		return nil, ErrNilStore
 	}
@@ -1486,6 +1490,9 @@ func (ts *Store) MetaGet(key string) ([]byte, error) {
 
 // MetaSet delegates to the reference shard.
 func (ts *Store) MetaSet(key string, value []byte) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.MetaSet(key, value) })
+	}
 	if ts == nil {
 		return ErrNilStore
 	}
@@ -1499,6 +1506,9 @@ func (ts *Store) MetaSet(key string, value []byte) error {
 // shard's write-ahead log is fsynced): for a meta entry that must not be lost
 // while rows written after it to an event shard survive a power loss.
 func (ts *Store) MetaSetDurable(key string, value []byte) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.MetaSetDurable(key, value) })
+	}
 	if ts == nil {
 		return ErrNilStore
 	}
@@ -1512,6 +1522,9 @@ func (ts *Store) MetaSetDurable(key string, value []byte) error {
 // format marker with the entry (store.MetaFormatMarkerCapability): the
 // reference shard opens with the store, so its refusal fails the open.
 func (ts *Store) MetaSetDurableRaising(key string, value []byte, marker uint16) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.MetaSetDurableRaising(key, value, marker) })
+	}
 	if ts == nil {
 		return ErrNilStore
 	}
@@ -1526,12 +1539,8 @@ func (ts *Store) MetaSetDurableRaising(key string, value []byte, marker uint16) 
 // type), so a single canonical registry stored on refShard is sufficient.
 func (ts *Store) SavePropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) error {
 	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.savePropertyKeyRegistry(reg) })
+		return ts.all(func(st *Store) error { return st.SavePropertyKeyRegistry(reg) })
 	}
-	return ts.savePropertyKeyRegistry(reg)
-}
-
-func (ts *Store) savePropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) error {
 	if ts == nil {
 		return ErrNilStore
 	}
@@ -1543,6 +1552,9 @@ func (ts *Store) savePropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) e
 
 // LoadPropertyKeyRegistry delegates to the reference shard.
 func (ts *Store) LoadPropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) (bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.home().LoadPropertyKeyRegistry(reg)
+	}
 	if ts == nil {
 		return false, ErrNilStore
 	}
@@ -1577,7 +1589,10 @@ func (ts *Store) newShardStore(cfg BadgerStoreConfig) (*BadgerStore, error) {
 // its own at open).
 func (ts *Store) SetNameRegistries(labels *registrypkg.LabelRegistry, relTypes *registrypkg.RelTypeRegistry) {
 	if ts != nil && ts.streams != nil {
-		ts.sSetNameRegistries(labels, relTypes)
+		for _, st := range ts.streams {
+			st.SetNameRegistries(labels, relTypes)
+		}
+		return
 	}
 	if ts == nil {
 		return
@@ -1619,6 +1634,9 @@ func (ts *Store) SetNameRegistries(labels *registrypkg.LabelRegistry, relTypes *
 // (a closed shard holds none); nil without dictionaries. It opens no shard and
 // counts no shard access.
 func (ts *Store) ValueDictionaryStats() []storecontract.ValueDictionaryStats {
+	if ts != nil && ts.streams != nil {
+		return foldStats(ts, (*Store).ValueDictionaryStats)
+	}
 	st := ts.vdPlan.Stats()
 	if st == nil {
 		return nil
@@ -1652,7 +1670,10 @@ func (ts *Store) ValueDictionaryStats() []storecontract.ValueDictionaryStats {
 
 func (ts *Store) SetPropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) {
 	if ts != nil && ts.streams != nil {
-		ts.sSetPropertyKeyRegistry(reg)
+		for _, st := range ts.streams {
+			st.SetPropertyKeyRegistry(reg)
+		}
+		return
 	}
 	if ts == nil {
 		return
@@ -1690,9 +1711,7 @@ func (ts *Store) SetPropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) {
 // Close closes all shards and saves the catalog. Idempotent via sync.Once.
 func (ts *Store) Close() error {
 	if ts != nil && ts.streams != nil {
-		for _, st := range ts.streams {
-			_ = st.Close()
-		}
+		return ts.sClose()
 	}
 	if ts == nil {
 		return ErrNilStore
@@ -1871,6 +1890,9 @@ func (ts *Store) backgroundError() error {
 //
 // Returns nil when there was no background error to clear.
 func (ts *Store) RecoverBackgroundError() error {
+	if ts != nil && ts.streams != nil {
+		return ts.sRecover()
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -1896,6 +1918,9 @@ func (ts *Store) RecoverBackgroundError() error {
 // checkWritable refuses a file-backed write of a read-only store (the
 // shards refuse their own writes).
 func (ts *Store) checkWritable() error {
+	if ts != nil && ts.streams != nil {
+		return refusedDoor()
+	}
 	if ts != nil && ts.readOnly {
 		return ErrReadOnly
 	}
@@ -1906,8 +1931,8 @@ func (ts *Store) checkOpen() error {
 	if ts == nil {
 		return ErrNilStore
 	}
-	if ts.streams != nil && streamsTrace {
-		traceUnrouted()
+	if ts.streams != nil {
+		return refusedDoor()
 	}
 	if ts.closeCh == nil || ts.refShard == nil {
 		return ErrStoreClosed
@@ -1943,6 +1968,9 @@ func (ts *Store) beginSequentialStoreWideOperation() (func(), error) {
 // free the underlying DB while Clear was still touching it — Badger v4 Flush on
 // a closed DB blocks forever.
 func (ts *Store) Clear() error {
+	if ts != nil && ts.streams != nil {
+		return ts.sClear()
+	}
 	if err := ts.checkWritable(); err != nil {
 		return err
 	}

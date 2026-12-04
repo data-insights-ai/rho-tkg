@@ -26,6 +26,11 @@ var (
 // ForEachRelPropertyTxMemberAfter implements
 // store.RelPropertyTxMemberPageCapability.
 func (ts *Store) ForEachRelPropertyTxMemberAfter(relTypeToken uint16, propertyKey, valueKey string, after types.RelID, limit int, fn func(id types.RelID, firstTxFrom types.Instant) bool) error {
+	if ts != nil && ts.streams != nil {
+		return foldPage2(ts, limit, fn, func(st *Store, f func(types.RelID, types.Instant) bool) error {
+			return st.ForEachRelPropertyTxMemberAfter(relTypeToken, propertyKey, valueKey, after, limit, f)
+		})
+	}
 	return pagePropertyTxMembers(ts, func(bs *BadgerStore) (storecontract.PropertyIndexOptions, bool, error) {
 		return bs.RelPropertyIndexOptions(relTypeToken, propertyKey)
 	}, func(bs *BadgerStore, f func(types.RelID, types.Instant) bool) error {
@@ -36,6 +41,11 @@ func (ts *Store) ForEachRelPropertyTxMemberAfter(relTypeToken uint16, propertyKe
 // ForEachNodePropertyTxMemberAfter implements
 // store.NodePropertyTxMemberPageCapability.
 func (ts *Store) ForEachNodePropertyTxMemberAfter(labelToken uint16, propertyKey, valueKey string, after types.NodeID, limit int, fn func(id types.NodeID, firstTxFrom types.Instant) bool) error {
+	if ts != nil && ts.streams != nil {
+		return foldPage2(ts, limit, fn, func(st *Store, f func(types.NodeID, types.Instant) bool) error {
+			return st.ForEachNodePropertyTxMemberAfter(labelToken, propertyKey, valueKey, after, limit, f)
+		})
+	}
 	return pagePropertyTxMembers(ts, func(bs *BadgerStore) (storecontract.PropertyIndexOptions, bool, error) {
 		return bs.PropertyIndexOptions(labelToken, propertyKey)
 	}, func(bs *BadgerStore, f func(types.NodeID, types.Instant) bool) error {
@@ -92,6 +102,9 @@ func mergeMemberPages[ID ~int64](lists [][]txMember[ID], limit int, fn func(ID, 
 // members on every shard (NodesByLabel at DepthAll), ascending, each once,
 // without reading a row.
 func (ts *Store) NodeIDsByLabel(labelToken uint16) ([]types.NodeID, error) {
+	if ts != nil && ts.streams != nil {
+		return foldSlice(ts, func(st *Store) ([]types.NodeID, error) { return st.NodeIDsByLabel(labelToken) })
+	}
 	return ts.NodeIDsByLabelMetered(labelToken, nil)
 }
 
@@ -100,6 +113,9 @@ func (ts *Store) NodeIDsByLabel(labelToken uint16) ([]types.NodeID, error) {
 // before allocation. Closed shard opens are charged before opening; a shard
 // sealed with none of the label is skipped.
 func (ts *Store) NodeIDsByLabelMetered(labelToken uint16, t *storecontract.ReadTally) ([]types.NodeID, error) {
+	if ts != nil && ts.streams != nil {
+		return foldSlice(ts, func(st *Store) ([]types.NodeID, error) { return st.NodeIDsByLabelMetered(labelToken, t) })
+	}
 	ts.noteTypeScan("NodeIDsByLabel")
 	if err := storecontract.ValidateLabelToken(labelToken); err != nil {
 		return nil, err
@@ -118,11 +134,17 @@ func (ts *Store) NodeIDsByLabelMetered(labelToken uint16, t *storecontract.ReadT
 // members on every shard (RelationshipsByType at DepthAll), ascending, each
 // once, without reading a row.
 func (ts *Store) RelIDsByType(typeToken uint16) ([]types.RelID, error) {
+	if ts != nil && ts.streams != nil {
+		return foldSlice(ts, func(st *Store) ([]types.RelID, error) { return st.RelIDsByType(typeToken) })
+	}
 	return ts.RelIDsByTypeMetered(typeToken, nil)
 }
 
 // RelIDsByTypeMetered is NodeIDsByLabelMetered for a relationship type.
 func (ts *Store) RelIDsByTypeMetered(typeToken uint16, t *storecontract.ReadTally) ([]types.RelID, error) {
+	if ts != nil && ts.streams != nil {
+		return foldSlice(ts, func(st *Store) ([]types.RelID, error) { return st.RelIDsByTypeMetered(typeToken, t) })
+	}
 	ts.noteTypeScan("RelIDsByType")
 	if err := storecontract.ValidateRelTypeToken(typeToken); err != nil {
 		return nil, err

@@ -21,6 +21,11 @@ var _ storecontract.EntityLendBatchCapability = (*Store)(nil)
 // shard's cache serves and keeps the rows). ids need not be ascending. Pins
 // are taken one at a time (withPin).
 func (ts *Store) LendNodesSorted(ids []types.NodeID, out []*types.Node) error {
+	if ts != nil && ts.streams != nil {
+		return lendSplit(ts, ids, out, ts.streamOfNode, func(st *Store, ids []types.NodeID, out []*types.Node) error {
+			return st.LendNodesSortedMetered(ids, out, nil)
+		})
+	}
 	return ts.LendNodesSortedMetered(ids, out, nil)
 }
 
@@ -31,6 +36,11 @@ func (ts *Store) LendNodesSorted(ids []types.NodeID, out []*types.Node) error {
 // stored bytes in meter before the decode (ReadWork.DecodedBytes); a row the
 // shard's cache serves counts nothing. A nil meter is LendNodesSorted.
 func (ts *Store) LendNodesSortedMetered(ids []types.NodeID, out []*types.Node, meter *storecontract.ReadMeter) error {
+	if ts != nil && ts.streams != nil {
+		return lendSplit(ts, ids, out, ts.streamOfNode, func(st *Store, ids []types.NodeID, out []*types.Node) error {
+			return st.LendNodesSortedMetered(ids, out, meter)
+		})
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -109,12 +119,22 @@ func (es *EventShard) meterOpen(meter *storecontract.ReadMeter, door string) err
 // pin at a time, so a probe over many cold shards keeps at most one of them
 // pinned; a shard read for its own IDs is pinned again by the probe.
 func (ts *Store) LendRelationshipsSorted(ids []types.RelID, out []*types.Relationship) error {
+	if ts != nil && ts.streams != nil {
+		return lendSplit(ts, ids, out, ts.streamOfRel, func(st *Store, ids []types.RelID, out []*types.Relationship) error {
+			return st.LendRelationshipsSortedMetered(ids, out, nil)
+		})
+	}
 	return ts.LendRelationshipsSortedMetered(ids, out, nil)
 }
 
 // LendRelationshipsSortedMetered is LendRelationshipsSorted under a read
 // budget, as LendNodesSortedMetered; the miss probe's opens count too.
 func (ts *Store) LendRelationshipsSortedMetered(ids []types.RelID, out []*types.Relationship, meter *storecontract.ReadMeter) error {
+	if ts != nil && ts.streams != nil {
+		return lendSplit(ts, ids, out, ts.streamOfRel, func(st *Store, ids []types.RelID, out []*types.Relationship) error {
+			return st.LendRelationshipsSortedMetered(ids, out, meter)
+		})
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

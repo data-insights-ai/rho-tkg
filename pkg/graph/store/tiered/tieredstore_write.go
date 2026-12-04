@@ -115,12 +115,8 @@ func (ts *Store) forEachTemporalIndexShard(refs []temporalIndexShardRef, fn func
 
 func (ts *Store) CreatePropertyIndex(labelToken uint16, propertyKey string) error {
 	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.createPropertyIndex(labelToken, propertyKey) })
+		return ts.all(func(st *Store) error { return st.CreatePropertyIndex(labelToken, propertyKey) })
 	}
-	return ts.createPropertyIndex(labelToken, propertyKey)
-}
-
-func (ts *Store) createPropertyIndex(labelToken uint16, propertyKey string) error {
 	return ts.CreatePropertyIndexWithOptions(labelToken, propertyKey, storecontract.PropertyIndexOptions{})
 }
 
@@ -136,12 +132,8 @@ var _ storecontract.PropertyIndexOptionsCapability = (*Store)(nil)
 // answers no range count.
 func (ts *Store) CreatePropertyIndexWithOptions(labelToken uint16, propertyKey string, opts storecontract.PropertyIndexOptions) error {
 	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.createPropertyIndexWithOptions(labelToken, propertyKey, opts) })
+		return ts.all(func(st *Store) error { return st.CreatePropertyIndexWithOptions(labelToken, propertyKey, opts) })
 	}
-	return ts.createPropertyIndexWithOptions(labelToken, propertyKey, opts)
-}
-
-func (ts *Store) createPropertyIndexWithOptions(labelToken uint16, propertyKey string, opts storecontract.PropertyIndexOptions) error {
 	if err := ts.validatePropertyIndexDDL(storecontract.ValidateLabelToken(labelToken), propertyKey, opts); err != nil {
 		return err
 	}
@@ -153,6 +145,9 @@ func (ts *Store) createPropertyIndexWithOptions(labelToken uint16, propertyKey s
 // shards, the archive) is charged to opens once, before the first open, so a
 // refusal opens no shard and creates nothing (admitFanOutLocked).
 func (ts *Store) CreatePropertyIndexCharged(labelToken uint16, propertyKey string, opts storecontract.PropertyIndexOptions, opens *storecontract.ReadTally) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.CreatePropertyIndexCharged(labelToken, propertyKey, opts, opens) })
+	}
 	if err := ts.validatePropertyIndexDDL(storecontract.ValidateLabelToken(labelToken), propertyKey, opts); err != nil {
 		return err
 	}
@@ -163,12 +158,8 @@ func (ts *Store) CreatePropertyIndexCharged(labelToken uint16, propertyKey strin
 // ErrIndexNotFound if the anchor holds none.
 func (ts *Store) DropPropertyIndex(labelToken uint16, propertyKey string) error {
 	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.dropPropertyIndex(labelToken, propertyKey) })
+		return ts.all(func(st *Store) error { return st.DropPropertyIndex(labelToken, propertyKey) })
 	}
-	return ts.dropPropertyIndex(labelToken, propertyKey)
-}
-
-func (ts *Store) dropPropertyIndex(labelToken uint16, propertyKey string) error {
 	if err := ts.validatePropertyIndexDDL(storecontract.ValidateLabelToken(labelToken), propertyKey, storecontract.PropertyIndexOptions{}); err != nil {
 		return err
 	}
@@ -181,6 +172,9 @@ func (ts *Store) dropPropertyIndex(labelToken uint16, propertyKey string) error 
 // (relTypeToken, propertyKey) on every shard; see
 // CreateRelPropertyIndexWithOptions.
 func (ts *Store) CreateRelPropertyIndex(relTypeToken uint16, propertyKey string) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.CreateRelPropertyIndex(relTypeToken, propertyKey) })
+	}
 	return ts.CreateRelPropertyIndexWithOptions(relTypeToken, propertyKey, storecontract.PropertyIndexOptions{})
 }
 
@@ -190,6 +184,9 @@ func (ts *Store) CreateRelPropertyIndex(relTypeToken uint16, propertyKey string)
 // shards, and each shard indexes its own. ErrIndexExists for a duplicate;
 // RangeCounts refused with ErrCapabilityNotSupported.
 func (ts *Store) CreateRelPropertyIndexWithOptions(relTypeToken uint16, propertyKey string, opts storecontract.PropertyIndexOptions) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.CreateRelPropertyIndexWithOptions(relTypeToken, propertyKey, opts) })
+	}
 	if err := ts.validatePropertyIndexDDL(storecontract.ValidateRelTypeToken(relTypeToken), propertyKey, opts); err != nil {
 		return err
 	}
@@ -199,6 +196,9 @@ func (ts *Store) CreateRelPropertyIndexWithOptions(relTypeToken uint16, property
 // DropRelPropertyIndex removes the relationship property index from every
 // shard. ErrIndexNotFound if the anchor holds none.
 func (ts *Store) DropRelPropertyIndex(relTypeToken uint16, propertyKey string) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.DropRelPropertyIndex(relTypeToken, propertyKey) })
+	}
 	if err := ts.validatePropertyIndexDDL(storecontract.ValidateRelTypeToken(relTypeToken), propertyKey, storecontract.PropertyIndexOptions{}); err != nil {
 		return err
 	}
@@ -238,6 +238,11 @@ func (ts *Store) CountsRelPropertyQueryCandidates() {}
 // (shardPropertyDoor): its own index when it carries the anchor's, else a
 // scan with the anchor's match.
 func (ts *Store) RelationshipsByTypeAndProperty(relTypeToken uint16, key string, value any, opts QueryOpts) ([]*types.Relationship, error) {
+	if ts != nil && ts.streams != nil {
+		return foldQuery(ts, opts, relKey, func(st *Store) ([]*types.Relationship, error) {
+			return st.RelationshipsByTypeAndProperty(relTypeToken, key, value, opts)
+		})
+	}
 	return ts.relsByTypePropertyKeys(relTypeToken, key, opts, func() ([]string, error) {
 		return storeutil.ValueIndexKeys(value, "relationships by type and property")
 	})
@@ -249,6 +254,11 @@ var _ storecontract.RelPropertyKeysLookupCapability = (*Store)(nil)
 // storecontract.RelPropertyKeysLookupCapability: one fold over the shards,
 // each shard asked once with every key (round 11).
 func (ts *Store) RelationshipsByTypeAndPropertyKeys(relTypeToken uint16, key string, valueKeys []string, opts QueryOpts) ([]*types.Relationship, error) {
+	if ts != nil && ts.streams != nil {
+		return foldQuery(ts, opts, relKey, func(st *Store) ([]*types.Relationship, error) {
+			return st.RelationshipsByTypeAndPropertyKeys(relTypeToken, key, valueKeys, opts)
+		})
+	}
 	return ts.relsByTypePropertyKeys(relTypeToken, key, opts, func() ([]string, error) { return valueKeys, nil })
 }
 
@@ -379,6 +389,9 @@ func shardPropertyDoor(have storecontract.PropertyIndexOptions, has, elements bo
 // across all shards (reference + all event shards). New hot shards created via
 // rotation will also inherit the index.
 func (ts *Store) CreateTemporalIndex(labelToken uint16) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.CreateTemporalIndex(labelToken) })
+	}
 	releaseLifecycle, err := ts.beginSequentialStoreWideOperation()
 	if err != nil {
 		return err
@@ -486,6 +499,9 @@ func (ts *Store) CreateTemporalIndex(labelToken uint16) error {
 // DropTemporalIndex removes the temporal index for the given label token
 // from all shards.
 func (ts *Store) DropTemporalIndex(labelToken uint16) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.DropTemporalIndex(labelToken) })
+	}
 	releaseLifecycle, err := ts.beginSequentialStoreWideOperation()
 	if err != nil {
 		return err
@@ -594,6 +610,9 @@ func (ts *Store) DropTemporalIndex(labelToken uint16) error {
 // not a positive whole millisecond, ErrTemporalIndexExists if one exists for
 // the label.
 func (ts *Store) CreateHighFrequencyIndex(labelToken uint16, bucketSize time.Duration) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.CreateHighFrequencyIndex(labelToken, bucketSize) })
+	}
 	releaseLifecycle, err := ts.beginSequentialStoreWideOperation()
 	if err != nil {
 		return err
@@ -711,6 +730,9 @@ func (ts *Store) CreateHighFrequencyIndex(labelToken uint16, bucketSize time.Dur
 // DropHighFrequencyIndex removes the high-frequency index for the given label token
 // from all shards. Returns ErrTemporalIndexNotFound if no index exists on any shard.
 func (ts *Store) DropHighFrequencyIndex(labelToken uint16) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.DropHighFrequencyIndex(labelToken) })
+	}
 	releaseLifecycle, err := ts.beginSequentialStoreWideOperation()
 	if err != nil {
 		return err
@@ -994,6 +1016,9 @@ func ensureHighFrequencyIndexKind(store *BadgerStore, labelToken uint16, bucketS
 // HNSW; see CreateVectorIndexWithOptions. Returns ErrVectorIndexExists on
 // duplicate.
 func (ts *Store) CreateVectorIndex(labelToken uint16, propertyKey string, dims int, metric DistanceMetric) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.CreateVectorIndex(labelToken, propertyKey, dims, metric) })
+	}
 	return ts.CreateVectorIndexWithOptions(labelToken, propertyKey, dims, metric, storecontract.VectorIndexOptions{})
 }
 
@@ -1002,6 +1027,11 @@ func (ts *Store) CreateVectorIndex(labelToken uint16, propertyKey string, dims i
 // EfSearch); zero opts equals CreateVectorIndex. The choice is persisted in
 // the definition so a restart rebuilds the same engine.
 func (ts *Store) CreateVectorIndexWithOptions(labelToken uint16, propertyKey string, dims int, metric DistanceMetric, opts storecontract.VectorIndexOptions) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error {
+			return st.CreateVectorIndexWithOptions(labelToken, propertyKey, dims, metric, opts)
+		})
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -1093,6 +1123,9 @@ func (ts *Store) CreateVectorIndexWithOptions(labelToken uint16, propertyKey str
 // DropVectorIndex removes a vector index.
 // Returns ErrVectorIndexNotFound if the index does not exist.
 func (ts *Store) DropVectorIndex(labelToken uint16, propertyKey string) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.DropVectorIndex(labelToken, propertyKey) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -1131,6 +1164,9 @@ func (ts *Store) DropVectorIndex(labelToken uint16, propertyKey string) error {
 // without an index, ErrDimensionMismatch on wrong query length,
 // ErrInvalidVectorValue on NaN/Inf, and nil, nil for an empty index.
 func (ts *Store) SearchNearestNodes(labelToken uint16, propertyKey string, query []float32, k int, opts QueryOpts) ([]*types.Node, error) {
+	if ts != nil && ts.streams != nil {
+		return nil, refuseStreams("SearchNearestNodes")
+	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -1256,6 +1292,9 @@ func (ts *Store) vectorTemporalFilter(vi *indexpkg.VectorIndex, key indexpkg.Vec
 // the graph layer uses this hook for temporal DepthAll queries. Returns raw
 // IDs in ascending distance; the caller resolves entities.
 func (ts *Store) SearchNearestFiltered(labelToken uint16, propertyKey string, query []float32, k int, filter func(snowflake.ID) bool) ([]snowflake.ID, error) {
+	if ts != nil && ts.streams != nil {
+		return nil, refuseStreams("SearchNearestFiltered")
+	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}

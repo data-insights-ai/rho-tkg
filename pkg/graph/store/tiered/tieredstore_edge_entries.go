@@ -177,7 +177,12 @@ func (idx *ownerIndex) dayMarkOf(key []byte) (m dayMark, ok bool, err error) {
 
 // KeepsAdjacentEnds is store.AdjacentEndsCapability: the door needs the day
 // entries.
-func (ts *Store) KeepsAdjacentEnds() bool { return ts.adjByStart }
+func (ts *Store) KeepsAdjacentEnds() bool {
+	if ts != nil && ts.streams != nil {
+		return ts.home().KeepsAdjacentEnds()
+	}
+	return ts.adjByStart
+}
 
 // ForEachAdjacentEnd is store.AdjacentEndsCapability: the read of
 // ForEachAdjacentRelByValidStart, each row as its ID, start and other end,

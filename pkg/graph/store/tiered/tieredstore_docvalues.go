@@ -146,6 +146,9 @@ func (ts *Store) foldDocValuesServingEmpty(tokens []uint16, emptyServes bool, ca
 // decline contract: see the file header.
 func (ts *Store) ForEachDocValues(labelToken uint16, propKeys []string,
 	fn func(id types.NodeID, vals []any, present []bool) bool) (gen uint64, ok bool, err error) {
+	if ts != nil && ts.streams != nil {
+		return 0, false, refuseStreams("ForEachDocValues")
+	}
 	return ts.foldDocValues([]uint16{labelToken}, func(store *BadgerStore) (bool, error) {
 		_, shardOK, shardErr := store.ForEachDocValues(labelToken, propKeys, fn)
 		return shardOK, shardErr
@@ -156,6 +159,9 @@ func (ts *Store) ForEachDocValues(labelToken uint16, propKeys []string,
 // (p:A:B)); the per-shard bound is the MINIMUM count across the tuple.
 func (ts *Store) ForEachDocValuesMulti(labelTokens []uint16, propKeys []string,
 	fn func(id types.NodeID, vals []any, present []bool) bool) (gen uint64, ok bool, err error) {
+	if ts != nil && ts.streams != nil {
+		return 0, false, refuseStreams("ForEachDocValuesMulti")
+	}
 	if len(labelTokens) == 0 {
 		return 0, false, nil
 	}
@@ -168,6 +174,9 @@ func (ts *Store) ForEachDocValuesMulti(labelTokens []uint16, propKeys []string,
 // DocValuesSnapshot returns a random-access point-lookup handle spanning every
 // shard contributing a member of labelToken. See tieredColumnSnapshot.
 func (ts *Store) DocValuesSnapshot(labelToken uint16, propKeys []string) (snap types.NodeColumnReader, gen uint64, ok bool, err error) {
+	if ts != nil && ts.streams != nil {
+		return nil, 0, false, refuseStreams("DocValuesSnapshot")
+	}
 	return ts.snapshotOver([]uint16{labelToken}, false, func(store *BadgerStore) (types.NodeColumnReader, bool, error) {
 		s, _, shardOK, shardErr := store.DocValuesSnapshot(labelToken, propKeys)
 		return s, shardOK, shardErr
@@ -179,6 +188,9 @@ func (ts *Store) DocValuesSnapshot(labelToken uint16, propKeys []string) (snap t
 // on every shard is served: an empty snapshot). Tiered numbers no node, so
 // it has no ordinal snapshot doors.
 func (ts *Store) DocValuesSnapshotMulti(labelTokens []uint16, propKeys []string) (snap types.NodeColumnReader, gen uint64, ok bool, err error) {
+	if ts != nil && ts.streams != nil {
+		return nil, 0, false, refuseStreams("DocValuesSnapshotMulti")
+	}
 	if len(labelTokens) == 0 {
 		return nil, 0, false, nil
 	}
@@ -304,6 +316,10 @@ func (s *tieredColumnSnapshot) Epoch() uint64 { return s.epoch }
 // write whether or not the shard is still open (a sum of open shards' epochs
 // could return to a held value). Never force-opens a shard.
 func (ts *Store) NodeMutationEpoch() uint64 {
+	if ts != nil && ts.streams != nil {
+		n, _ := foldSum(ts, func(st *Store) (uint64, error) { return st.NodeMutationEpoch(), nil })
+		return n
+	}
 	if ts == nil {
 		return 0
 	}
@@ -313,6 +329,10 @@ func (ts *Store) NodeMutationEpoch() uint64 {
 // RelMutationEpoch is NodeMutationEpoch's relationship mirror, including both
 // halves of a cross-shard relationship write.
 func (ts *Store) RelMutationEpoch() uint64 {
+	if ts != nil && ts.streams != nil {
+		n, _ := foldSum(ts, func(st *Store) (uint64, error) { return st.RelMutationEpoch(), nil })
+		return n
+	}
 	if ts == nil {
 		return 0
 	}

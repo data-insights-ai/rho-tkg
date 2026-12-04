@@ -125,6 +125,9 @@ func orderedParts[R any](ts *Store, nilFn bool, walk func(store *BadgerStore, yi
 // no shard held (a lazy merge would hold shard checkouts and the move lock
 // while fn runs).
 func (ts *Store) ForEachNodeByLabelPropertyRangeOrdered(token uint16, propKey string, min, max float64, inclMin, inclMax, desc bool, fn func(*types.Node) bool) error {
+	if ts != nil && ts.streams != nil {
+		return refuseStreams("ForEachNodeByLabelPropertyRangeOrdered")
+	}
 	parts, err := orderedParts(ts, fn == nil, func(store *BadgerStore, yield func(*types.Node) bool) error {
 		return store.ForEachNodeByLabelPropertyRangeOrdered(token, propKey, min, max, inclMin, inclMax, desc, yield)
 	})
@@ -137,6 +140,9 @@ func (ts *Store) ForEachNodeByLabelPropertyRangeOrdered(token uint16, propKey st
 // ForEachNodeByLabelPropertyPrefix implements store.NodePrefixScanCapability
 // as ForEachNodeByLabelPropertyRangeOrdered.
 func (ts *Store) ForEachNodeByLabelPropertyPrefix(token uint16, propKey, prefix string, desc bool, fn func(*types.Node) bool) error {
+	if ts != nil && ts.streams != nil {
+		return refuseStreams("ForEachNodeByLabelPropertyPrefix")
+	}
 	parts, err := orderedParts(ts, fn == nil, func(store *BadgerStore, yield func(*types.Node) bool) error {
 		return store.ForEachNodeByLabelPropertyPrefix(token, propKey, prefix, desc, yield)
 	})
@@ -149,6 +155,9 @@ func (ts *Store) ForEachNodeByLabelPropertyPrefix(token uint16, propKey, prefix 
 // ForEachRelByTypePropertyRangeOrdered implements
 // store.RelOrderedRangeScanCapability as the node walk.
 func (ts *Store) ForEachRelByTypePropertyRangeOrdered(typeToken uint16, propKey string, min, max float64, inclMin, inclMax, desc bool, fn func(*types.Relationship) bool) error {
+	if ts != nil && ts.streams != nil {
+		return refuseStreams("ForEachRelByTypePropertyRangeOrdered")
+	}
 	parts, err := orderedParts(ts, fn == nil, func(store *BadgerStore, yield func(*types.Relationship) bool) error {
 		return store.ForEachRelByTypePropertyRangeOrdered(typeToken, propKey, min, max, inclMin, inclMax, desc, yield)
 	})
@@ -161,6 +170,9 @@ func (ts *Store) ForEachRelByTypePropertyRangeOrdered(typeToken uint16, propKey 
 // ForEachRelByTypePropertyPrefix implements store.RelPrefixScanCapability as
 // the node walk.
 func (ts *Store) ForEachRelByTypePropertyPrefix(typeToken uint16, propKey, prefix string, desc bool, fn func(*types.Relationship) bool) error {
+	if ts != nil && ts.streams != nil {
+		return refuseStreams("ForEachRelByTypePropertyPrefix")
+	}
 	parts, err := orderedParts(ts, fn == nil, func(store *BadgerStore, yield func(*types.Relationship) bool) error {
 		return store.ForEachRelByTypePropertyPrefix(typeToken, propKey, prefix, desc, yield)
 	})
@@ -173,6 +185,11 @@ func (ts *Store) ForEachRelByTypePropertyPrefix(typeToken uint16, propKey, prefi
 // RelPropertyTypeClassCounts implements store.RelPropertyTypeClassCountsCapability:
 // the shards' exact counters summed (NodePropertyTypeClassCounts' fold).
 func (ts *Store) RelPropertyTypeClassCounts(relTypeToken uint16, propertyKey string) (storecontract.PropertyTypeClassCounts, error) {
+	if ts != nil && ts.streams != nil {
+		return foldStatsErr(ts, func(st *Store) (storecontract.PropertyTypeClassCounts, error) {
+			return st.RelPropertyTypeClassCounts(relTypeToken, propertyKey)
+		})
+	}
 	if err := ts.checkOpen(); err != nil {
 		return storecontract.PropertyTypeClassCounts{}, err
 	}
@@ -207,6 +224,11 @@ type rangeCount struct {
 // NodeRangeCardinality sums the shards' index range counts; exact only when
 // every shard counted exactly (each from its own copy of the anchor's index).
 func (ts *Store) NodeRangeCardinality(token uint16, propKey string, min, max float64, inclMin, inclMax bool) (int64, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.sRangeCardinality(func(st *Store) (int64, bool, error) {
+			return st.NodeRangeCardinality(token, propKey, min, max, inclMin, inclMax)
+		})
+	}
 	if err := storecontract.ValidateLabelToken(token); err != nil {
 		return 0, false, err
 	}
@@ -218,6 +240,11 @@ func (ts *Store) NodeRangeCardinality(token uint16, propKey string, min, max flo
 
 // RelRangeCardinality is NodeRangeCardinality over a relationship type.
 func (ts *Store) RelRangeCardinality(relTypeToken uint16, propKey string, min, max float64, inclMin, inclMax bool) (int64, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.sRangeCardinality(func(st *Store) (int64, bool, error) {
+			return st.RelRangeCardinality(relTypeToken, propKey, min, max, inclMin, inclMax)
+		})
+	}
 	if err := storecontract.ValidateRelTypeToken(relTypeToken); err != nil {
 		return 0, false, err
 	}
@@ -248,6 +275,9 @@ type boundsPart struct {
 // NodePropertyBounds implements store.NodePropertyBoundsCapability: the
 // shards' bounds folded; ok=false when any shard cannot state its own.
 func (ts *Store) NodePropertyBounds(labelToken uint16, propertyKey string) (storecontract.PropertyBounds, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return storecontract.PropertyBounds{}, false, refuseStreams("NodePropertyBounds")
+	}
 	return foldBounds(foldShards(ts, func(store *BadgerStore) (boundsPart, error) {
 		b, ok, err := store.NodePropertyBounds(labelToken, propertyKey)
 		return boundsPart{b, ok}, err
@@ -257,6 +287,9 @@ func (ts *Store) NodePropertyBounds(labelToken uint16, propertyKey string) (stor
 // RelPropertyBounds implements store.RelPropertyBoundsCapability as
 // NodePropertyBounds.
 func (ts *Store) RelPropertyBounds(relTypeToken uint16, propertyKey string) (storecontract.PropertyBounds, bool, error) {
+	if ts != nil && ts.streams != nil {
+		return storecontract.PropertyBounds{}, false, refuseStreams("RelPropertyBounds")
+	}
 	return foldBounds(foldShards(ts, func(store *BadgerStore) (boundsPart, error) {
 		b, ok, err := store.RelPropertyBounds(relTypeToken, propertyKey)
 		return boundsPart{b, ok}, err
@@ -278,6 +311,9 @@ func foldBounds(parts []boundsPart, err error) (storecontract.PropertyBounds, bo
 // StatesPropertyBounds implements store.PropertyBoundsStatedCapability: the
 // shards are opened with the store's configuration (shardConfig).
 func (ts *Store) StatesPropertyBounds() (nodes, rels bool) {
+	if ts != nil && ts.streams != nil {
+		return ts.home().StatesPropertyBounds()
+	}
 	if ts == nil {
 		return false, false
 	}

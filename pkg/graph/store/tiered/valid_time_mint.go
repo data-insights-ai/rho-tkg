@@ -84,7 +84,12 @@ func (ts *Store) vtID(c int64) int64 {
 }
 
 // MintsAtValidTime reports whether the store mints (Config.MintAtValidFrom).
-func (ts *Store) MintsAtValidTime() bool { return ts.calendar }
+func (ts *Store) MintsAtValidTime() bool {
+	if ts != nil && ts.streams != nil {
+		return ts.home().MintsAtValidTime()
+	}
+	return ts.calendar
+}
 
 // MintNodeIDAt mints an event node's ID at its valid time (at; unset or 0: the
 // clock). A reference label, or a store without MintAtValidFrom, is left to

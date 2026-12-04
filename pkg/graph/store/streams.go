@@ -2,14 +2,21 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
-// Write streams (prototype, RHO-1048 lever 2): a store may write through
-// several streams of one graph. The caller names a create's stream in its
-// context; the stream is carried in the new ID's node field, so every later
-// read and write of the entity finds it from the ID alone.
+// Write streams: a store may write through several streams of one graph. The
+// caller names a create's stream in its context; the stream is carried in the
+// new ID's node field, so every later read and write of the entity finds it
+// from the ID alone.
+
+// ErrStreamsRefused refuses, by name and before any effect, a door a store
+// with write streams does not route: transactions and batches over several
+// streams, the change log, archive, purge, shard moves and maintenance,
+// ordered and column walks, vector search, history compaction and reopen.
+var ErrStreamsRefused = errors.New("graph: refused on a store with write streams")
 
 type streamKey struct{}
 

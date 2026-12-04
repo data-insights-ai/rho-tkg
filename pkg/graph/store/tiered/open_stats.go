@@ -37,6 +37,9 @@ type OpenStats struct {
 
 // OpenStats returns what New spent opening the store.
 func (ts *Store) OpenStats() OpenStats {
+	if ts != nil && ts.streams != nil {
+		return foldStats(ts, (*Store).OpenStats)
+	}
 	s := ts.openStats
 	s.WALTruncations = ts.walTruncations.Load()
 	return s

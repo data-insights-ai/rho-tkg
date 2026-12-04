@@ -315,7 +315,12 @@ func (ts *Store) writeDayEntriesOfReplace(r *types.Relationship, holder *EventSh
 
 // KeepsAdjacencyByValidStart is store.AdjacencyByValidStartCapability:
 // whether the store keeps the entries (the reference shard's marker).
-func (ts *Store) KeepsAdjacencyByValidStart() bool { return ts.adjByStart }
+func (ts *Store) KeepsAdjacencyByValidStart() bool {
+	if ts != nil && ts.streams != nil {
+		return ts.home().KeepsAdjacencyByValidStart()
+	}
+	return ts.adjByStart
+}
 
 // ForEachAdjacentRelByValidStart is store.AdjacencyByValidStartCapability:
 // the node's own shard and the shards of its listed days, merged by (start,

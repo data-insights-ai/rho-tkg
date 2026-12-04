@@ -7,6 +7,9 @@ var _ storecontract.ReadCostCapability = (*Store)(nil)
 // ReadCosts states the tiered store's read costs (store.ReadCosts), HeldRows
 // per shard.
 func (ts *Store) ReadCosts() storecontract.ReadCosts {
+	if ts != nil && ts.streams != nil {
+		return ts.home().ReadCosts()
+	}
 	c := storecontract.ReadCosts{
 		Backend:  "tiered",
 		LendHeld: 180, LendDecoded: 3800,

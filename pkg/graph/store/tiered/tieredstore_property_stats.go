@@ -17,6 +17,9 @@ import (
 // (docs/query-planners.md "Tiered NDV fold"). ErrHLLPrecisionMismatch is
 // PROPAGATED, never discarded (it would silently under-count NDV).
 func (ts *Store) NodePropertyStats(labelToken uint16, propertyKey string) (storecontract.PropertyStats, error) {
+	if ts != nil && ts.streams != nil {
+		return storecontract.PropertyStats{}, refuseStreams("NodePropertyStats")
+	}
 	return ts.foldNodePropertySketches(labelToken, propertyKey, (*BadgerStore).NodePropertyStatsSketch)
 }
 
@@ -24,6 +27,9 @@ func (ts *Store) NodePropertyStats(labelToken uint16, propertyKey string) (store
 // sketch merge of NodePropertyStats over NodePropertyNDVSketch, never
 // rescanning Min/Max.
 func (ts *Store) NodePropertyNDV(labelToken uint16, propertyKey string) (storecontract.PropertyNDV, error) {
+	if ts != nil && ts.streams != nil {
+		return storecontract.PropertyNDV{}, refuseStreams("NodePropertyNDV")
+	}
 	stats, err := ts.foldNodePropertySketches(labelToken, propertyKey, func(bs *BadgerStore, tok uint16, key string) (*indexpkg.HyperLogLog, any, any, int64, error) {
 		sketch, count, err := bs.NodePropertyNDVSketch(tok, key)
 		return sketch, nil, nil, count, err

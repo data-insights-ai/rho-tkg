@@ -175,6 +175,9 @@ type GraphTx struct {
 // guarantees"). Code that needs isolation must serialize its writers
 // externally or use a batch.
 func (c *Core) BeginTx() (*GraphTx, error) {
+	if err := c.refuseOnStreams("Tx"); err != nil {
+		return nil, err
+	}
 	c.txMu.Lock()
 	if c.closed.Load() {
 		c.txMu.Unlock()

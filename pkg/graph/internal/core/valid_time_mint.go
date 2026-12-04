@@ -103,3 +103,12 @@ func (p relPlacement) mintAt(validFrom types.Instant) types.Instant {
 	}
 	return validFrom
 }
+
+// refuseOnStreams refuses door on a store with write streams: its writes would
+// span streams, which no write does atomically.
+func (c *Core) refuseOnStreams(door string) error {
+	if sm, ok := c.store.(storepkg.StreamMintCapability); ok && sm.Streams() > 1 {
+		return fmt.Errorf("%w: %s", storepkg.ErrStreamsRefused, door)
+	}
+	return nil
+}

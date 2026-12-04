@@ -27,6 +27,9 @@ var _ storecontract.NodeStampsMeteredCapability = (*Store)(nil)
 // HasNodeHistoryMetered is HasNodeHistory charging each closed shard's open
 // to t before it (store.NodeStampsMeteredCapability; nil: none).
 func (ts *Store) HasNodeHistoryMetered(nid types.NodeID, t *storecontract.ReadTally) (bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).HasNodeHistoryMetered(nid, t)
+	}
 	return ts.hasNodeHistoryVia(nid, directReads, t)
 }
 
@@ -56,6 +59,9 @@ var _ storecontract.RelStampsMeteredCapability = (*Store)(nil)
 // HasRelHistoryMetered is HasRelHistory charging each closed shard's open to t
 // before it (store.RelStampsMeteredCapability; nil: none).
 func (ts *Store) HasRelHistoryMetered(rid types.RelID, t *storecontract.ReadTally) (bool, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).HasRelHistoryMetered(rid, t)
+	}
 	return ts.hasRelHistoryCharged(rid, t)
 }
 

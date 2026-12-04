@@ -22,6 +22,9 @@ type ShardCacheStats struct {
 // cache and no row. It walks every cache, O(cached entries), and counts no
 // shard access (ShardAccessStats), opens nothing and keeps no shard open.
 func (ts *Store) EntityCacheStats() ([]ShardCacheStats, error) {
+	if ts != nil && ts.streams != nil {
+		return foldSlice(ts, func(st *Store) ([]ShardCacheStats, error) { return st.EntityCacheStats() })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}

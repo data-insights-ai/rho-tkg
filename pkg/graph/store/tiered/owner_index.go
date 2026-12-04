@@ -397,12 +397,8 @@ func (ts *Store) ownerIndexLocked(create bool) (*ownerIndex, error) {
 // idempotent. Claims follow with PutUniqueOwner.
 func (ts *Store) DeclareUniqueOwnerIndex(label uint16, key string) error {
 	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.declareUniqueOwnerIndex(label, key) })
+		return ts.all(func(st *Store) error { return st.DeclareUniqueOwnerIndex(label, key) })
 	}
-	return ts.declareUniqueOwnerIndex(label, key)
-}
-
-func (ts *Store) declareUniqueOwnerIndex(label uint16, key string) error {
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -443,6 +439,9 @@ func (ts *Store) declareUniqueOwnerIndex(label uint16, key string) error {
 
 // DropUniqueOwnerIndex removes the declaration of (label, key) and its claims.
 func (ts *Store) DropUniqueOwnerIndex(label uint16, key string) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.DropUniqueOwnerIndex(label, key) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -479,6 +478,9 @@ func (ts *Store) DropUniqueOwnerIndex(label uint16, key string) error {
 
 // UniqueOwnerIndexDeclared reports whether (label, key) has an owner index.
 func (ts *Store) UniqueOwnerIndexDeclared(label uint16, key string) bool {
+	if ts != nil && ts.streams != nil {
+		return ts.home().UniqueOwnerIndexDeclared(label, key)
+	}
 	ts.ownerIdxMu.Lock()
 	idx := ts.ownerIdx
 	ts.ownerIdxMu.Unlock()
@@ -514,6 +516,9 @@ func (ts *Store) PutUniqueOwner(label uint16, key, valueKey string, id types.Nod
 // only when no claim exists: the seeding of a new declaration from the rows,
 // beside writers whose claims (PutUniqueOwner) are newer and win.
 func (ts *Store) SeedUniqueOwner(label uint16, key, valueKey string, id types.NodeID) error {
+	if ts != nil && ts.streams != nil {
+		return ts.ownerStream(label, key, valueKey).SeedUniqueOwner(label, key, valueKey, id)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -555,12 +560,8 @@ func (ts *Store) SeedUniqueOwner(label uint16, key, valueKey string, id types.No
 // declaration on), so lookups may answer from it.
 func (ts *Store) MarkUniqueOwnerIndexReady(label uint16, key string) error {
 	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.markUniqueOwnerIndexReady(label, key) })
+		return ts.all(func(st *Store) error { return st.MarkUniqueOwnerIndexReady(label, key) })
 	}
-	return ts.markUniqueOwnerIndexReady(label, key)
-}
-
-func (ts *Store) markUniqueOwnerIndexReady(label uint16, key string) error {
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -586,6 +587,9 @@ func (ts *Store) markUniqueOwnerIndexReady(label uint16, key string) error {
 // UniqueOwnerIndexReady reports whether (label, key)'s index may answer
 // lookups (MarkUniqueOwnerIndexReady).
 func (ts *Store) UniqueOwnerIndexReady(label uint16, key string) bool {
+	if ts != nil && ts.streams != nil {
+		return ts.home().UniqueOwnerIndexReady(label, key)
+	}
 	ts.ownerIdxMu.Lock()
 	idx := ts.ownerIdx
 	ts.ownerIdxMu.Unlock()

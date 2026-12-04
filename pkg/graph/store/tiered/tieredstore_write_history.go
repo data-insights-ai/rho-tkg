@@ -103,6 +103,9 @@ func (ts *Store) ReplaceRelWithHistory(current *types.Relationship, prevVersion 
 // --- Version history writes ---
 
 func (ts *Store) PutNodeVersion(nid types.NodeID, version uint32, n *types.Node) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).PutNodeVersion(nid, version, n)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -129,6 +132,9 @@ func (ts *Store) PutNodeVersion(nid types.NodeID, version uint32, n *types.Node)
 }
 
 func (ts *Store) TruncateNodeHistory(nid types.NodeID, keepVersions int) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfNode(nid).TruncateNodeHistory(nid, keepVersions)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -244,6 +250,9 @@ func (ts *Store) PutRelVersion(rid types.RelID, version uint32, r *types.Relatio
 }
 
 func (ts *Store) TruncateRelHistory(rid types.RelID, keepVersions int) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).TruncateRelHistory(rid, keepVersions)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -461,6 +470,9 @@ func relHistoryKeepCounts(sources []relHistorySource, keepVersions int) map[int]
 // --- Cascade operations ---
 
 func (ts *Store) DeleteNodeCascade(nid types.NodeID) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sDeleteNodeWith("DeleteNodeCascade", nid, nil, func(st *Store) error { return st.DeleteNodeCascade(nid) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -730,6 +742,15 @@ func (ts *Store) DeleteRelWithHistory(rid types.RelID, prevVersion uint32, tombs
 // tombstone write fails before the node is actually removed, previously deleted
 // relationships and their history are restored.
 func (ts *Store) DeleteNodeWithHistory(nid types.NodeID, prevNodeVersion uint32, nodeTombstone *types.Node, relTombstones []RelTombstone) error {
+	if ts != nil && ts.streams != nil {
+		rels := make([]types.RelID, len(relTombstones))
+		for i, rt := range relTombstones {
+			rels[i] = rt.ID
+		}
+		return ts.sDeleteNodeWith("DeleteNodeWithHistory", nid, rels, func(st *Store) error {
+			return st.DeleteNodeWithHistory(nid, prevNodeVersion, nodeTombstone, relTombstones)
+		})
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

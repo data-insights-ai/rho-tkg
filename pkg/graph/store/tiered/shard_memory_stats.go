@@ -27,6 +27,9 @@ type ShardMemoryStats struct {
 // directories, one step per 512 to 1,024 live entities, after the shard
 // list's lock is released. A closed store reads zero.
 func (ts *Store) MemoryStats() ShardMemoryStats {
+	if ts != nil && ts.streams != nil {
+		return ts.sMemoryStats()
+	}
 	st := ShardMemoryStats{ZSTDEncoders: badger.ZSTDEncoderBytes()}
 	if ts.refShard != nil && !ts.closed.Load() {
 		st.Reference = ts.refShard.MemoryAccount()

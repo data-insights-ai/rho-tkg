@@ -15,6 +15,9 @@ import (
 // (tiered has no streaming capability). ForEachNodeID is O(one-shard) but
 // yields bare IDs without depth filtering. Prefer label-scoped queries.
 func (ts *Store) AllNodes(opts QueryOpts) ([]*types.Node, error) {
+	if ts != nil && ts.streams != nil {
+		return foldQuery(ts, opts, nodeKey, func(st *Store) ([]*types.Node, error) { return st.AllNodes(opts) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -96,6 +99,9 @@ func (ts *Store) AllNodes(opts QueryOpts) ([]*types.Node, error) {
 // --- Counts ---
 
 func (ts *Store) NodeCount() (int, error) {
+	if ts != nil && ts.streams != nil {
+		return foldSum(ts, func(st *Store) (int, error) { return st.NodeCount() })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}
@@ -166,7 +172,7 @@ var _ storecontract.MemberCountMeteredCapability = (*Store)(nil)
 
 func (ts *Store) NodeCountByLabel(token uint16) (int, error) {
 	if ts != nil && ts.streams != nil {
-		return ts.sSum(func(st *Store) (int, error) { return st.NodeCountByLabel(token) })
+		return foldSum(ts, func(st *Store) (int, error) { return st.NodeCountByLabel(token) })
 	}
 	return ts.NodeCountByLabelMetered(token, nil)
 }
@@ -177,6 +183,9 @@ func (ts *Store) NodeCountByLabel(token uint16) (int, error) {
 // refusal returns the budget error with that shard left closed. A nil t is
 // NodeCountByLabel.
 func (ts *Store) NodeCountByLabelMetered(token uint16, t *storecontract.ReadTally) (int, error) {
+	if ts != nil && ts.streams != nil {
+		return foldSum(ts, func(st *Store) (int, error) { return st.NodeCountByLabelMetered(token, t) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}
@@ -247,6 +256,9 @@ func (ts *Store) NodeCountByLabelMetered(token uint16, t *storecontract.ReadTall
 }
 
 func (ts *Store) NodeCountByLabelAndPropertyKey(token uint16, propertyKey string) (int, error) {
+	if ts != nil && ts.streams != nil {
+		return foldSum(ts, func(st *Store) (int, error) { return st.NodeCountByLabelAndPropertyKey(token, propertyKey) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}
@@ -319,6 +331,9 @@ func (ts *Store) NodeCountByLabelAndPropertyKey(token uint16, propertyKey string
 // is materialized before pagination. ForEachNodeID is the O(one-shard)
 // streaming alternative (no depth filtering).
 func (ts *Store) AllNodeIDs(opts QueryOpts) ([]types.NodeID, error) {
+	if ts != nil && ts.streams != nil {
+		return foldQuery(ts, opts, nodeIDKey, func(st *Store) ([]types.NodeID, error) { return st.AllNodeIDs(opts) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -404,7 +419,7 @@ func (ts *Store) AllNodeIDs(opts QueryOpts) ([]types.NodeID, error) {
 
 func (ts *Store) ForEachNodeID(fn func(types.NodeID) bool) error {
 	if ts != nil && ts.streams != nil {
-		return ts.sForEachNodeID(fn)
+		return foldEach(ts, fn, func(st *Store, f func(types.NodeID) bool) error { return st.ForEachNodeID(f) })
 	}
 	ts.noteTypeScan("ForEachNodeID")
 	if err := ts.checkOpen(); err != nil {

@@ -32,7 +32,9 @@ func (ts *Store) relIDExists(id types.RelID) (bool, error) {
 
 func (ts *Store) PutRelationship(r *types.Relationship) error {
 	if ts != nil && ts.streams != nil {
-		ts.noteLegs(r)
+		if err := ts.noteLegs(r); err != nil {
+			return err
+		}
 		return ts.streamOfRel(r.ID()).PutRelationship(r)
 	}
 	if err := ts.checkOpen(); err != nil {
@@ -105,7 +107,9 @@ const (
 
 func (ts *Store) PutRelationshipGeneratedID(r *types.Relationship, proof generatedcreate.Proof) error {
 	if ts != nil && ts.streams != nil {
-		ts.noteLegs(r)
+		if err := ts.noteLegs(r); err != nil {
+			return err
+		}
 		return ts.streamOfRel(r.ID()).PutRelationshipGeneratedID(r, proof)
 	}
 	if !proof.Valid() {
@@ -132,7 +136,9 @@ func (ts *Store) PutRelationshipGeneratedID(r *types.Relationship, proof generat
 
 func (ts *Store) PutRelationshipGeneratedIDWithEndpointHashes(r *types.Relationship, proof generatedcreate.Proof) (string, string, error) {
 	if ts != nil && ts.streams != nil {
-		ts.noteLegs(r)
+		if err := ts.noteLegs(r); err != nil {
+			return "", "", err
+		}
 		return ts.streamOfRel(r.ID()).PutRelationshipGeneratedIDWithEndpointHashes(r, proof)
 	}
 	if !proof.Valid() {
@@ -187,7 +193,9 @@ func (ts *Store) ReadRelEnds(start, end types.NodeID) (generatedcreate.RelEnds, 
 // using what ReadRelEnds read of r's ends under the caller's entity locks on them.
 func (ts *Store) PutRelationshipGeneratedIDWithEnds(r *types.Relationship, ends generatedcreate.RelEnds, proof generatedcreate.Proof) (string, string, error) {
 	if ts != nil && ts.streams != nil {
-		ts.noteLegs(r)
+		if err := ts.noteLegs(r); err != nil {
+			return "", "", err
+		}
 		return ts.streamOfRel(r.ID()).PutRelationshipGeneratedIDWithEnds(r, ends, proof)
 	}
 	if !proof.Valid() || r == nil || !ends.StartRef || !ends.EndRef || ends.Start != r.StartNodeID() || ends.End != r.EndNodeID() {
@@ -468,6 +476,9 @@ func (ts *Store) ReplaceRelationship(r *types.Relationship) error {
 }
 
 func (ts *Store) DeleteRelationship(rid types.RelID) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).DeleteRelationship(rid)
+	}
 	return ts.deleteRelationship(rid, false)
 }
 
@@ -477,6 +488,9 @@ var _ storecontract.RelCreateUndoCapability = (*Store)(nil)
 // DeleteRelationship without the ex-adjacency legs (the shards' undo and
 // placement doors).
 func (ts *Store) UndoRelationshipCreate(rid types.RelID) error {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).UndoRelationshipCreate(rid)
+	}
 	return ts.deleteRelationship(rid, true)
 }
 
@@ -544,6 +558,9 @@ func (ts *Store) deleteRelationship(rid types.RelID, undo bool) error {
 }
 
 func (ts *Store) PutRelationshipsBatch(rels []*types.Relationship) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sPutRels("PutRelationshipsBatch", rels, func(st *Store) error { return st.PutRelationshipsBatch(rels) })
+	}
 	return ts.putRelationshipsBatch(rels, relCreateCallerID)
 }
 
@@ -553,6 +570,9 @@ func (ts *Store) PutRelationshipsBatch(rels []*types.Relationship) error {
 // earlier life, and the walk would build every shard's relationship
 // history-presence set.
 func (ts *Store) PutRelationshipsBatchGeneratedID(rels []*types.Relationship, proof generatedcreate.Proof) error {
+	if ts != nil && ts.streams != nil {
+		return ts.sPutRels("PutRelationshipsBatchGeneratedID", rels, func(st *Store) error { return st.PutRelationshipsBatchGeneratedID(rels, proof) })
+	}
 	if !proof.Valid() {
 		return ts.PutRelationshipsBatch(rels)
 	}
@@ -762,6 +782,9 @@ func (ts *Store) putRelationshipsBatch(rels []*types.Relationship, mode relCreat
 // down to one shard lookup per rel + one WriteBatch per shard, mirroring the
 // PutRelationshipsBatch optimisation.
 func (ts *Store) DeleteRelationshipsBatch(ids []types.RelID) error {
+	if ts != nil && ts.streams != nil {
+		return sBatchIDs(ts, "DeleteRelationshipsBatch", ids, ts.streamOfRel, func(st *Store) error { return st.DeleteRelationshipsBatch(ids) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

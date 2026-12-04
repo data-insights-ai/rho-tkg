@@ -36,6 +36,9 @@ import (
 // shard, and also over-stated ahead of the trims — see
 // core/compaction.go advanceCompactionWatermark).
 func (ts *Store) CompactNodeHistory(nid types.NodeID, keepVersions int, metaWrites []storecontract.MetaWrite) error {
+	if ts != nil && ts.streams != nil {
+		return refuseStreams("CompactNodeHistory")
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -55,6 +58,9 @@ func (ts *Store) CompactNodeHistory(nid types.NodeID, keepVersions int, metaWrit
 
 // CompactRelHistory is the relationship mirror of CompactNodeHistory.
 func (ts *Store) CompactRelHistory(rid types.RelID, keepVersions int, metaWrites []storecontract.MetaWrite) error {
+	if ts != nil && ts.streams != nil {
+		return refuseStreams("CompactRelHistory")
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

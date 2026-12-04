@@ -41,4 +41,9 @@ var (
 var _ storecontract.ReadOnlyCapability = (*Store)(nil)
 
 // ReadOnlyStore reports Config.ReadOnly (store.ReadOnlyCapability).
-func (ts *Store) ReadOnlyStore() bool { return ts != nil && ts.readOnly }
+func (ts *Store) ReadOnlyStore() bool {
+	if ts != nil && ts.streams != nil {
+		return ts.home().ReadOnlyStore()
+	}
+	return ts != nil && ts.readOnly
+}

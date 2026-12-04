@@ -14,6 +14,9 @@ import (
 // Mirror layout of the node-history methods in tieredstore_read_history.go.
 
 func (ts *Store) GetRelVersion(rid types.RelID, version uint32) (*types.Relationship, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).GetRelVersion(rid, version)
+	}
 	return ts.getRelVersionVia(rid, version, directRelReads, nil)
 }
 
@@ -83,6 +86,9 @@ func (ts *Store) getRelVersionVia(rid types.RelID, version uint32, via relVia, o
 }
 
 func (ts *Store) GetRelHistory(rid types.RelID) ([]*types.Relationship, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).GetRelHistory(rid)
+	}
 	return ts.getRelHistoryVia(rid, directRelReads, nil)
 }
 
@@ -136,6 +142,9 @@ func (ts *Store) getRelHistoryVia(rid types.RelID, via relVia, opens *storecontr
 }
 
 func (ts *Store) RelHistoryVersionsFrom(rid types.RelID, startVersion uint32, limit int) ([]*types.Relationship, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.streamOfRel(rid).RelHistoryVersionsFrom(rid, startVersion, limit)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -216,6 +225,9 @@ func (ts *Store) RelHistoryVersionsFrom(rid types.RelID, startVersion uint32, li
 }
 
 func (ts *Store) AllRelHistoryIDs() ([]types.RelID, error) {
+	if ts != nil && ts.streams != nil {
+		return foldSlice(ts, func(st *Store) ([]types.RelID, error) { return st.AllRelHistoryIDs() })
+	}
 	const pageSize = 65536
 	var (
 		all   []types.RelID
@@ -244,6 +256,10 @@ func (ts *Store) AllRelHistoryIDs() ([]types.RelID, error) {
 // AllRelHistoryIDsFrom is AllNodeHistoryIDsFrom for relationships (same
 // sequential walk, bounded-RAM dedup).
 func (ts *Store) AllRelHistoryIDsFrom(after types.RelID, limit int) ([]types.RelID, error) {
+	if ts != nil && ts.streams != nil {
+		ids, err := foldSlice(ts, func(st *Store) ([]types.RelID, error) { return st.AllRelHistoryIDsFrom(after, limit) })
+		return lowestIDs(ids, limit, relIDKey), err
+	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -316,14 +332,14 @@ func (ts *Store) AllRelHistoryIDsFrom(after types.RelID, limit int) ([]types.Rel
 }
 func (ts *Store) ForEachRelHistoryID(fn func(types.RelID) bool) error {
 	if ts != nil && ts.streams != nil {
-		return ts.sForEachRelHistoryIDByDepth(DepthAll, fn)
+		return foldEach(ts, fn, func(st *Store, f func(types.RelID) bool) error { return st.ForEachRelHistoryID(f) })
 	}
 	return ts.ForEachRelHistoryIDByDepth(DepthAll, fn)
 }
 
 func (ts *Store) ForEachRelHistoryIDByDepth(depth ShardDepth, fn func(types.RelID) bool) error {
 	if ts != nil && ts.streams != nil {
-		return ts.sForEachRelHistoryIDByDepth(depth, fn)
+		return foldEach(ts, fn, func(st *Store, f func(types.RelID) bool) error { return st.ForEachRelHistoryIDByDepth(depth, f) })
 	}
 	ts.noteTypeScan("ForEachRelHistoryIDByDepth")
 	if err := ts.checkOpen(); err != nil {
@@ -748,10 +764,16 @@ func trimRelHistoryPage(history []*types.Relationship, limit int) []*types.Relat
 // probe inside the history callback (checkouts released across callbacks, so
 // ts.GetRelationship re-routes safely); yields IDs whose current row is absent.
 func (ts *Store) ForEachDeletedRelID(fn func(types.RelID) bool) error {
+	if ts != nil && ts.streams != nil {
+		return foldEach(ts, fn, func(st *Store, f func(types.RelID) bool) error { return st.ForEachDeletedRelID(f) })
+	}
 	return ts.ForEachDeletedRelIDByDepth(DepthAll, fn)
 }
 
 func (ts *Store) ForEachDeletedRelIDByDepth(depth ShardDepth, fn func(types.RelID) bool) error {
+	if ts != nil && ts.streams != nil {
+		return foldEach(ts, fn, func(st *Store, f func(types.RelID) bool) error { return st.ForEachDeletedRelIDByDepth(depth, f) })
+	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

@@ -163,6 +163,9 @@ func (ts *Store) foldDroppedAccesses(es *EventShard) {
 // (ShardAccessStats). It takes no store-wide lock beyond the shard list's and
 // opens nothing: cheap enough to diff around every call.
 func (ts *Store) ShardAccessStats() ShardAccessStats {
+	if ts != nil && ts.streams != nil {
+		return foldStats(ts, (*Store).ShardAccessStats)
+	}
 	st := ShardAccessStats{
 		Reference:  ts.refAccesses.Load(),
 		Archive:    ts.archiveAccesses.Load(),

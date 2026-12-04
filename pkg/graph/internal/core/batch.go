@@ -266,6 +266,9 @@ func NewBatchBuilder(c *Core) (*BatchBuilder, error) {
 	if err := c.checkOpen(); err != nil {
 		return nil, err
 	}
+	if err := c.refuseOnStreams("Batch"); err != nil {
+		return nil, err
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.closed.Load() {

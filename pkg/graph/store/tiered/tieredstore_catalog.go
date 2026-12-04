@@ -27,6 +27,9 @@ var ErrManualRotation = errors.New("graph: manual rotation refused: shard window
 // the live hot shard and the durable catalog). See docs/architecture.md (Shard
 // Lifecycle).
 func (ts *Store) RotateHotShard() error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.RotateHotShard() })
+	}
 	if err := ts.checkWritable(); err != nil {
 		return err
 	}
@@ -388,12 +391,8 @@ func (ts *Store) restorePromotionVolume() error {
 // read-modify-write race between the two halves).
 func (ts *Store) SaveRegistries(labelReg *registrypkg.LabelRegistry, relTypeReg *registrypkg.RelTypeRegistry) error {
 	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.saveRegistries(labelReg, relTypeReg) })
+		return ts.all(func(st *Store) error { return st.SaveRegistries(labelReg, relTypeReg) })
 	}
-	return ts.saveRegistries(labelReg, relTypeReg)
-}
-
-func (ts *Store) saveRegistries(labelReg *registrypkg.LabelRegistry, relTypeReg *registrypkg.RelTypeRegistry) error {
 	if err := ts.checkWritable(); err != nil {
 		return err
 	}
@@ -416,6 +415,9 @@ func (ts *Store) saveRegistries(labelReg *registrypkg.LabelRegistry, relTypeReg 
 //
 // Deprecated: use SaveRegistries to avoid read-modify-write race; removed in v5.0.0.
 func (ts *Store) SaveLabelRegistry(reg *registrypkg.LabelRegistry) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.SaveLabelRegistry(reg) })
+	}
 	if err := ts.checkWritable(); err != nil {
 		return err
 	}
@@ -440,6 +442,9 @@ func (ts *Store) SaveLabelRegistry(reg *registrypkg.LabelRegistry) error {
 // LoadLabelRegistry restores the label registry from the registry file.
 // Returns the number of labels imported (excluding reserved token 0).
 func (ts *Store) LoadLabelRegistry(reg *registrypkg.LabelRegistry) (int, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.home().LoadLabelRegistry(reg)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}
@@ -466,6 +471,9 @@ func (ts *Store) LoadLabelRegistry(reg *registrypkg.LabelRegistry) (int, error) 
 //
 // Deprecated: use SaveRegistries to avoid read-modify-write race; removed in v5.0.0.
 func (ts *Store) SaveRelTypeRegistry(reg *registrypkg.RelTypeRegistry) error {
+	if ts != nil && ts.streams != nil {
+		return ts.all(func(st *Store) error { return st.SaveRelTypeRegistry(reg) })
+	}
 	if err := ts.checkWritable(); err != nil {
 		return err
 	}
@@ -490,6 +498,9 @@ func (ts *Store) SaveRelTypeRegistry(reg *registrypkg.RelTypeRegistry) error {
 // LoadRelTypeRegistry restores the reltype registry from the registry file.
 // Returns the number of relTypes imported (excluding reserved token 0).
 func (ts *Store) LoadRelTypeRegistry(reg *registrypkg.RelTypeRegistry) (int, error) {
+	if ts != nil && ts.streams != nil {
+		return ts.home().LoadRelTypeRegistry(reg)
+	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}
@@ -515,7 +526,10 @@ func (ts *Store) LoadRelTypeRegistry(reg *registrypkg.RelTypeRegistry) (int, err
 // SetLabelRegistry wires the ontology to the label registry for token resolution.
 func (ts *Store) SetLabelRegistry(reg *registrypkg.LabelRegistry) {
 	if ts != nil && ts.streams != nil {
-		ts.sSetLabelRegistry(reg)
+		for _, st := range ts.streams {
+			st.SetLabelRegistry(reg)
+		}
+		return
 	}
 	if ts.closed.Load() {
 		return
