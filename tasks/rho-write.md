@@ -759,3 +759,35 @@ take and fills no hash under the lock alone.
 The work as a relation, not a time: the lock takes per edge create, counted, at most a small fixed number and the
 same for the first and the millionth edge; and two plain writers on their own nodes on one day reach more than one
 writer's rate (today 0.86 to 0.95 times).
+
+### RHO-1048 Writers on different nodes do not wait for one lock of the store
+
+- area: RHO
+- kind: design
+- provides: SPEED
+- state: design
+- release: next
+- owner: -
+- depends: -
+- blocks: RHO-1043
+- links: RHO-1044 (fewer takes of the same lock), RHO-1037 (the entity-lock stripes above the store), RHO-1043
+
+#### Goal
+
+A badger store has one lock for its indexes (`idxMu`, `store/badger/badgerstore.go`). Every node write
+(`putNode`, `badgerstore_node.go`) and every relationship write (`putRelationship`, `badgerstore_rel.go`) holds it
+alone from the existence check to the change-log entry: the ID sets, the row cache, the type index, the adjacency,
+the valid stamps, the property indexes and counts, the pending write ops and the log's order. On a tiered store
+every node and every lasting relationship lies on the reference shard, so this is one lock for the whole graph.
+Measured with eight plain writers on their own nodes on one store, on the tree with RHO-1044 and RHO-1037: 88 to
+95 % of all time waited for a lock is waited for this one, and the rate is 1.2 to 1.8 times one writer's, where one
+store per writer reaches 5 to 6 times. The design names what the lock guards, field by field, what of it needs one
+order (the change log, the write batch) and what can be split by node, by relationship or by type, and what a
+flush and a reader need from it.
+
+#### Test
+
+First, before any mechanism: eight plain writers on their own nodes on one store reach at least four times one
+writer's rate, for relationships alone and for a new node before every second relationship (today 1.2 to 1.8),
+and the share of lock wait at the store's lock falls below a fifth. The design states the final bar.
+
