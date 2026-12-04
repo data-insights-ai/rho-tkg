@@ -89,52 +89,6 @@ and after; then a part benchmark at the flush path.
 
 - Whether this item is needed at all if scale-out is several processes: the maintainer's word.
 
-### RHO-1037 Writers on different shards no longer meet on the entity-lock stripes and the relationship-type cache
-
-- area: RHO
-- kind: perf
-- provides: PERF
-- state: review
-- release: next
-- owner: the coordinating session
-- depends: -
-- blocks: any use of more than one writer by a consumer
-- links: branch `rho-1037`; `TestMeasureWritersOnOwnDays`, `TestShardIndexSpreadsIDs`, `TestManagerPairsInOppositeOrders`,
-  `TestEdgeCreatesRacingEndDeletesLeaveNoOrphan`, `TestRelTypeCacheUnderConcurrentCreatesAndRollback`
-
-#### Goal
-
-Several writers, each on its own day shard, add up their rates. Every edge create holds the entity locks of both
-ends and takes the relationship-type cache; with 256 stripes from the low 8 bits of the ID's microseconds, IDs minted
-close together shared a stripe (1,024 IDs a microsecond under a standing clock), so writers on different nodes and
-days queued behind each other, and the cache was taken exclusive on every create.
-
-#### Built
-
-- `internal/locks`: the stripe is the top 16 bits of a 64-bit finalizer mix (murmur3 fmix64) of the whole ID, over
-  65,536 stripes: 512 KB per manager; a store has three (the core's, the tiered store's node-create and
-  relationship-create managers). Every multi-lock site (`LockTwo`, `LockThree`, `LockMany`) still sorts and
-  deduplicates the stripe indices and locks ascending; `LockMany` sorts without reflection.
-- `core/registry_rollback.go`: `rememberRelType` returns after a shared read when the cache already holds the type
-  with that token; a rollback still clears the cache under the exclusive lock.
-- No public API, format or single-writer change.
-
-#### Test
-
-- `TestMeasureWritersOnOwnDays` (`-tags measure`, by hand): the tiered store with the change log on and a follower, W
-  writers each on its own day; eight writers at least 1.4 times one writer's rate. On a quiet host, best of three
-  rounds, twice, back to back: before 1.04 and 1.02 times, after 1.78 and 1.70 times (eight writers 119,000 and
-  111,000 edges a second against 67,000 and 66,000); one writer the same rate within noise. A busy host gave the
-  builder 1.5 to 1.7 before and 3.4 to 4.1 after, with a starved single writer: not a figure to quote.
-- `TestShardIndexSpreadsIDs`, `TestManagerPairsInOppositeOrders`, `TestEdgeCreatesRacingEndDeletesLeaveNoOrphan`,
-  `TestRelTypeCacheUnderConcurrentCreatesAndRollback`, and the existing lock tests.
-
-#### Open points
-
-- One shard still takes one writer's rate: its one write buffer and one flush (the lane-like writer, whose nodes
-  share the reference shard, stays at about 1.6 times one writer). That is RHO-34; the analysis's rungs E and F
-  (shared edge writes, a write buffer per writer) price it.
-
 ### RHO-35 Raw rows older than the installation's retention are purged, so rho's disk stays flat
 
 - area: RHO
@@ -763,7 +717,7 @@ darwin/arm64, and the counter path on linux/arm64, each built and run on a host 
 - owner: -
 - depends: -
 - blocks: -
-- links: RHO-1037 (the entity-lock stripes and the type cache, built and reviewed, not released), RHO-34
+- links: RHO-1037 (the entity-lock stripes and the type cache, released in 4.107.37), RHO-34
 
 #### Goal
 
@@ -779,11 +733,6 @@ entity, the order of the change log, the registries.
 
 First, before any mechanism: two goroutines, each with its own transactions on its own nodes, reach more than one
 goroutine's rate (today 0.9 to 1.0 times). The design states the bar.
-
-Open from RHO-1044 (an edge create now takes the shards' index locks three times): two plain writers on their own
-nodes on one day still reach 0.94 to 0.96 times one writer. The mutex profile puts 79 % of their wait on the tiered
-store's per-ID create lock (`relCreateLocks`) and 13 % on core's entity locks: 256 stripes over the low 8 bits of
-the ID's time field (`internal/locks/entity_locks.go`), the stripes RHO-1037 widens.
 
 ### RHO-1048 Writers on different nodes do not wait for one lock of the store
 
@@ -1007,3 +956,33 @@ times for edges today and 2.8 to 2.9 times with nodes after steps 1 and 2; all w
   prototype, no gain (3.0 and 2.9 against 3.1 and 2.7, on the busier host).
 - A patched badger: a fork for a fifth to a third.
 - A lock-free rewrite of the store's indexes: the measured walls after step 2 are flushes, not index structures.
+
+### RHO-1050 A transaction beside plain writes to the same nodes loses an update and can fail its rollback
+
+- area: RHO
+- kind: bug
+- provides: CORRECT
+- state: idea
+- release: next
+- owner: -
+- depends: RHO-1048 (built after its design, the owner's word of 4 Dec)
+- blocks: plain writers beside transactions on one graph (RHO-1048's consumer path)
+- links: RHO-1043, RHO-1048
+
+#### Goal
+
+A `GraphTx` that runs while other goroutines make plain (non-transaction) updates, deletes or relationship creates
+on the same nodes leaves a store that no serial order of the same operations gives: a plain node update made
+during the transaction is gone after it, a rollback returns "node not found" or "relationship not found", and a
+relationship can carry an end hash that matches no stored version of that end. It is there before the lock
+changes of 4.107.37 and after them, on the memory store and on the tiered store. Not traced; the hypothesis is
+the rollback's snapshot restoring a node over a plain write made after the snapshot. The item traces it and
+either orders plain writes against an open transaction's entities or documents and enforces the limit.
+
+#### Test
+
+Random interleavings of plain writes and transactions (committed and rolled back) by four writers on shared nodes,
+each run compared with a serial run of the same operations in a valid order: nodes and properties, relationships
+with both end keys, adjacency in both directions, by-start reads, the integrity chains, each end hash matched to a
+stored node version. Red today: 2 of 6 seeds differ on each store, with failed rollbacks.
+

@@ -261,7 +261,7 @@ github.com/data-insights-ai/rho-tkg/v4
 <details>
 <summary>All 36 modules of <code>go list -m all</code> and their licenses</summary>
 
-Every license is one of Apache-2.0, BSD-2-Clause, BSD-3-Clause, MIT, ISC (ISC: permissive, MIT-equivalent). Licenses were read from each module's LICENSE file in the module cache (2026-10-10); the module list and versions were re-checked against `go list -m all` on 2026-11-06 (v4.105.7), unchanged.
+Every license is one of Apache-2.0, BSD-2-Clause, BSD-3-Clause, MIT, ISC (ISC: permissive, MIT-equivalent). Licenses were read from each module's LICENSE file in the module cache (2026-10-10); the module list and versions were re-checked against `go list -m all` on 2026-12-04 (badger v4.9.6, ristretto v2.4.2).
 
 | Module | Version | License |
 |--------|---------|---------|
@@ -269,8 +269,8 @@ Every license is one of Apache-2.0, BSD-2-Clause, BSD-3-Clause, MIT, ISC (ISC: p
 | github.com/bds421/rho-snowflake-2026 | v1.3.2 | Apache-2.0 |
 | github.com/cespare/xxhash/v2 | v2.3.0 | MIT |
 | github.com/davecgh/go-spew | v1.1.1 | ISC |
-| github.com/dgraph-io/badger/v4 | v4.9.2 | Apache-2.0 |
-| github.com/dgraph-io/ristretto/v2 | v2.2.0 | Apache-2.0 |
+| github.com/dgraph-io/badger/v4 | v4.9.6 | Apache-2.0 |
+| github.com/dgraph-io/ristretto/v2 | v2.4.2 (rho's copy, `third_party/ristretto`) | Apache-2.0 |
 | github.com/dgryski/go-farm | v0.0.0-20240924180020-3414d57e47da | MIT |
 | github.com/dustin/go-humanize | v1.0.1 | MIT |
 | github.com/go-logr/logr | v1.4.3 | Apache-2.0 |
@@ -291,10 +291,10 @@ Every license is one of Apache-2.0, BSD-2-Clause, BSD-3-Clause, MIT, ISC (ISC: p
 | github.com/vmihailenco/msgpack/v5 | v5.4.1 | BSD-3-Clause |
 | github.com/vmihailenco/tagparser/v2 | v2.0.0 | MIT |
 | go.opentelemetry.io/auto/sdk | v1.2.1 | Apache-2.0 |
-| go.opentelemetry.io/contrib/zpages | v0.62.0 | Apache-2.0 |
+| go.opentelemetry.io/contrib/zpages | v0.66.0 | Apache-2.0 |
 | go.opentelemetry.io/otel | v1.42.0 | Apache-2.0 |
 | go.opentelemetry.io/otel/metric | v1.42.0 | Apache-2.0 |
-| go.opentelemetry.io/otel/sdk | v1.37.0 | Apache-2.0 |
+| go.opentelemetry.io/otel/sdk | v1.41.0 | Apache-2.0 |
 | go.opentelemetry.io/otel/trace | v1.42.0 | Apache-2.0 |
 | golang.org/x/sys | v0.44.0 | BSD-3-Clause |
 | golang.org/x/xerrors | v0.0.0-20191204190536-9bdfabe68543 | BSD-3-Clause |
@@ -325,7 +325,7 @@ This list is the complete documentation set; there are no other `.md` files. Put
 | [`docs/errors.md`](docs/errors.md) | Every public error sentinel and the doors that return it |
 | [`docs/architecture.md`](docs/architecture.md) | How rho is built: layers, data model, IDs, time model, write doors and lock order, the four storage backends, [design invariants](docs/architecture.md#design-invariants) with the tests that pin them, decision records |
 | [`docs/persistence.md`](docs/persistence.md) | Storage formats, wire format and key layout, durability, change-log, backups, upgrading a store |
-| [`docs/badger.md`](docs/badger.md) | badger v4.9.2, read from its source: how it stores, writes and reads data, its costs (measured), its options, the rules rho follows when it uses it, its complete API (every exported symbol, section 8) and the badger features rho should integrate (section 9). Read it before changing any code that reads or writes badger |
+| [`docs/badger.md`](docs/badger.md) | badger v4.9.6, read from its source: how it stores, writes and reads data, its costs (measured), its options, the rules rho follows when it uses it, its complete API (every exported symbol, section 8) and the badger features rho should integrate (section 9). Read it before changing any code that reads or writes badger |
 | [`docs/query-planners.md`](docs/query-planners.md) | Planner statistics (cardinality, HyperLogLog NDV, bounds, timelines), index usability, staleness |
 | [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) | Code and test rules (Rules digest), release checklist, review, fuzzing, benchmarks and lessons |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | Security policy and reporting |

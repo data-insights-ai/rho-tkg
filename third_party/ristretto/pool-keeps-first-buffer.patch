@@ -1,0 +1,24 @@
+--- a/z/allocator.go
++++ b/z/allocator.go
+@@ -1,6 +1,8 @@
+ /*
+  * SPDX-FileCopyrightText: © 2017-2025 Istari Digital, Inc.
+  * SPDX-License-Identifier: Apache-2.0
++ *
++ * Modified from upstream ristretto v2.4.2: AllocatorPool.Return keeps only an allocator's first buffer.
+  */
+ 
+ package z
+@@ -334,7 +336,11 @@
+ 		a.Release()
+ 		return
+ 	}
+-	a.TrimTo(400 << 20)
++	// A pooled allocator keeps only its first buffer: a buffer it grew for one large table is not held for the next.
++	for i := 1; i < len(a.buffers) && len(a.buffers[i]) > 0; i++ {
++		Free(a.buffers[i])
++		a.buffers[i] = nil
++	}
+ 
+ 	select {
+ 	case p.allocCh <- a:

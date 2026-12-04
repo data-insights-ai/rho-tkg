@@ -43,8 +43,8 @@ var kindNames = []string{"patch", "major"}
 // tree is one side of the diff: path -> content of every file it holds.
 type tree map[string][]byte
 
-// devDirs hold Go code no consumer compiles.
-var devDirs = []string{"scripts/", "bench/", "tutorials/", "internal/synthhop/"}
+// devDirs hold Go code that is not rho's API: tools, examples and copied dependencies.
+var devDirs = []string{"scripts/", "bench/", "tutorials/", "internal/synthhop/", "third_party/"}
 
 func shippedDir(dir string) bool {
 	for _, d := range devDirs {
