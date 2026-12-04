@@ -803,32 +803,35 @@ the ID's time field (`internal/locks/entity_locks.go`), the stripes RHO-1037 wid
 
 The store's index lock (`idxMu`, `store/badger/badgerstore.go:547`) is where plain writers queue, and it is not what
 bounds them. Measured on the tree with RHO-1044 and RHO-1037, badger v4.9.2, `TestMeasureWritersOnOneStore`
-(`go test -tags measure`, stores on a tmpfs, a busy test host, eight writers against one, best of two rounds), and a
-throwaway prototype in which a plain create takes the lock shared:
+(`go test -tags measure`, stores on a tmpfs, eight writers against one, two runs back to back with the test host's
+load at 8 to 30), and a throwaway prototype in which a plain create takes the lock shared:
 
 | shape | today | prototype | what bounds it then |
 |---|---|---|---|
-| each writer on a day of its own, edges | 4.1 to 4.9 times | 4.1 to 4.4 | nothing shared but the reference shard's reads |
-| each writer on a day of its own, a new node before every second edge | 1.3 to 1.4 | 2.7 to 3.1 | flushes, the key locks |
-| all writers on one day, edges | 1.1 to 1.2 | 1.05 to 1.3 | one flush at a time on the day's shard |
-| all writers on one day, a new node before every second edge | 1.3 to 1.4 | 1.5 to 1.9 | the same |
-| one writer beside four readers at a node by type and start | 6,100 to 8,700 edges/s | 39,000 to 60,000 | - |
+| each writer on a day of its own, edges | 4.4 times | 4.2 to 4.7 | nothing shared but the reference shard's reads |
+| each writer on a day of its own, a new node before every second edge | 1.4 | 2.8 to 2.9 | flushes, the key locks |
+| all writers on one day, edges | 1.05 to 1.2 | 1.0 to 1.2 | one flush at a time on the day's shard |
+| all writers on one day, a new node before every second edge | 1.2 to 1.3 | 1.3 to 1.4 | the same |
+| one writer beside four readers at a node by type and start | 9,300 to 10,600 edges/s | 45,000 to 58,000 | - |
+
+The released tree with badger v4.9.6 and the same two lock changes gives the same picture: a day per writer 3.8 to
+4.1 and 1.3 to 1.5 today, 2.7 to 2.8 with nodes in the prototype; one day 0.9 to 1.4 before and 1.2 to 1.5 after.
 
 1. **One day.** A shard commits one flush at a time (`flushMu`, `badgerstore_flush.go:321`), and badger writes a
    store's log and memtable in one goroutine (`doWrites`, `db.go:915`, and `writeToLSM`, `db.go:797`, of badger
    v4.9.2). A flush costs 9 to 12 µs per edge (17 to 25 with a node before every second edge), counted in the flush;
    the CPU profile splits it into 6.8 µs in badger's write goroutine and 2.9 µs in the flush itself. One writer needs
-   15 µs per edge beside it, so more writers on one shard cannot pass about 1.5 times one writer whatever the index
-   lock does: with the lock shared, eight writers wait at `flushMu` (52 % of all lock wait) and at the write
+   13 to 15 µs per edge beside it, so more writers on one shard cannot pass about 1.5 times one writer whatever the
+   index lock does: with the lock shared, eight writers wait at `flushMu` (52 % of all lock wait) and at the write
    buffer's lock (38 %), and the rate does not move. The bar of four times on one day is not this item's; see
    "Not in this item".
 2. **A day per writer.** Each day shard flushes by itself, so edges already add up. Nodes go to the reference shard:
-   there the index lock is the first wall (86 % of all lock wait), then the ID set's lock, then the lock of the tiered
-   store's pending owner-index entries; lifting the three takes creates of nodes from 1.3 to about 3 times.
+   there the index lock is the first wall (83 to 86 % of all lock wait), then the ID set's lock, then the lock of the
+   tiered store's pending owner-index entries; lifting the three takes creates of nodes from 1.4 to 2.8 to 2.9 times.
 3. **Readers.** A read at a node by type and start holds the index lock shared for each page
    (`badgerstore_adjacency_by_start.go:172`, `:213`), every create holds it alone: four such readers take one writer
-   from 44,000 to 66,000 edges a second down to 6,100 to 8,700, and a read takes 0.55 to 0.74 ms. With creates
-   sharing the lock: 39,000 to 60,000 edges a second and 0.15 to 0.21 ms a read. This is the larger gain of step 1.
+   from 76,000 edges a second down to 9,300 to 10,600, and a read takes 0.45 to 0.51 ms. With creates sharing the
+   lock: 45,000 to 58,000 edges a second and 0.13 to 0.19 ms a read. This is the larger gain of step 1.
 
 Counted per create on today's tree (a counter in the lock, one run): an edge takes the day shard's lock once alone
 and the reference shard's once shared, and holds it alone 3.6 to 3.8 µs (4.7 to 5.5 µs beside seven other writers);
@@ -862,6 +865,10 @@ What `idxMu` guards, by field of `Store` (`store/badger/badgerstore.go`, the lin
 `idxMu` adds two things no field shows: one writer of an entity at a time (the duplicate check and the write are
 one hold), and no writer in flight while a flush or an open image takes its snapshot (`flushIndexLocked`,
 `badgerstore_flush.go:337`; `writeOpenImage` and `checkpointOpenImage`, `badgerstore_open_image.go:243`, `:268`).
+
+Not takers: badger's compaction and value-log collection; the tiered store, which reaches the lock only through
+the shard's doors (`RelEndHashes`, `HasNodeID`, `GatherAdjacentByValidStart`, the put doors); a tier move, which
+closes and reopens the shard (the final flush, then `loadIndexes` alone, `badgerstore.go:1669`).
 
 With adjacency, labels and property indexes on disk, no planner statistics and no sidecar built, as a consumer's
 writer has it, a create writes only the first four rows and the last three: structures that each have a unit
@@ -902,13 +909,13 @@ keeps that index in memory.
 
 Each step is built, reviewed and released alone. Rates are eight writers against one, from the prototype, on the
 busy test host; the steps' own tests restate them on a quiet one. A single writer keeps at least 0.97 times
-today's rate in every step (the prototype's pairs: 0.94 to 1.10, inside the host's noise).
+today's rate in every step (the prototype's pairs: 0.90 to 1.13, the host's noise; the step's test shows it).
 
 | step | what changes | a day per writer: edges 2 / 4 / 8 | a day per writer: with nodes 2 / 4 / 8 | one day, 8 | memory per open shard | risk |
 |---|---|---|---|---|---|---|
-| today | - | 1.8 / 3.2 / 4.9 | 1.2 / 1.25 / 1.3 | 1.1; 1.4 with nodes | - | - |
-| 1 | a plain create holds `idxMu` shared (store) | as today | - / - / 2.2 | 1.05 to 1.3; 1.5 to 1.9 with nodes | 2.1 KB | the 167 shared takes: which need creates excluded |
-| 2 | the pending owner-index entries under a plain lock (tiered store) | as today | 1.6 / 2.6 / 2.7 to 3.1 | as step 1 | 0 | low |
+| today | - | 1.6 / 2.7 / 4.4 | 1.2 / 1.4 / 1.4 | 1.05 to 1.2; 1.2 to 1.3 with nodes | - | - |
+| 1 | a plain create holds `idxMu` shared (store) | 1.65 / 2.85 / 4.2 to 4.65 | 1.5 to 1.6 / 2.0 to 2.1 / 2.2 | 1.1 to 1.2; 1.3 with nodes | 2.1 KB | the 167 shared takes: which need creates excluded |
+| 2 | the pending owner-index entries under a plain lock (tiered store) | 1.6 to 1.9 / 3.0 to 3.4 / 4.3 to 5.2 | 1.5 to 1.6 / 2.3 to 2.5 / 2.8 to 2.9 | 1.0 to 1.2; 1.3 to 1.4 with nodes | 0 | low |
 
 1. **A plain create holds the lock shared.** `putNode` and `putRelationship` take `idxMu.RLock`, a create gate
    shared and the lock stripe of the new ID (256 plain locks by a hash of the ID), when the create writes nothing
@@ -921,6 +928,8 @@ today's rate in every step (the prototype's pairs: 0.94 to 1.10, inside the host
    - `revTable.bump` and `get` become atomic (`badgerstore_revtable.go:63`, `:52`); the hash drop takes `hashMu`.
    - `index.IDSet` gets a plain lock of its own and walks in parts, so a long walk holds it for a part only
      (`internal/index/id_set.go`). A read-write lock there reached 1.9 to 2.0 where the plain one reached 2.2.
+   - After the step at most 7 % of all lock wait is at the index locks in every shape (today 57 to 86 %, but 1 to
+     2 % for edges on a day per writer).
    - A flush's snapshot (`flushIndexLocked`) and both open images take the create gate alone. The review's class
      table has the 167 shared takes as rows and the six things a create writes as columns; a take that needs two
      of them to agree takes the gate alone too.
@@ -948,16 +957,16 @@ than one writer on a shard. What the pass measured for the maintainer's decision
   to 7 µs per edge and raises the rate by a fifth to a third; committing the entries in key order gives a tenth or
   less. Both need a fork of the dependency.
 - An edge is six entries (the row, the type key, two adjacency keys, two by-start keys) and its log record.
-- Several shards add up (a day per writer: 4.1 to 4.9 times). More than one badger store per day inside one
+- Several shards add up (a day per writer: 4.4 times). More than one badger store per day inside one
   tiered store is the only lever found that scales with the writers; it costs memory per open shard and a read at
   a node over the day's shards.
 
 **What a consumer does.** Plain doors run beside an open transaction (`internal/core/core.go:357-365`); only
 transactions wait for each other (`txMu`, taken in `BeginTx`, `internal/core/tx.go:178`). A writer that stays inside transactions gains
 nothing on the write side from this item while `txMu` stays (RHO-1043); its creates stop blocking readers all the
-same. The planned path, edges and nodes through the plain doors by several writers, gains: a day per writer, 4 to
-5 times for edges today and about 3 times with nodes after steps 1 and 2; all writers on one day, at most about
-1.5 times until the flush item. The consumer asserts in its own test that its creates run shared.
+same. The planned path, edges and nodes through the plain doors by several writers, gains: a day per writer, 4.4
+times for edges today and 2.8 to 2.9 times with nodes after steps 1 and 2; all writers on one day, at most about
+1.5 times until the flush item; a reader beside them, five times the writer's rate and three times its own. The consumer asserts in its own test that its creates run shared.
 
 #### Tests
 
@@ -979,7 +988,8 @@ same. The planned path, edges and nodes through the plain doors by several write
 6. A store with an index in memory or a built sidecar takes the lock alone for its creates (counted through the
    lock's test hook), and test 2 passes on it.
 7. Lock takes per edge create on the consumer's configuration, counted: none alone, the same for the first and
-   the last edge (beside `pkg/graph/tiered_edge_create_locks_test.go`).
+   the last edge. `TestEdgeCreateShardLockTakes` (`pkg/graph/tiered_edge_create_locks_test.go`) expects the row's
+   one take alone on the day shard today and is the one short test the prototype turned red; step 1 changes it.
 8. A periodic open image beside creates, then a read-only open: the same IDs and counts as the row scan.
 
 #### Ruled out
@@ -994,6 +1004,6 @@ same. The planned path, edges and nodes through the plain doors by several write
 - Splitting `wbMu` or per-writer op buffers now: with the lock shared the rate on one day did not move; the flush
   bounds the shard first. It belongs to the flush item.
 - Flushing the day shards side by side from a reference flush (`flushRowShardsBeforeReference`): built in the
-  prototype, no gain (3.0 and 2.9 against 3.1 and 2.7).
+  prototype, no gain (3.0 and 2.9 against 3.1 and 2.7, on the busier host).
 - A patched badger: a fork for a fifth to a third.
 - A lock-free rewrite of the store's indexes: the measured walls after step 2 are flushes, not index structures.
