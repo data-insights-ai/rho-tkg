@@ -1296,3 +1296,27 @@ tiered read loses a day where badger loses one row.
 
 One test, red first: a day of five relationships and one by-start entry without a row before them in the read's
 order; the read hands out the five, both directions. As a recovery defect it needs its class table.
+
+### RHO-1042 A day shard made again in one open does not trust a mark of the shard before it
+
+- area: RHO
+- kind: fix
+- provides: CORRECT
+- state: idea
+- release: later
+- owner: -
+- depends: -
+- blocks: -
+- links: RHO-1041 (noted by its review, not built)
+
+#### Goal
+
+A cold day's named ends are trusted when the mark's open and write epoch equal the shard's. A shard made again for
+the same day inside one open starts its write epoch at 0 (`store/tiered/window_shard.go`, `tieredstore.go`), so a
+mark of the shard before it with an equal epoch would be trusted. It needs a day dropped and made again within one
+open. Not shown by a test.
+
+#### Test
+
+One test, red first: a day named, dropped and made again in one open with other relationships; the read of the
+ends hands out the new ones.

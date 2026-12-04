@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.35] - 2026-12-04
+
 ### Fixed
 
 - **A read of a node's adjacent ends hands out a relationship written to a cold day beside readers (RHO-1041)** —
