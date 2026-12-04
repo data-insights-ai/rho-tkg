@@ -9,7 +9,7 @@ import (
 )
 
 // TestRevTableDeleteAndClearChangeRevisions pins the revision contract the
-// prefetch handoffs and fillNodeHash rely on (EXISTMAP's striped table): a
+// prefetch handoffs and fillNodeHashShared rely on (EXISTMAP's striped table): a
 // revision captured before a node delete, a rel delete or a Clear never
 // compares current afterwards, whatever later writes recreate. Catches a
 // delete or a Clear that leaves the stripe as it was.

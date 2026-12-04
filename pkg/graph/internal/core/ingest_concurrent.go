@@ -366,7 +366,7 @@ func (c *Core) applyConcurrentRelCreates(
 				}
 			}
 
-			rel, kerr := c.createRelWithTypeRollback(pr.typeName, relPersistModeFor(storeCanCaptureEndpointHashes), func(typeToken uint16) (*types.Relationship, *types.RelIntegrity, error) {
+			rel, kerr := c.createRelWithTypeRollback(pr.typeName, relPersistModeFor(storeCanCaptureEndpointHashes), nil, func(typeToken uint16) (*types.Relationship, *types.RelIntegrity, error) {
 				setPendingRelationshipType(pr, typeToken)
 				return pr.rel, pr.relIntegrity, nil
 			})

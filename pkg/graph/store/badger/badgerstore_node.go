@@ -222,10 +222,11 @@ func (bs *Store) NodeIntegrityHash(nid types.NodeID) (string, error) {
 	if err := storecontract.ValidateNodeID(nid); err != nil {
 		return "", err
 	}
-	id := nid.SnowflakeID()
 	bs.idxMu.RLock()
 	exists := bs.nodeIDs.Has(int64(nid))
+	bs.hashMu.Lock()
 	hash, hasHash := bs.nodeHashes[nid]
+	bs.hashMu.Unlock()
 	rev := bs.nodeRevs.get(int64(nid))
 	bs.idxMu.RUnlock()
 	if !exists {
@@ -236,15 +237,95 @@ func (bs *Store) NodeIntegrityHash(nid types.NodeID) (string, error) {
 		return hash, nil
 	}
 	bs.nodeHashMisses.Add(1)
+	hash, err := bs.computeNodeHash(nid, rev)
+	if err != nil {
+		return "", err
+	}
+	bs.idxMu.RLock()
+	defer bs.idxMu.RUnlock()
+	return bs.fillNodeHashShared(nid, rev, hash)
+}
 
+// RelEndHashes reads whether a relationship's two ends live on this store and,
+// when both do, their integrity hashes: one shared take, a second to fill a hash it computed.
+func (bs *Store) RelEndHashes(start, end types.NodeID) (startLive, endLive bool, fromHash, toHash string, err error) {
+	if err := bs.checkOpen(); err != nil {
+		return false, false, "", "", err
+	}
+	if err := storecontract.ValidateNodeID(start); err != nil {
+		return false, false, "", "", err
+	}
+	if err := storecontract.ValidateNodeID(end); err != nil {
+		return false, false, "", "", err
+	}
+	var fromRev, toRev uint64
+	var fromOK, toOK bool
+	bs.idxMu.RLock()
+	startLive, endLive = bs.nodeIDs.Has(int64(start)), bs.nodeIDs.Has(int64(end))
+	if startLive && endLive {
+		fromRev, toRev = bs.nodeRevs.get(int64(start)), bs.nodeRevs.get(int64(end))
+		bs.hashMu.Lock()
+		fromHash, fromOK = bs.nodeHashes[start]
+		toHash, toOK = bs.nodeHashes[end]
+		bs.hashMu.Unlock()
+	}
+	bs.idxMu.RUnlock()
+	if !startLive || !endLive {
+		return startLive, endLive, "", "", nil
+	}
+	for _, ok := range [2]bool{fromOK, toOK || start == end} {
+		if ok {
+			bs.nodeHashHits.Add(1)
+		} else {
+			bs.nodeHashMisses.Add(1)
+		}
+	}
+	if !fromOK {
+		if fromHash, err = bs.computeNodeHash(start, fromRev); err != nil {
+			return true, true, "", "", err
+		}
+	}
+	if start == end {
+		toHash, toOK = fromHash, true
+	}
+	if !toOK {
+		if toHash, err = bs.computeNodeHash(end, toRev); err != nil {
+			return true, true, "", "", err
+		}
+	}
+	if fromOK && toOK {
+		return true, true, fromHash, toHash, nil
+	}
+	bs.idxMu.RLock()
+	defer bs.idxMu.RUnlock()
+	if !fromOK {
+		if fromHash, err = bs.fillNodeHashShared(start, fromRev, fromHash); err != nil {
+			return true, true, "", "", err
+		}
+	}
+	if start == end {
+		return true, true, fromHash, fromHash, nil
+	}
+	if !toOK {
+		if toHash, err = bs.fillNodeHashShared(end, toRev, toHash); err != nil {
+			return true, true, "", "", err
+		}
+	}
+	return true, true, fromHash, toHash, nil
+}
+
+// computeNodeHash computes a node's integrity hash from its cached or stored
+// row, without the index lock; rev is the node revision read before it.
+func (bs *Store) computeNodeHash(nid types.NodeID, rev uint64) (string, error) {
+	id := nid.SnowflakeID()
 	v, status := bs.nodeCache.Get(id)
 	switch status {
 	case indexpkg.CacheHit:
-		hash = badgerNodeIntegrityHash(v)
+		hash := badgerNodeIntegrityHash(v)
 		if h := bs.nodeHashFillTestHook; h != nil {
 			h()
 		}
-		return bs.fillNodeHash(nid, rev, hash)
+		return hash, nil
 	case indexpkg.CacheDeleted:
 		return "", ErrNodeNotFound
 	}
@@ -276,13 +357,13 @@ func (bs *Store) NodeIntegrityHash(nid types.NodeID) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	hash = badgerNodeIntegrityHash(n)
+	hash := badgerNodeIntegrityHash(n)
 	n.Freeze() // shared between cache and caller
 	bs.nodeCache.LoadCleanAt(id, n, epoch)
 	if h := bs.nodeHashFillTestHook; h != nil {
 		h()
 	}
-	return bs.fillNodeHash(nid, rev, hash)
+	return hash, nil
 }
 
 // nodeHashCacheCap bounds the node integrity hash cache (EXISTMAP: ~101 B per
@@ -298,22 +379,23 @@ func (bs *Store) nodeHashLimit() int {
 	return nodeHashCacheCap
 }
 
-// fillNodeHash caches a hash computed from a row read without the lock, at
-// the node revision rev read before it. nodeHashes is filled only here (no write
+// fillNodeHashShared caches a hash computed from a row read without the lock,
+// at the node revision rev read before it. nodeHashes is filled only here (no write
 // fills it, ~101 B per node; a node's first lookup only marks the
 // doorkeeper, its second fills), and every node-row write drops the
 // entry under idxMu (bumpNodeRevLocked, deleteNodeRevLocked). A write between
 // the row read and this fill changed the revision: the hash answers the read,
-// which ran before that write, but is not cached over the newer row.
-func (bs *Store) fillNodeHash(nid types.NodeID, rev uint64, hash string) (string, error) {
-	bs.idxMu.Lock()
-	defer bs.idxMu.Unlock()
+// which ran before that write, but is not cached over the newer row. Caller
+// holds idxMu shared; hashMu orders the fills of concurrent readers.
+func (bs *Store) fillNodeHashShared(nid types.NodeID, rev uint64, hash string) (string, error) {
 	if !bs.nodeIDs.Has(int64(nid)) {
 		return "", ErrNodeNotFound
 	}
 	if bs.nodeRevs.get(int64(nid)) != rev {
 		return hash, nil
 	}
+	bs.hashMu.Lock()
+	defer bs.hashMu.Unlock()
 	if cur, ok := bs.nodeHashes[nid]; ok {
 		return cur, nil // a concurrent read filled it at the same revision
 	}
@@ -332,7 +414,7 @@ func (bs *Store) fillNodeHash(nid types.NodeID, rev uint64, hash string) (string
 }
 
 // dropNodeHashLocked removes nid's cached hash and its string's bytes from
-// the account. Caller holds idxMu.
+// the account. Caller holds idxMu alone, or idxMu shared and hashMu.
 func (bs *Store) dropNodeHashLocked(nid types.NodeID) {
 	if h, ok := bs.nodeHashes[nid]; ok {
 		delete(bs.nodeHashes, nid)

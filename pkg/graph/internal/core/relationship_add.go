@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	eventspkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/events"
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/generatedcreate"
 	storepkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
@@ -169,7 +170,9 @@ func (c *Core) createRelationshipLocked(ctx context.Context, typeName string, st
 		return nil, err
 	}
 
-	id, fromHash, toHash, useEndpointHashWrite, err := c.relEndpointHashLadder(func() (types.RelID, error) { return c.mintRelIDAt(0, startID, place.mintAt(prep.validFrom)) }, startID, endID, prep.validFrom, prep.vfSet, prep.validTo, prep.createdAt)
+	id, fromHash, toHash, ends, useEndpointHashWrite, err := c.relEndpointHashLadder(func(ends *generatedcreate.RelEnds) (types.RelID, error) {
+		return c.mintRelIDAt(0, startID, place.mintAt(prep.validFrom), ends)
+	}, startID, endID, prep.validFrom, prep.vfSet, prep.validTo, prep.createdAt)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +185,7 @@ func (c *Core) createRelationshipLocked(ctx context.Context, typeName string, st
 	// passed — so an operational failure does not leave a permanent
 	// rel-type registration.
 	spec := relCreateSpec{relCreatePrep: prep, id: id, fromHash: fromHash, toHash: toHash}
-	rel, err := c.createRelWithTypeRollback(typeName, relPersistModeFor(useEndpointHashWrite), c.buildRelFromSpec(ctx, spec))
+	rel, err := c.createRelWithTypeRollback(typeName, relPersistModeFor(useEndpointHashWrite), ends, c.buildRelFromSpec(ctx, spec))
 	if rel != nil {
 		c.opRelAdds.Add(1)
 	}
@@ -283,7 +286,9 @@ func (c *Core) addRelationshipByIDIfAbsentInternal(ctx context.Context, typeName
 		}
 	}
 
-	id, fromHash, toHash, useEndpointHashWrite, err := c.relEndpointHashLadder(func() (types.RelID, error) { return c.mintRelIDAt(0, startID, prep.validFrom) }, startID, endID, prep.validFrom, prep.vfSet, prep.validTo, prep.createdAt)
+	id, fromHash, toHash, ends, useEndpointHashWrite, err := c.relEndpointHashLadder(func(ends *generatedcreate.RelEnds) (types.RelID, error) {
+		return c.mintRelIDAt(0, startID, prep.validFrom, ends)
+	}, startID, endID, prep.validFrom, prep.vfSet, prep.validTo, prep.createdAt)
 	if err != nil {
 		return nil, false, err
 	}
@@ -294,7 +299,7 @@ func (c *Core) addRelationshipByIDIfAbsentInternal(ctx context.Context, typeName
 	// Not found — the kernel allocates the token now and creates, rolling
 	// back a newly created type token if the final store write fails.
 	spec := relCreateSpec{relCreatePrep: prep, id: id, fromHash: fromHash, toHash: toHash}
-	rel, err := c.createRelWithTypeRollback(typeName, relPersistModeFor(useEndpointHashWrite), c.buildRelFromSpec(ctx, spec))
+	rel, err := c.createRelWithTypeRollback(typeName, relPersistModeFor(useEndpointHashWrite), ends, c.buildRelFromSpec(ctx, spec))
 	if rel != nil {
 		c.opRelAdds.Add(1)
 		return rel, true, err

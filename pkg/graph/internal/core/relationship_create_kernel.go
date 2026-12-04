@@ -108,38 +108,46 @@ func (c *Core) prepareRelCreate(typeName string, props map[string]any, startID, 
 // Returns useEndpointHashWrite=true when hash capture should instead be
 // delegated to the store write (endpointHashWrite capability available and
 // no constraints configured) — in that case the returned hashes are empty
-// and the kernel refreshes them from the store's reply.
-func (c *Core) relEndpointHashLadder(mintID func() (types.RelID, error), startID, endID types.NodeID, validFrom types.Instant, vfSet bool, validTo, createdAt types.Instant) (id types.RelID, fromHash, toHash string, useEndpointHashWrite bool, err error) {
+// and the kernel refreshes them from the store's reply. ends is the store's
+// one read of both ends (relEnds), which the mint and the write use.
+func (c *Core) relEndpointHashLadder(mintID func(ends *generatedcreate.RelEnds) (types.RelID, error), startID, endID types.NodeID, validFrom types.Instant, vfSet bool, validTo, createdAt types.Instant) (id types.RelID, fromHash, toHash string, ends *generatedcreate.RelEnds, useEndpointHashWrite bool, err error) {
 	if c.constraints.Len() > 0 {
 		// Fetch live endpoints from the store under the endpoint locks so
 		// hash refresh and temporal-constraint checks see the current state.
 		liveStart, liveEnd, err := c.liveEndpointNodes(startID, endID)
 		if err != nil {
-			return 0, "", "", false, err
+			return 0, "", "", nil, false, err
 		}
-		if id, err = mintID(); err != nil {
-			return 0, "", "", false, err
+		if id, err = mintID(nil); err != nil {
+			return 0, "", "", nil, false, err
 		}
 		probe := c.newRelConstraintProbe(id, startID, endID, validFrom, vfSet, validTo, createdAt)
 		if err := c.checkTemporalConstraints(probe, liveStart, liveEnd); err != nil {
-			return 0, "", "", false, err
+			return 0, "", "", nil, false, err
 		}
-		return id, nodeIntegrityHash(liveStart), nodeIntegrityHash(liveEnd), false, nil
+		return id, nodeIntegrityHash(liveStart), nodeIntegrityHash(liveEnd), nil, false, nil
 	}
 	if c.endpointHashWrite != nil {
-		if id, err = mintID(); err != nil {
-			return 0, "", "", false, err
+		if c.relEnds != nil {
+			read, err := c.relEnds.ReadRelEnds(startID, endID)
+			if err != nil {
+				return 0, "", "", nil, false, err
+			}
+			ends = &read
 		}
-		return id, "", "", true, nil
+		if id, err = mintID(ends); err != nil {
+			return 0, "", "", nil, false, err
+		}
+		return id, "", "", ends, true, nil
 	}
 	fromHash, toHash, err = c.liveEndpointHashes(startID, endID)
 	if err != nil {
-		return 0, "", "", false, err
+		return 0, "", "", nil, false, err
 	}
-	if id, err = mintID(); err != nil {
-		return 0, "", "", false, err
+	if id, err = mintID(nil); err != nil {
+		return 0, "", "", nil, false, err
 	}
-	return id, fromHash, toHash, false, nil
+	return id, fromHash, toHash, nil, false, nil
 }
 
 // relCreateSpec carries everything the standalone build closure needs to
@@ -227,8 +235,12 @@ func relPersistModeFor(useEndpointHashWrite bool) relPersistMode {
 	return relPersistPlain
 }
 
-// putRelationshipEndpointHashWrite persists r via the endpointHashWrite capability.
-func (c *Core) putRelationshipEndpointHashWrite(r *types.Relationship) (fromHash, toHash string, err error) {
+// putRelationshipEndpointHashWrite persists r via the endpointHashWrite
+// capability, with the store's read of its ends when the ladder made one.
+func (c *Core) putRelationshipEndpointHashWrite(r *types.Relationship, ends *generatedcreate.RelEnds) (fromHash, toHash string, err error) {
+	if ends != nil && c.relEnds != nil {
+		return c.relEnds.PutRelationshipGeneratedIDWithEnds(r, *ends, generatedcreate.FreshGraphID())
+	}
 	return c.endpointHashWrite.PutRelationshipGeneratedIDWithEndpointHashes(r, generatedcreate.FreshGraphID())
 }
 
@@ -247,7 +259,7 @@ func (c *Core) putRelationshipEndpointHashWrite(r *types.Relationship) (fromHash
 // either a clean success (err == nil) or a partial-live outcome (the write
 // landed but post-write cleanup/registry persistence failed; err != nil).
 // Callers must count the create and surface the row whenever rel != nil.
-func (c *Core) createRelWithTypeRollback(typeName string, mode relPersistMode, build func(typeToken uint16) (*types.Relationship, *types.RelIntegrity, error)) (*types.Relationship, error) {
+func (c *Core) createRelWithTypeRollback(typeName string, mode relPersistMode, ends *generatedcreate.RelEnds, build func(typeToken uint16) (*types.Relationship, *types.RelIntegrity, error)) (*types.Relationship, error) {
 	typeToken, relTypeSnapshot, allocatedRelType, err := c.getOrCreateRelTypeWithSnapshot(typeName)
 	if err != nil {
 		return nil, fmt.Errorf("graph: relationship type: %w", err)
@@ -283,7 +295,7 @@ func (c *Core) createRelWithTypeRollback(typeName string, mode relPersistMode, b
 
 	switch mode {
 	case relPersistEndpointHashWrite:
-		fromHash, toHash, err := c.putRelationshipEndpointHashWrite(r)
+		fromHash, toHash, err := c.putRelationshipEndpointHashWrite(r, ends)
 		if err != nil {
 			return persistFailed(err)
 		}

@@ -52,6 +52,22 @@ type RelationshipEndpointHashCapability interface {
 	PutRelationshipGeneratedIDWithEndpointHashes(r *types.Relationship, proof Proof) (string, string, error)
 }
 
+// RelEnds is what one read of a relationship create's two ends found on the
+// store's reference shard; it holds while the caller holds both ends' entity locks.
+type RelEnds struct {
+	Start, End       types.NodeID
+	StartRef, EndRef bool   // the end lives on the reference shard
+	FromHash, ToHash string // the ends' integrity hashes, read when both live there
+}
+
+// RelationshipEndsCapability reads a create's two ends once and hands what it
+// read to the mint of the ID and to the write.
+type RelationshipEndsCapability interface {
+	ReadRelEnds(start, end types.NodeID) (RelEnds, error)
+	MintRelIDAtEnds(ends RelEnds, at types.Instant, set bool) (types.RelID, bool, error)
+	PutRelationshipGeneratedIDWithEnds(r *types.Relationship, ends RelEnds, proof Proof) (string, string, error)
+}
+
 // ForeignEndpointRelCapability is an optional generated-ID create path for a
 // PARTITIONED store: it persists a relationship whose END node lives on a
 // FOREIGN partition — a slot owned by another machine and not present in this

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **An edge create on the tiered store takes the shards' index locks three times instead of twelve (RHO-1044)** —
+  it reads its two reference ends' existence and hashes once for the mint and the write; a hash fill takes the lock
+  shared. Several writers still gain nothing: they wait on the per-ID lock stripes (RHO-1043).
+
 ## [4.107.35] - 2026-12-04
 
 ### Fixed

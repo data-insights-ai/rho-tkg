@@ -119,8 +119,10 @@ func (bs *Store) MemoryAccount() MemoryAccount {
 		a.IDSets += indexpkg.AllocBytes(int64(unsafe.Sizeof(*set))) + set.Bytes()
 	}
 	a.Revisions = bs.nodeRevs.bytes() + bs.relRevs.bytes()
+	bs.hashMu.Lock()
 	a.NodeHashEntries, a.NodeHashCap = len(bs.nodeHashes), bs.nodeHashLimit()
 	a.NodeHashes = indexpkg.MapBytes[types.NodeID, string](len(bs.nodeHashes)) + bs.nodeHashStrBytes + bs.nodeHashDoor.bytes()
+	bs.hashMu.Unlock()
 	for _, acc := range bs.propertyStats {
 		a.addSketch(acc)
 	}

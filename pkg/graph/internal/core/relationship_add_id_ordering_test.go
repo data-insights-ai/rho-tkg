@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/data-insights-ai/rho-tkg/v4/internal/testtier"
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/generatedcreate"
 	storepkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/badger"
 	temporalpkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/temporal"
@@ -59,12 +60,12 @@ func TestRelEndpointHashLadder_DoesNotMintIDWhenEndpointMissing(t *testing.T) {
 	missingEnd := types.NodeID(999_999_999) // never created
 
 	mintCalls := 0
-	mint := func() (types.RelID, error) {
+	mint := func(*generatedcreate.RelEnds) (types.RelID, error) {
 		mintCalls++
 		return types.RelID(12345), nil
 	}
 
-	_, _, _, _, err = g.relEndpointHashLadder(mint, start.ID(), missingEnd, 0, false, 0, 0)
+	_, _, _, _, _, err = g.relEndpointHashLadder(mint, start.ID(), missingEnd, 0, false, 0, 0)
 	if err == nil {
 		t.Fatal("relEndpointHashLadder with a missing endpoint = nil error, want a fetch error")
 	}
@@ -90,12 +91,12 @@ func TestRelEndpointHashLadder_MintsIDAfterValidationPasses(t *testing.T) {
 
 	mintCalls := 0
 	const wantID = types.RelID(777)
-	mint := func() (types.RelID, error) {
+	mint := func(*generatedcreate.RelEnds) (types.RelID, error) {
 		mintCalls++
 		return wantID, nil
 	}
 
-	id, _, _, _, err := g.relEndpointHashLadder(mint, start.ID(), end.ID(), 0, false, 0, 0)
+	id, _, _, _, _, err := g.relEndpointHashLadder(mint, start.ID(), end.ID(), 0, false, 0, 0)
 	if err != nil {
 		t.Fatalf("relEndpointHashLadder with valid endpoints: %v", err)
 	}
@@ -128,12 +129,12 @@ func TestRelEndpointHashLadder_ConstraintsBranch_DoesNotMintIDWhenEndpointMissin
 	missingEnd := types.NodeID(999_999_998)
 
 	mintCalls := 0
-	mint := func() (types.RelID, error) {
+	mint := func(*generatedcreate.RelEnds) (types.RelID, error) {
 		mintCalls++
 		return types.RelID(1), nil
 	}
 
-	_, _, _, _, err = g.relEndpointHashLadder(mint, start.ID(), missingEnd, 0, false, 0, 0)
+	_, _, _, _, _, err = g.relEndpointHashLadder(mint, start.ID(), missingEnd, 0, false, 0, 0)
 	if err == nil {
 		t.Fatal("relEndpointHashLadder (constraints branch) with a missing endpoint = nil error, want a fetch error")
 	}

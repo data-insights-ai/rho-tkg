@@ -66,6 +66,7 @@ type Core struct {
 	generatedCreate    generatedcreate.Capability
 	endpointHash       storepkg.EndpointIntegrityHashCapability
 	endpointHashWrite  generatedcreate.RelationshipEndpointHashCapability
+	relEnds            generatedcreate.RelationshipEndsCapability // reads a create's two ends once for the mint and the write; set only with endpointHashWrite
 	foreignEndpointRel generatedcreate.ForeignEndpointRelCapability
 	foreignIncomingRel generatedcreate.ForeignIncomingRelCapability
 	nodeHash           storepkg.NodeIntegrityHashCapability
@@ -2311,6 +2312,9 @@ func New(config Config) (*Core, error) {
 	c.generatedCreate = nativeGeneratedCreate(store)
 	c.endpointHash = nativeEndpointIntegrityHash(store)
 	c.endpointHashWrite = nativeRelationshipEndpointHashWrite(store)
+	if ts, ok := store.(*tiered.Store); ok && c.endpointHashWrite != nil {
+		c.relEnds = ts
+	}
 	c.foreignEndpointRel, _ = store.(generatedcreate.ForeignEndpointRelCapability)
 	c.foreignIncomingRel, _ = store.(generatedcreate.ForeignIncomingRelCapability)
 	c.nodeHash = nativeNodeIntegrityHash(store)

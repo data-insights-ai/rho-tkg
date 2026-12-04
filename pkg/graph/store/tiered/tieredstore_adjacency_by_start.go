@@ -253,8 +253,9 @@ func (s *dayTypeSet) load(idx *ownerIndex, writable bool) error {
 
 // writeDayEntries lists r, held on es (whose store is holder), under the day
 // of its start for each endpoint holder does not hold, before r's row is
-// written. Nothing when the store keeps no entries.
-func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *BadgerStore) error {
+// written. Nothing when the store keeps no entries. endsOnRef: both ends were
+// read on the reference shard, so the day shard holder holds neither.
+func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *BadgerStore, endsOnRef bool) error {
 	if !ts.adjByStart {
 		return nil
 	}
@@ -265,7 +266,7 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 		incoming bool
 		node     snowflake.ID
 	}{{false, r.StartNodeID().SnowflakeID()}, {true, r.EndNodeID().SnowflakeID()}} {
-		if holder.HasNodeID(leg.node) {
+		if !endsOnRef && holder.HasNodeID(leg.node) {
 			continue
 		}
 		if k := dayEntryKey(dayEntryPrefix(leg.incoming, leg.node, r.TypeToken().Value()), day, shard); !ts.dayEntries.has(k) {
@@ -309,7 +310,7 @@ func (ts *Store) writeDayEntriesOfReplace(r *types.Relationship, holder *EventSh
 	if holder == nil {
 		return nil
 	}
-	return ts.writeDayEntries(r, holder, store)
+	return ts.writeDayEntries(r, holder, store, false)
 }
 
 // KeepsAdjacencyByValidStart is store.AdjacencyByValidStartCapability:

@@ -190,7 +190,7 @@ through the post-commit durable flush. See [api.md](api.md#transactions-gtx) for
 
 ```
 txMu → Core.mu → registryMu → entity locks → value locks → store locks
-badger:  flushMu → idxMu → buildMu → wbMu
+badger:  flushMu → idxMu → buildMu → wbMu;   idxMu (shared) → hashMu (leaf)
 tiered:  lifecycleMu → ts.mu → shardIdxMu;   moveMu → ts.mu / archiveMu
          any of them or shardMu → catalog saveMu → catalog mu (leaves)
          reference shard flushMu → each row shard's flushMu;   rowWriters.mu (leaf)
@@ -199,6 +199,13 @@ tiered:  lifecycleMu → ts.mu → shardIdxMu;   moveMu → ts.mu / archiveMu
 In tiered, the reference shard flushes every open writable event shard and the archive before its own rows
 (`flushRowShardsBeforeReference`); no row shard's flush, `Close` or hook takes the reference shard's `flushMu` (its
 writes there are direct meta writes), so that edge has no reverse.
+
+An edge create with a generated ID on the tiered store, under `Core.mu` and the entity locks of both ends, reads its
+ends once on the reference shard (`ReadRelEnds`: both ends' existence and integrity hashes in one shared take of
+`idxMu`; a hash it computes is filled in a second shared take, under `hashMu`), then mints the ID and writes the row
+from that read. The entity locks keep the ends from being deleted or changed meanwhile, and `Core.mu` keeps them
+from moving (archive and restore take it exclusive). The row takes the day shard's `idxMu` alone once. A create
+whose ends are not both on the reference shard takes the routed path, which asks each shard.
 
 In badger, `wbMu` (the write buffer's mutex) is the innermost lock, taken by every writer and overlay reader.
 The as-of write hook, which runs under it, and the indexed as-of reads open no Badger transaction (one waits at

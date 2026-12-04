@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/generatedcreate"
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/internal/idlayout"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
@@ -108,10 +109,30 @@ func (ts *Store) MintRelIDAt(start types.NodeID, at types.Instant, set bool) (ty
 	if !ts.calendar {
 		return 0, false, nil
 	}
-	t := ts.validInstant(at, set)
 	raw := start.SnowflakeID()
 	archive := ts.refArchive.Load()
-	if ts.refShard.HasNodeID(raw) || (archive != nil && archive.HasNodeID(raw)) {
+	return ts.mintRelID(start, ts.refShard.HasNodeID(raw) || (archive != nil && archive.HasNodeID(raw)), at, set)
+}
+
+// MintRelIDAtEnds is MintRelIDAt using what ReadRelEnds read of the start node.
+func (ts *Store) MintRelIDAtEnds(ends generatedcreate.RelEnds, at types.Instant, set bool) (types.RelID, bool, error) {
+	if !ends.StartRef {
+		return ts.MintRelIDAt(ends.Start, at, set)
+	}
+	if err := ts.checkOpen(); err != nil {
+		return 0, false, err
+	}
+	if !ts.calendar {
+		return 0, false, nil
+	}
+	return ts.mintRelID(ends.Start, true, at, set)
+}
+
+// mintRelID mints a relationship's ID: at its valid time when the start node
+// is a reference or archived one (startRef), else inside the start node's window.
+func (ts *Store) mintRelID(start types.NodeID, startRef bool, at types.Instant, set bool) (types.RelID, bool, error) {
+	t := ts.validInstant(at, set)
+	if startRef {
 		if !vtInIDRange(t) {
 			t = ts.clock().In(ts.shardLoc)
 		}

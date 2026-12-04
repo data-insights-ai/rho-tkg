@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/generatedcreate"
 	storepkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
@@ -49,9 +50,14 @@ func (c *Core) mintNodeIDAt(lane, primaryLabel uint16, validFrom types.Instant) 
 }
 
 // mintRelIDAt mints a generated relationship ID: the store's, inside its start
-// node's window, when it mints, else the lane's generator.
-func (c *Core) mintRelIDAt(lane uint16, startID types.NodeID, validFrom types.Instant) (types.RelID, error) {
-	if c.validTimeMint != nil {
+// node's window, when it mints, else the lane's generator. ends, when set, is
+// the store's read of the create's ends, which the mint uses instead of asking again.
+func (c *Core) mintRelIDAt(lane uint16, startID types.NodeID, validFrom types.Instant, ends *generatedcreate.RelEnds) (types.RelID, error) {
+	if c.validTimeMint != nil && ends != nil && c.relEnds != nil {
+		if id, ok, err := c.relEnds.MintRelIDAtEnds(*ends, validFrom, validTimed(validFrom)); ok || err != nil {
+			return id, err
+		}
+	} else if c.validTimeMint != nil {
 		if id, ok, err := c.validTimeMint.MintRelIDAt(startID, validFrom, validTimed(validFrom)); ok || err != nil {
 			return id, err
 		}
