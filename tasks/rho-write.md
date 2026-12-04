@@ -773,7 +773,7 @@ and the share of lock wait at the store's lock falls below a fifth. The design s
 - state: idea
 - release: next
 - owner: -
-- depends: -
+- depends: RHO-1048 (built after its design, the owner's word of 4 Dec)
 - blocks: plain writers beside transactions on one graph (RHO-1048's consumer path)
 - links: RHO-1043, RHO-1048
 
