@@ -100,3 +100,4 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-1038 | Two open points of the change log in memory | idea | later | - | [rho-write](rho-write.md) |
 | RHO-1040 | A by-start read goes on when a page of entries hands out no row | ready | later | - | [rho-read](rho-read.md) |
 | RHO-1042 | A day shard made again in one open does not trust a mark of the shard before it | idea | later | - | [rho-read](rho-read.md) |
+| RHO-1043 | Several write transactions open at once | design | next | - | [rho-write](rho-write.md) |

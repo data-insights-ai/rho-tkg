@@ -706,3 +706,30 @@ darwin/arm64, and the counter path on linux/arm64, each built and run on a host 
    clean close's clear of the store marker and the reference shard's close; `markLogInMemory` would then write the
    marker again (it checks only `ref.Closing()`, `store/tiered/tieredstore_changelog_mem.go:20-23`), and the next
    open would refuse a cursor although nothing was lost.
+
+### RHO-1043 Several write transactions open at once
+
+- area: RHO
+- kind: design
+- provides: SPEED
+- state: design
+- release: next
+- owner: -
+- depends: -
+- blocks: -
+- links: RHO-1037 (the entity-lock stripes and the type cache, built and reviewed, not released), RHO-34
+
+#### Goal
+
+One transaction or batch is open at a time (`txMu`, `internal/core/core.go`, taken at `BeginTx`, released at the
+commit or the rollback). A consumer that does all its work inside transactions runs on one thread, whatever the
+store could take: plain writes reach several times its rate on one shard, and transactions that touch different
+nodes and relationships have nothing to wait for in the data. The design names what the lock protects today (the
+rollback's snapshot, the pending events, the open transaction's start, a batch) and what each needs when several
+transactions are open: an undo of the transaction's own entities, a rule for two transactions that meet on one
+entity, the order of the change log, the registries.
+
+#### Test
+
+First, before any mechanism: two goroutines, each with its own transactions on its own nodes, reach more than one
+goroutine's rate (today 0.9 to 1.0 times). The design states the bar.
