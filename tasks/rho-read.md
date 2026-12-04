@@ -1272,21 +1272,58 @@ Per point, when it is taken up.
 - area: RHO
 - kind: fix
 - provides: CORRECT
-- state: idea
+- state: ready
 - release: later
 - owner: -
 - depends: -
 - blocks: -
-- links: RHO-1039 (found while reading for it)
+- links: RHO-1039 (found while reading for it; its review made it red)
 
 #### Goal
 
-On the tiered store a shard's source of a read by valid start ends when a gather returns no row, also when the
-gather has more entries (`byStartSource.head`, `store/tiered/tieredstore_adjacency_by_start.go`): a page whose
-entries are all passed over (the page of 1 with an entry whose relationship is gone) would end the day's rows early.
-Not shown by a test yet.
+On the tiered store a day's source of a read by valid start ends when a gather returns no row but a place to go on
+from (`byStartSource.head`, `store/tiered/tieredstore_adjacency_by_start.go`): `byStartDays.head` then moves to the
+next day and drops the day's sources. The badger store's own read goes on in that case. A by-start entry without a
+live row first in the read's order ends the day: 0 of 5 rows handed out, both directions (the review's test, which
+writes such an entry straight into the day's store).
+
+A consumer's delete, take-back or change of a start removes or moves the entry in the row's own batch, so those do
+not reach it (tested). Only a lost or unreadable row leaves such an entry: a delete whose old row is nil, a
+retention purge or an exact erasure without a readable row; a trusted open image keeps it. So after damage the
+tiered read loses a day where badger loses one row.
 
 #### Test
 
-One test, red first: a node with relationships on one day, the first entry in the read's order passed over by the
-gather, the read hands out the others.
+One test, red first: a day of five relationships and one by-start entry without a row before them in the read's
+order; the read hands out the five, both directions. As a recovery defect it needs its class table.
+
+### RHO-1041 A read of a node's adjacent ends holds every edge written to a cold day beside it
+
+- area: RHO
+- kind: fix
+- provides: CORRECT
+- state: ready
+- release: next
+- owner: -
+- depends: -
+- blocks: -
+- links: RHO-1039 (found by its review)
+
+#### Goal
+
+`ForEachAdjacentEnd` on the tiered store can leave out a committed relationship of a cold day: after readers of
+adjacent ends ran while one relationship was written to that day, a later serial read of the ends lacks it (24 of 25),
+while the read of the rows (`ForEachAdjacentByValidStart`) has all 25. It stays so until the day's next writable
+checkout, a tier change or a reopen. Red in 8 of 12 runs of the review's test at 2, 8 and 32 cores, always the first
+write after the open; green without the readers beside the write.
+
+The reviewer's reading, not proven by a hook: the writer raises the day's write epoch before it upgrades the
+handle and then waits for the readers with the shard's lock released (`store/tiered/tieredstore_lifecycle.go`); a
+naming of the day's ends that starts in that window sees the read-only handle and the raised epoch and names the
+day without the new row (`store/tiered/tieredstore_edge_entries.go`); the path that trusts a day's mark does not
+check the handle, so the mark stays trusted.
+
+#### Test
+
+One test, red first: readers of a node's adjacent ends beside one write to a cold day; after they stop, a serial
+read of the ends hands out the written relationship, as the read of the rows does.
