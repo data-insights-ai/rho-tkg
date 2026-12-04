@@ -102,3 +102,4 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-1042 | A day shard made again in one open does not trust a mark of the shard before it | idea | later | - | [rho-read](rho-read.md) |
 | RHO-1043 | Several write transactions open at once | design | next | - | [rho-write](rho-write.md) |
 | RHO-1044 | An edge create takes the reference shard's lock once | ready | next | - | [rho-write](rho-write.md) |
+| RHO-1048 | Writers on different nodes do not wait for one lock of the store | design | next | - | [rho-write](rho-write.md) |
