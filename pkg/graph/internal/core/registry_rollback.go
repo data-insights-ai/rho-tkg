@@ -363,6 +363,10 @@ func (c *Core) cachedRelType(typeName string) (uint16, bool) {
 
 func (c *Core) rememberRelType(typeName string, tok uint16) {
 	if tok != 0 {
+		// A type the cache already holds with this token takes the shared lock only.
+		if have, ok := c.cachedRelType(typeName); ok && have == tok {
+			return
+		}
 		c.relTypeCacheMu.Lock()
 		if c.relTypeCache == nil {
 			c.relTypeCache = make(map[string]uint16)
