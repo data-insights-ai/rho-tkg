@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [4.107.34] - 2026-12-04
+
 ### Fixed
 
 - **A descending read of a node's relationships by valid start hands out each one once (RHO-1039)** — on the tiered
