@@ -8,9 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **badger's table-builder pool keeps one first buffer per allocator** — rho builds against its own copy of
-  ristretto v2.2.0 (`third_party/ristretto`, one change), so a flush's grown buffers are freed when the build ends;
-  a consumer needs the same `replace` line (`TestTableBuilderPoolHoldsOneFirstBuffer`).
+- **badger's table-builder pool keeps one first buffer per allocator (RHO-1046)** — rho requires badger v4.9.6 and builds
+  against its copy of ristretto v2.4.2 with one change (`third_party/ristretto`); a consumer gets the copy only with a
+  `replace` line in its own `go.mod`, written out in `third_party/ristretto/UPSTREAM`.
 
 ## [4.107.35] - 2026-12-04
 
