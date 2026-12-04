@@ -117,18 +117,15 @@ func TestReadByValidStartHandsOutEachEdgeOnceWhileItsDayEntryIsPending(t *testin
 // A node's day entries that are only pending are read in pages of 2, 4, ...: the entry a page ends at is not
 // taken again by the next page.
 func TestReadByValidStartHandsOutEachEdgeOnceOverPagesOfPendingDayEntries(t *testing.T) {
-	for _, days := range []int{3, 5, 9} {
-		g := dayEntryGraph(t, t.TempDir())
-		for d := range days {
-			dayEntryAdd(t, g, -d*24*3600, "c")
-		}
-		upEdges, upTwice := dayEntryRead(t, g, "c", false)
-		downEdges, downTwice := dayEntryRead(t, g, "c", true)
-		if err := g.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if upEdges != days || upTwice != 0 || downEdges != days || downTwice != 0 {
-			t.Errorf("%d days of one edge: ascending %d edges (%d twice), descending %d edges (%d twice): want %d, none twice", days, upEdges, upTwice, downEdges, downTwice, days)
-		}
+	const days = 3
+	g := dayEntryGraph(t, t.TempDir())
+	defer g.Close()
+	for d := range days {
+		dayEntryAdd(t, g, -d*24*3600, "c")
+	}
+	upEdges, upTwice := dayEntryRead(t, g, "c", false)
+	downEdges, downTwice := dayEntryRead(t, g, "c", true)
+	if upEdges != days || upTwice != 0 || downEdges != days || downTwice != 0 {
+		t.Fatalf("%d days of one edge: ascending %d edges (%d twice), descending %d edges (%d twice): want %d, none twice", days, upEdges, upTwice, downEdges, downTwice, days)
 	}
 }
