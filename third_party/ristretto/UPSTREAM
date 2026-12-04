@@ -1,0 +1,9 @@
+github.com/dgraph-io/ristretto/v2 v2.2.0, the module as the Go proxy serves it (LICENSE kept; its .md files,
+.github, .trunk, .vscode and benchmarks/ images left out).
+
+One change, pool-keeps-first-buffer.patch (z/allocator.go, AllocatorPool.Return): a returned allocator keeps
+only its first buffer instead of everything under 400 MiB, so badger's table-builder pool no longer holds the
+buffers a large flush grew. rho's go.mod points at this copy with a replace line.
+
+To update: copy the new upstream version here the same way, apply the patch with `patch -p1`, check that
+TestTableBuilderPoolHoldsOneFirstBuffer (pkg/graph/store/badger) passes, and change this note's version.

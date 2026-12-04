@@ -6,6 +6,7 @@ require (
 	github.com/bds421/rho-mclock v0.3.0
 	github.com/bds421/rho-snowflake-2026 v1.3.2
 	github.com/dgraph-io/badger/v4 v4.9.2
+	github.com/dgraph-io/ristretto/v2 v2.2.0
 	github.com/klauspost/compress v1.20.2
 	github.com/vmihailenco/msgpack/v5 v5.4.1
 	golang.org/x/sys v0.44.0
@@ -13,7 +14,6 @@ require (
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/dgraph-io/ristretto/v2 v2.2.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/go-logr/logr v1.4.3 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
@@ -28,3 +28,5 @@ require (
 
 // v4.98.0: its tag CI was red; v4.98.1 replaces it (a tag is never moved).
 retract v4.98.0
+
+replace github.com/dgraph-io/ristretto/v2 => ./third_party/ristretto
