@@ -733,3 +733,29 @@ entity, the order of the change log, the registries.
 
 First, before any mechanism: two goroutines, each with its own transactions on its own nodes, reach more than one
 goroutine's rate (today 0.9 to 1.0 times). The design states the bar.
+
+### RHO-1044 An edge create takes the reference shard's lock once
+
+- area: RHO
+- kind: perf
+- provides: SPEED
+- state: ready
+- release: next
+- owner: -
+- depends: -
+- blocks: RHO-1043
+- links: RHO-1043 (its design pass counted the takes), RHO-1037
+
+#### Goal
+
+On the tiered store one edge create between two nodes of the reference shard takes that shard's lock about twelve
+times, ten shared and two alone: it asks whether each end exists about seven times (routing, the window shards, the
+day entries, the mint of the ID), reads each end's integrity hash, and fills a hash alone. Writers on several
+threads then wait for that lock as long as they work. The create reads the two ends' existence and hashes in one
+take and fills no hash under the lock alone.
+
+#### Test
+
+The work as a relation, not a time: the lock takes per edge create, counted, at most a small fixed number and the
+same for the first and the millionth edge; and two plain writers on their own nodes on one day reach more than one
+writer's rate (today 0.86 to 0.95 times).
