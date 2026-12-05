@@ -8,11 +8,6 @@ import (
 // by folding the exact per-shard counters over the same shards as
 // NodeCountByLabelAndPropertyKey, so both count the same rows (foldShards).
 func (ts *Store) NodePropertyTypeClassCounts(token uint16, propertyKey string) (storecontract.PropertyTypeClassCounts, error) {
-	if ts != nil && ts.streams != nil {
-		return foldStatsErr(ts, func(st *Store) (storecontract.PropertyTypeClassCounts, error) {
-			return st.NodePropertyTypeClassCounts(token, propertyKey)
-		})
-	}
 	if err := ts.checkOpen(); err != nil {
 		return storecontract.PropertyTypeClassCounts{}, err
 	}

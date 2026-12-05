@@ -3,6 +3,8 @@ package graph_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,14 +19,25 @@ import (
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
-// ptOpen opens the store of swOpen on dir, new or again, with a day written in up to parts parts.
+// A generated graph for several writers: each writer owns ptOwn P nodes and
+// adds new ones as it goes, and every writer creates the same ptHubs H nodes by
+// key, so a hub is made once by whichever writer comes first. An E edge joins
+// two nodes of one writer, a T edge ends at a hub; the edges lie on two days.
+const (
+	ptOwn  = 200
+	ptHubs = 16
+)
+
+var ptDay = time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
+
+// ptOpen opens a store of day shards on dir, new or again, with a day written in up to parts parts.
 func ptOpen(t *testing.T, dir string, parts int) (*graphpkg.Graph, *tiered.Store) {
 	t.Helper()
 	st, err := tiered.New(tiered.Config{
 		DataDir: dir, RefLabels: []string{"P", "H"},
 		ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC,
 		MintAtValidFrom: true, RelsByMint: true, AdjacencyByValidStart: true,
-		Clock:     func() time.Time { return swDay.Add(36 * time.Hour) },
+		Clock:     func() time.Time { return ptDay.Add(36 * time.Hour) },
 		ColdAfter: 40 * 24 * time.Hour, IdleTimeout: 2 * time.Second, MaxOpenColdShards: 2,
 		AdjacencyIndexOnDisk: true, LabelIndexOnDisk: true, PropertyIndexOnDisk: true,
 		DisablePlannerStats: true, CacheBudgetBytes: 64 << 20, NoCompression: true,
@@ -49,7 +62,7 @@ func ptOpen(t *testing.T, dir string, parts int) (*graphpkg.Graph, *tiered.Store
 	return g, st
 }
 
-// ptWrite writes swWrite's graph with k writers, each named by store.WithWriter, and an event node with every
+// ptWrite writes the generated graph with k writers, each named by store.WithWriter, and an event node with every
 // eighth edge.
 func ptWrite(t *testing.T, g *graphpkg.Graph, k, lines int) {
 	t.Helper()
@@ -70,7 +83,7 @@ func ptWrite(t *testing.T, g *graphpkg.Graph, k, lines int) {
 				}
 				return n.ID()
 			}
-			own, hubs := make([]types.NodeID, swOwn), make([]types.NodeID, swHubs)
+			own, hubs := make([]types.NodeID, ptOwn), make([]types.NodeID, ptHubs)
 			for j := range own {
 				own[j] = node("P", "w"+strconv.Itoa(i)+"|p"+strconv.Itoa(j))
 			}
@@ -78,8 +91,8 @@ func ptWrite(t *testing.T, g *graphpkg.Graph, k, lines int) {
 				hubs[j] = node("H", "hub"+strconv.Itoa(j))
 			}
 			for x := 0; x < lines && errs[i] == nil; x++ {
-				at := swDay.Add(time.Duration(x%2)*24*time.Hour).UnixMilli() + int64(x*k+i)
-				from := own[x%swOwn]
+				at := ptDay.Add(time.Duration(x%2)*24*time.Hour).UnixMilli() + int64(x*k+i)
+				from := own[x%ptOwn]
 				if x%8 == 0 {
 					if _, err := g.Nodes().Add(ctx, []string{"V"}, map[string]any{"key": "w" + strconv.Itoa(i) + "|v" + strconv.Itoa(x), "tkg_valid_from": at}); err != nil {
 						errs[i] = err
@@ -87,9 +100,9 @@ func ptWrite(t *testing.T, g *graphpkg.Graph, k, lines int) {
 					}
 					from = node("P", "w"+strconv.Itoa(i)+"|n"+strconv.Itoa(x))
 				}
-				typ, to := "E", own[(x*7+1)%swOwn]
+				typ, to := "E", own[(x*7+1)%ptOwn]
 				if x%4 == 1 {
-					typ, to = "T", hubs[(x*13+i)%swHubs]
+					typ, to = "T", hubs[(x*13+i)%ptHubs]
 				}
 				props := map[string]any{"tkg_valid_from": at, "rec": "r" + strconv.Itoa(i) + "-" + strconv.Itoa(x)}
 				if _, err := g.Rels().AddByID(ctx, typ, from, to, props); err != nil {
@@ -115,14 +128,14 @@ func TestParts_WritersLeaveTheGraphOfOnePart(t *testing.T) {
 		dir := t.TempDir()
 		g, st := ptOpen(t, dir, parts)
 		ptWrite(t, g, k, lines)
-		got := swRead(t, g)
+		got := ptRead(t, g)
 		names := st.EventShardNamesForTest()
 		if err := g.Close(); err != nil {
 			t.Fatal(err)
 		}
 		g, _ = ptOpen(t, dir, parts)
 		defer func() { _ = g.Close() }()
-		if again := swRead(t, g); !slices.Equal(again, got) {
+		if again := ptRead(t, g); !slices.Equal(again, got) {
 			t.Fatalf("%d parts: %d lines after a reopen, %d before", parts, len(again), len(got))
 		}
 		return got, names
@@ -143,4 +156,63 @@ func TestParts_WritersLeaveTheGraphOfOnePart(t *testing.T) {
 		}
 		t.Fatalf("three parts: %d lines of the graph, one part %d", len(got), len(want))
 	}
+}
+
+// ptRead reads the whole graph back by its keys, one sorted line per node and
+// per edge seen from each of its ends, a node's edges in the order of their
+// valid start.
+func ptRead(t *testing.T, g *graphpkg.Graph) []string {
+	t.Helper()
+	ctx := context.Background()
+	keys := map[types.NodeID]string{}
+	var out []string
+	for _, label := range []string{"P", "H", "V"} { // V: the event nodes
+		nodes, err := g.Nodes().ByLabel(label, storepkg.QueryOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, n := range nodes {
+			if i > 0 && n.ID() <= nodes[i-1].ID() {
+				t.Fatalf("the %s nodes are not read in the order of their IDs: %d after %d", label, n.ID(), nodes[i-1].ID())
+			}
+			key, _ := n.GetProperty("key")
+			if _, twice := keys[n.ID()]; twice {
+				t.Fatalf("node %v read twice", key)
+			}
+			keys[n.ID()] = label + ":" + fmt.Sprint(key)
+			out = append(out, "node "+keys[n.ID()])
+		}
+	}
+	all := storepkg.ValidStartRange{From: math.MinInt64, To: math.MaxInt64}
+	for id, key := range keys {
+		for _, typ := range []string{"E", "T"} {
+			for _, incoming := range []bool{false, true} {
+				place := 0
+				err := g.Rels().ForEachAdjacentByValidStart(ctx, id, typ, incoming, all, false, func(r *types.Relationship) bool {
+					got, err := g.Rels().Get(ctx, r.ID())
+					if err != nil || got.StartNodeID() != r.StartNodeID() || got.EndNodeID() != r.EndNodeID() {
+						t.Errorf("edge %d by its ID: %v", r.ID(), err)
+					}
+					from, _, _ := r.ValidRange()
+					rec, _ := r.GetProperty("rec")
+					out = append(out, fmt.Sprintf("edge at %s incoming %v place %06d: %s %s -> %s at %d rec %v",
+						key, incoming, place, typ, keys[r.StartNodeID()], keys[r.EndNodeID()], from, rec))
+					place++
+					return true
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	for _, typ := range []string{"E", "T"} {
+		n, err := g.Rels().CountByType(typ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprintf("count %s %d", typ, n))
+	}
+	slices.Sort(out)
+	return out
 }

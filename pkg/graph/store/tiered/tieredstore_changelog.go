@@ -187,9 +187,6 @@ func (a *changeLogAllocator) persistWatermark() error {
 // change-log. False when opened without the log OR when the change-log has been
 // fenced (poisoned) by an unreadable reseed watermark.
 func (ts *Store) ChangeLogEnabled() bool {
-	if ts != nil && ts.streams != nil {
-		return ts.home().ChangeLogEnabled()
-	}
 	if ts == nil {
 		return false
 	}
@@ -211,9 +208,6 @@ func (ts *Store) changeLogFenceErr() error {
 // RecoverBackgroundError. Returns the still-sticky error if the watermark
 // remains unreadable, or nil when the log was never fenced.
 func (ts *Store) RecoverChangeLog() error {
-	if ts != nil && ts.streams != nil {
-		return refuseStreams("RecoverChangeLog")
-	}
 	if ts.changeLogAlloc == nil || !ts.changeLogAlloc.isPoisoned() {
 		return nil
 	}
@@ -805,9 +799,6 @@ func (ts *Store) forEachShard(fn func(*BadgerStore) error) error {
 // snapshotting SnapshotLSN for free. A flush error fails closed (errors.Join) —
 // the caller must not serve a possibly-reordered feed.
 func (ts *Store) Flush() error {
-	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.Flush() })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

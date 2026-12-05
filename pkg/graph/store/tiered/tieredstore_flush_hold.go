@@ -7,9 +7,6 @@ var _ storecontract.MutationFlushHoldCapability = (*Store)(nil)
 // FlushesEveryMutation implements store.MutationFlushHoldCapability: true when
 // every writable shard flushes and syncs each mutation (Config.SyncWrites).
 func (ts *Store) FlushesEveryMutation() bool {
-	if ts != nil && ts.streams != nil {
-		return ts.home().FlushesEveryMutation()
-	}
 	return ts != nil && ts.syncWrites
 }
 
@@ -21,12 +18,6 @@ func (ts *Store) FlushesEveryMutation() bool {
 // flushes at its own hold bound, the reference shard only after the others; the
 // group's DurableFlush syncs the rest.
 func (ts *Store) HoldMutationFlushes() {
-	if ts != nil && ts.streams != nil {
-		for _, st := range ts.streams {
-			st.HoldMutationFlushes()
-		}
-		return
-	}
 	ts.flushHold.Store(true)
 }
 
@@ -34,11 +25,5 @@ func (ts *Store) HoldMutationFlushes() {
 // the hold on every shard without flushing; the held writes stay pending for
 // the group's DurableFlush or the next flush.
 func (ts *Store) ReleaseMutationFlushes() {
-	if ts != nil && ts.streams != nil {
-		for _, st := range ts.streams {
-			st.ReleaseMutationFlushes()
-		}
-		return
-	}
 	ts.flushHold.Store(false)
 }

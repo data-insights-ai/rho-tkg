@@ -11,9 +11,6 @@ var _ storecontract.TemporalIndexListingCapability = (*Store)(nil)
 // TemporalIndexLabels lists the label tokens carrying a temporal interval
 // index, ascending, from the store-wide list CreateTemporalIndex maintains.
 func (ts *Store) TemporalIndexLabels() ([]uint16, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.home().TemporalIndexLabels()
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}

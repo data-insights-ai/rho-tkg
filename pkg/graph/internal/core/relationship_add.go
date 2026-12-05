@@ -171,7 +171,7 @@ func (c *Core) createRelationshipLocked(ctx context.Context, typeName string, st
 	}
 
 	id, fromHash, toHash, ends, useEndpointHashWrite, err := c.relEndpointHashLadder(func(ends *generatedcreate.RelEnds) (types.RelID, error) {
-		return c.mintRelIDAtStream(storepkg.StreamOf(ctx), storepkg.WriterOf(ctx), 0, startID, place.mintAt(prep.validFrom), ends)
+		return c.mintRelIDForWriter(storepkg.WriterOf(ctx), 0, startID, place.mintAt(prep.validFrom), ends)
 	}, startID, endID, prep.validFrom, prep.vfSet, prep.validTo, prep.createdAt)
 	if err != nil {
 		return nil, err
@@ -287,7 +287,7 @@ func (c *Core) addRelationshipByIDIfAbsentInternal(ctx context.Context, typeName
 	}
 
 	id, fromHash, toHash, ends, useEndpointHashWrite, err := c.relEndpointHashLadder(func(ends *generatedcreate.RelEnds) (types.RelID, error) {
-		return c.mintRelIDAtStream(storepkg.StreamOf(ctx), storepkg.WriterOf(ctx), 0, startID, prep.validFrom, ends)
+		return c.mintRelIDForWriter(storepkg.WriterOf(ctx), 0, startID, prep.validFrom, ends)
 	}, startID, endID, prep.validFrom, prep.vfSet, prep.validTo, prep.createdAt)
 	if err != nil {
 		return nil, false, err

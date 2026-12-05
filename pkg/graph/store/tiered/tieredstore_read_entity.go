@@ -1,7 +1,6 @@
 package tiered
 
 import (
-	"errors"
 	"fmt"
 
 	storepkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/storeutil"
@@ -13,9 +12,6 @@ import (
 // O(1) shard resolution: ref probe + timestamp extraction.
 
 func (ts *Store) GetNode(nid types.NodeID) (*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).GetNode(nid)
-	}
 	return ts.getNodeVia(nid, directReads, nil, false)
 }
 
@@ -45,9 +41,6 @@ func (ts *Store) getNodeVia(nid types.NodeID, via shardVia, opens *storecontract
 // NodeIntegrityHash returns a live node's integrity hash via the owning shard
 // without fetching a defensive copy of the full node.
 func (ts *Store) NodeIntegrityHash(nid types.NodeID) (string, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).NodeIntegrityHash(nid)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return "", err
 	}
@@ -71,9 +64,6 @@ func (ts *Store) NodeIntegrityHash(nid types.NodeID) (string, error) {
 // shard: two reads under their own pins (a concurrent Archive blocks on the
 // entity lock held higher up the stack).
 func (ts *Store) EndpointIntegrityHashes(startID, endID types.NodeID) (string, string, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.sEndpointIntegrityHashes(startID, endID)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return "", "", err
 	}
@@ -119,9 +109,6 @@ func (ts *Store) EndpointIntegrityHashes(startID, endID types.NodeID) (string, s
 }
 
 func (ts *Store) GetRelationship(rid types.RelID) (*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfRel(rid).GetRelationship(rid)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -139,18 +126,12 @@ var _ storecontract.EntityLendCapability = (*Store)(nil)
 // shard (store.EntityLendCapability); it stays valid after checkin or
 // idle-close.
 func (ts *Store) LendNode(nid types.NodeID) (*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).LendNode(nid)
-	}
 	return ts.getNodeVia(nid, directReads, nil, true)
 }
 
 // LendRelationship is LendNode for relationships, routed as GetRelationship
 // routes (reference shard, archive, the ID's event shard, then every other).
 func (ts *Store) LendRelationship(rid types.RelID) (*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfRel(rid).LendRelationship(rid)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -267,9 +248,6 @@ func routeRelRow[T any](ts *Store, rid types.RelID, opens *storecontract.ReadTal
 }
 
 func (ts *Store) GetNodesByIDs(ids []types.NodeID) ([]*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.sGetNodesByIDsMetered(ids, nil)
-	}
 	return ts.GetNodesByIDsMetered(ids, nil)
 }
 
@@ -278,9 +256,6 @@ var _ storecontract.NodesByIDsMeteredCapability = (*Store)(nil)
 // GetNodesByIDsMetered is GetNodesByIDs counting in t (nil: nothing) the bytes
 // of each row a shard decodes on a cache miss, before the decode (RH list R2).
 func (ts *Store) GetNodesByIDsMetered(ids []types.NodeID, t *storecontract.ReadTally) ([]*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.sGetNodesByIDsMetered(ids, t)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -375,9 +350,6 @@ func (ts *Store) getNodesByIDsWithDuplicates(ids, unique []types.NodeID, t *stor
 }
 
 func (ts *Store) GetRelationshipsByIDs(ids []types.RelID) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.sGetRelationshipsByIDsMetered(ids, nil)
-	}
 	return ts.GetRelationshipsByIDsMetered(ids, nil)
 }
 
@@ -387,9 +359,6 @@ var _ storecontract.RelsByIDsMeteredCapability = (*Store)(nil)
 // nothing) the bytes of each row a shard decodes on a cache miss, before the
 // decode, and charging each closed shard's open to t before it (RH list R2).
 func (ts *Store) GetRelationshipsByIDsMetered(ids []types.RelID, t *storecontract.ReadTally) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.sGetRelationshipsByIDsMetered(ids, t)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -679,9 +648,6 @@ func (ts *Store) groupNodeIDsByShard(ids []types.NodeID, opens *storecontract.Re
 // --- Adjacency queries ---
 
 func (ts *Store) OutgoingRelationships(nid types.NodeID, typeToken uint16) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegs(nid, func(st *Store) ([]*types.Relationship, error) { return st.OutgoingRelationships(nid, typeToken) })
-	}
 	return ts.OutgoingRelationshipsByDepth(nid, typeToken, DepthAll)
 }
 
@@ -689,11 +655,6 @@ func (ts *Store) OutgoingRelationships(nid types.NodeID, typeToken uint16) ([]*t
 // OutgoingRelationships with a reference-side node's mint-placed rels
 // (Config.RelsByMint) read from the event shards depth selects.
 func (ts *Store) OutgoingRelationshipsByDepth(nid types.NodeID, typeToken uint16, depth ShardDepth) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegs(nid, func(st *Store) ([]*types.Relationship, error) {
-			return st.OutgoingRelationshipsByDepth(nid, typeToken, depth)
-		})
-	}
 	return ts.outgoingRelationshipsTallied(nid, typeToken, depth, nil, nil)
 }
 
@@ -705,11 +666,6 @@ var _ storecontract.AdjacencyMeteredCapability = (*Store)(nil)
 // before it, the adjacency entries count before they are collected and the
 // bytes of each row decoded before the decode. A nil t is the plain door.
 func (ts *Store) OutgoingRelationshipsMetered(nid types.NodeID, typeToken uint16, t *storecontract.ReadTally) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegs(nid, func(st *Store) ([]*types.Relationship, error) {
-			return st.OutgoingRelationshipsMetered(nid, typeToken, t)
-		})
-	}
 	return ts.outgoingRelationshipsTallied(nid, typeToken, DepthAll, nil, t)
 }
 
@@ -735,13 +691,10 @@ func (ts *Store) outgoingRelationshipsTallied(nid types.NodeID, typeToken uint16
 		return nil, err
 	}
 	defer checkin()
-	if !ts.isForeign(nid.SnowflakeID()) && !shard.HasNodeID(nid.SnowflakeID()) {
+	if !shard.HasNodeID(nid.SnowflakeID()) {
 		return nil, ErrNodeNotFound
 	}
 	rels, err := shard.OutgoingRelationshipsMetered(nid, typeToken, t)
-	if err != nil && ts.isForeign(nid.SnowflakeID()) && errors.Is(err, ErrNodeNotFound) {
-		rels, err = nil, nil // a foreign node: only its legs this stream holds by mint
-	}
 	if err != nil || !ts.mintFanOut(shard) {
 		return rels, err
 	}
@@ -755,11 +708,6 @@ func (ts *Store) outgoingRelationshipsTallied(nid types.NodeID, typeToken uint16
 // OutgoingRelationshipsForNodes batches outgoing queries across shards; each
 // owner shard is pinned once so cold shards cannot close mid-query.
 func (ts *Store) OutgoingRelationshipsForNodes(nodeIDs []types.NodeID, typeToken uint16) (map[types.NodeID][]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegsForNodes(nodeIDs, func(st *Store, id types.NodeID) ([]*types.Relationship, error) {
-			return st.OutgoingRelationships(id, typeToken)
-		})
-	}
 	return ts.OutgoingRelationshipsForNodesByDepth(nodeIDs, typeToken, DepthAll)
 }
 
@@ -767,11 +715,6 @@ func (ts *Store) OutgoingRelationshipsForNodes(nodeIDs []types.NodeID, typeToken
 // reference-side nodes' mint-placed rels read from the event shards depth
 // selects (OutgoingRelationshipsByDepth).
 func (ts *Store) OutgoingRelationshipsForNodesByDepth(nodeIDs []types.NodeID, typeToken uint16, depth ShardDepth) (map[types.NodeID][]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegsForNodes(nodeIDs, func(st *Store, id types.NodeID) ([]*types.Relationship, error) {
-			return st.OutgoingRelationshipsByDepth(id, typeToken, depth)
-		})
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -833,27 +776,18 @@ func (ts *Store) OutgoingRelationshipsForNodesByDepth(nodeIDs []types.NodeID, ty
 // the owning shard's adjacency index without resolving entities. See
 // store.DegreeCapability.
 func (ts *Store) OutgoingDegree(nid types.NodeID, typeToken uint16) (int, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegCount(nid, func(st *Store) (int, error) { return st.OutgoingDegree(nid, typeToken) })
-	}
 	return ts.adjacencyDegree(nid, typeToken, false, DepthAll)
 }
 
 // OutgoingDegreeByDepth is OutgoingDegree with a reference-side node's
 // mint-placed legs counted on the event shards depth selects.
 func (ts *Store) OutgoingDegreeByDepth(nid types.NodeID, typeToken uint16, depth ShardDepth) (int, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegCount(nid, func(st *Store) (int, error) { return st.OutgoingDegreeByDepth(nid, typeToken, depth) })
-	}
 	return ts.adjacencyDegree(nid, typeToken, false, depth)
 }
 
 // IncomingDegreeByDepth is IncomingDegree with a reference-side node's
 // mint-placed legs counted on the event shards depth selects.
 func (ts *Store) IncomingDegreeByDepth(nid types.NodeID, typeToken uint16, depth ShardDepth) (int, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegCount(nid, func(st *Store) (int, error) { return st.IncomingDegreeByDepth(nid, typeToken, depth) })
-	}
 	return ts.adjacencyDegree(nid, typeToken, true, depth)
 }
 
@@ -880,7 +814,7 @@ func (ts *Store) adjacencyDegree(nid types.NodeID, typeToken uint16, incoming bo
 	if liveErr != nil {
 		return 0, liveErr
 	}
-	if !live && !ts.isForeign(nid.SnowflakeID()) {
+	if !live {
 		return 0, ErrNodeNotFound
 	}
 	degree := shard.OutgoingDegree
@@ -888,9 +822,6 @@ func (ts *Store) adjacencyDegree(nid types.NodeID, typeToken uint16, incoming bo
 		degree = shard.IncomingDegree
 	}
 	n, err := degree(nid, typeToken)
-	if err != nil && ts.isForeign(nid.SnowflakeID()) && errors.Is(err, ErrNodeNotFound) {
-		n, err = 0, nil // a foreign node: only its legs this stream holds by mint
-	}
 	if err != nil || !ts.mintFanOut(shard) {
 		return n, err
 	}
@@ -902,16 +833,10 @@ func (ts *Store) adjacencyDegree(nid types.NodeID, typeToken uint16, incoming bo
 // the owning shard's co-located adjacency index (single-shard lookup), plus a
 // reference-side node's mint-placed legs. See store.DegreeCapability.
 func (ts *Store) IncomingDegree(nid types.NodeID, typeToken uint16) (int, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegCount(nid, func(st *Store) (int, error) { return st.IncomingDegree(nid, typeToken) })
-	}
 	return ts.adjacencyDegree(nid, typeToken, true, DepthAll)
 }
 
 func (ts *Store) IncomingRelationships(nid types.NodeID, typeToken uint16) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegs(nid, func(st *Store) ([]*types.Relationship, error) { return st.IncomingRelationships(nid, typeToken) })
-	}
 	return ts.IncomingRelationshipsByDepth(nid, typeToken, DepthAll)
 }
 
@@ -919,11 +844,6 @@ func (ts *Store) IncomingRelationships(nid types.NodeID, typeToken uint16) ([]*t
 // IncomingRelationships with a reference-side node's mint-placed rels read
 // from the event shards depth selects.
 func (ts *Store) IncomingRelationshipsByDepth(nid types.NodeID, typeToken uint16, depth ShardDepth) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegs(nid, func(st *Store) ([]*types.Relationship, error) {
-			return st.IncomingRelationshipsByDepth(nid, typeToken, depth)
-		})
-	}
 	return ts.incomingRelationshipsTallied(nid, typeToken, depth, nil, nil)
 }
 
@@ -931,11 +851,6 @@ func (ts *Store) IncomingRelationshipsByDepth(nid types.NodeID, typeToken uint16
 // OutgoingRelationshipsMetered; the rel rows of the node's incoming entries may
 // lie on other shards, each charged before its open.
 func (ts *Store) IncomingRelationshipsMetered(nid types.NodeID, typeToken uint16, t *storecontract.ReadTally) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegs(nid, func(st *Store) ([]*types.Relationship, error) {
-			return st.IncomingRelationshipsMetered(nid, typeToken, t)
-		})
-	}
 	return ts.incomingRelationshipsTallied(nid, typeToken, DepthAll, nil, t)
 }
 
@@ -965,7 +880,7 @@ func (ts *Store) incomingRelationshipsTallied(nid types.NodeID, typeToken uint16
 		checkin()
 		return nil, liveErr
 	}
-	if !live && !ts.isForeign(nid.SnowflakeID()) { // a foreign node: the legs this stream holds
+	if !live {
 		checkin()
 		return nil, ErrNodeNotFound
 	}
@@ -1017,11 +932,6 @@ func (ts *Store) incomingRelationshipsTallied(nid types.NodeID, typeToken uint16
 // node's shard inIdx; entities are resolved cross-shard because the owner may
 // be an older start-node shard, not the relID timestamp shard.
 func (ts *Store) IncomingRelationshipsForNodes(typedNodeIDs []types.NodeID, typeToken uint16) (map[types.NodeID][]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegsForNodes(typedNodeIDs, func(st *Store, id types.NodeID) ([]*types.Relationship, error) {
-			return st.IncomingRelationships(id, typeToken)
-		})
-	}
 	return ts.IncomingRelationshipsForNodesByDepth(typedNodeIDs, typeToken, DepthAll)
 }
 
@@ -1029,11 +939,6 @@ func (ts *Store) IncomingRelationshipsForNodes(typedNodeIDs []types.NodeID, type
 // reference-side nodes' mint-placed rels read from the event shards depth
 // selects (IncomingRelationshipsByDepth).
 func (ts *Store) IncomingRelationshipsForNodesByDepth(typedNodeIDs []types.NodeID, typeToken uint16, depth ShardDepth) (map[types.NodeID][]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegsForNodes(typedNodeIDs, func(st *Store, id types.NodeID) ([]*types.Relationship, error) {
-			return st.IncomingRelationshipsByDepth(id, typeToken, depth)
-		})
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}

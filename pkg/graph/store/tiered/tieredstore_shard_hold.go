@@ -144,9 +144,6 @@ func (ts *Store) releaseWindow(window int64, h *windowHold) {
 // already held passes the bound. A tally that does not hold, an instant on a
 // hot or warm shard or on a day that would be made warm: nothing.
 func (ts *Store) HoldShardsAt(instants []types.Instant, opens *storecontract.ReadTally) error {
-	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.HoldShardsAt(instants, opens) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

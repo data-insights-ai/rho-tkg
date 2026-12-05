@@ -38,6 +38,9 @@ func checkParts(cfg Config) error {
 	return nil
 }
 
+// idField is the node field of a raw ID.
+func idField(raw snowflake.ID) int64 { return int64(raw) >> vtNodeShift & (1<<5 - 1) }
+
 // partField is the node field part's IDs carry.
 func partField(part int) int64 { return int64(vtField - part) }
 

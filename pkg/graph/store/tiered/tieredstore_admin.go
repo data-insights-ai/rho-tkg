@@ -39,9 +39,6 @@ type VerifyResult struct {
 // ForceRotate triggers a hot-shard rotation with internal locking.
 // It is kept as an admin-facing alias for RotateHotShard.
 func (ts *Store) ForceRotate() error {
-	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.ForceRotate() })
-	}
 	return ts.RotateHotShard()
 }
 
@@ -57,9 +54,6 @@ func (ts *Store) ForceRotate() error {
 // based on the under-RLock snapshot — we deliberately do NOT lazy-open
 // them just to read counts.
 func (ts *Store) ListShards() ([]ShardInfo, error) {
-	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]ShardInfo, error) { return st.ListShards() })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}

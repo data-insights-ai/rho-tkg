@@ -91,9 +91,6 @@ func (ts *Store) resetShardCommitFloor() {
 // StoredCommitFloor implements store.CommitFloorCapability: the larger of the
 // reference shard's own floor and the one every other shard persisted on it.
 func (ts *Store) StoredCommitFloor() (types.Instant, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.sCommitFloor()
-	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}

@@ -299,11 +299,6 @@ func unionTxMembersSkip[ID comparable](ts *Store, skip func(*EventShard) bool, t
 // ForEachLabelTxMember implements store.LabelTxMembershipCapability: the
 // union of every shard's ever-members of token.
 func (ts *Store) ForEachLabelTxMember(token uint16, fn func(id types.NodeID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.NodeID, types.Instant) bool) error {
-			return st.ForEachLabelTxMember(token, f)
-		})
-	}
 	return ts.ForEachLabelTxMemberMetered(token, nil, fn)
 }
 
@@ -312,11 +307,6 @@ func (ts *Store) ForEachLabelTxMember(token uint16, fn func(id types.NodeID, fir
 // each shard's copy held and charged in t before it is made
 // (unionTxMembersSkip).
 func (ts *Store) ForEachLabelTxMemberMetered(token uint16, t *storecontract.ReadTally, fn func(id types.NodeID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.NodeID, types.Instant) bool) error {
-			return st.ForEachLabelTxMemberMetered(token, t, f)
-		})
-	}
 	ts.noteTypeScan("ForEachLabelTxMember")
 	skip := func(es *EventShard) bool { return es.sealedWithoutFormerLabel(token) }
 	return unionTxMembersSkip(ts, skip, t, func(bs *BadgerStore, st *storecontract.ReadTally, f func(types.NodeID, types.Instant) bool) error {
@@ -326,22 +316,12 @@ func (ts *Store) ForEachLabelTxMemberMetered(token uint16, t *storecontract.Read
 
 // ForEachRelTypeTxMember implements store.RelTypeTxMembershipCapability.
 func (ts *Store) ForEachRelTypeTxMember(token uint16, fn func(id types.RelID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.RelID, types.Instant) bool) error {
-			return st.ForEachRelTypeTxMember(token, f)
-		})
-	}
 	return ts.ForEachRelTypeTxMemberMetered(token, nil, fn)
 }
 
 // ForEachRelTypeTxMemberMetered is ForEachLabelTxMemberMetered for a
 // relationship type.
 func (ts *Store) ForEachRelTypeTxMemberMetered(token uint16, t *storecontract.ReadTally, fn func(id types.RelID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.RelID, types.Instant) bool) error {
-			return st.ForEachRelTypeTxMemberMetered(token, t, f)
-		})
-	}
 	ts.noteTypeScan("ForEachRelTypeTxMember")
 	return unionTxMembersSkip(ts, nil, t, func(bs *BadgerStore, st *storecontract.ReadTally, f func(types.RelID, types.Instant) bool) error {
 		return bs.ForEachRelTypeTxMemberMetered(token, st, f)
@@ -351,9 +331,6 @@ func (ts *Store) ForEachRelTypeTxMemberMetered(token uint16, t *storecontract.Re
 // LabelTxMembersOf implements store.LabelTxMemberLookupCapability: each ID of
 // ids any shard knows as an ever-member of token, once.
 func (ts *Store) LabelTxMembersOf(token uint16, ids []types.NodeID, fn func(id types.NodeID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return splitIDs(ts, ids, ts.streamOfNode, func(st *Store, sub []types.NodeID) error { return st.LabelTxMembersOf(token, sub, fn) })
-	}
 	skip := func(es *EventShard) bool { return es.sealedWithoutLabelMember(token) }
 	return unionTxMembersSkip(ts, skip, nil, untalliedGather(func(bs *BadgerStore, f func(types.NodeID, types.Instant) bool) error {
 		return bs.LabelTxMembersOf(token, ids, f)
@@ -362,9 +339,6 @@ func (ts *Store) LabelTxMembersOf(token uint16, ids []types.NodeID, fn func(id t
 
 // RelTypeTxMembersOf implements store.RelTypeTxMemberLookupCapability.
 func (ts *Store) RelTypeTxMembersOf(token uint16, ids []types.RelID, fn func(id types.RelID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return splitIDs(ts, ids, ts.streamOfRel, func(st *Store, sub []types.RelID) error { return st.RelTypeTxMembersOf(token, sub, fn) })
-	}
 	return unionTxMembers(ts, func(bs *BadgerStore, f func(types.RelID, types.Instant) bool) error {
 		return bs.RelTypeTxMembersOf(token, ids, f)
 	}, fn)
@@ -374,22 +348,12 @@ func (ts *Store) RelTypeTxMembersOf(token uint16, ids []types.RelID, fn func(id 
 // store.NodePropertyTxMembershipCapability over every shard's sidecar (see
 // unionPropertyTxMembers). On decline the core takes the history fold.
 func (ts *Store) ForEachNodePropertyTxMember(labelToken uint16, propertyKey, valueKey string, fn func(id types.NodeID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.NodeID, types.Instant) bool) error {
-			return st.ForEachNodePropertyTxMember(labelToken, propertyKey, valueKey, f)
-		})
-	}
 	return ts.ForEachNodePropertyTxMemberKeys(labelToken, propertyKey, []string{valueKey}, fn)
 }
 
 // ForEachRelPropertyTxMember implements store.RelPropertyTxMembershipCapability
 // (see unionPropertyTxMembers).
 func (ts *Store) ForEachRelPropertyTxMember(relTypeToken uint16, propertyKey, valueKey string, fn func(id types.RelID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.RelID, types.Instant) bool) error {
-			return st.ForEachRelPropertyTxMember(relTypeToken, propertyKey, valueKey, f)
-		})
-	}
 	return ts.ForEachRelPropertyTxMemberKeys(relTypeToken, propertyKey, []string{valueKey}, fn)
 }
 
@@ -397,11 +361,6 @@ func (ts *Store) ForEachRelPropertyTxMember(relTypeToken uint16, propertyKey, va
 // store.NodePropertyTxMemberWindowCapability: every shard's
 // windowed answer, united like the full enumeration (unionPropertyTxMembers).
 func (ts *Store) ForEachNodePropertyTxMemberDuring(labelToken uint16, propertyKey, valueKey string, validStart, validEnd, txAt types.Instant, fn func(id types.NodeID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.NodeID, types.Instant) bool) error {
-			return st.ForEachNodePropertyTxMemberDuring(labelToken, propertyKey, valueKey, validStart, validEnd, txAt, f)
-		})
-	}
 	return ts.ForEachNodePropertyTxMemberKeysDuring(labelToken, propertyKey, []string{valueKey}, validStart, validEnd, txAt, fn)
 }
 
@@ -409,11 +368,6 @@ func (ts *Store) ForEachNodePropertyTxMemberDuring(labelToken uint16, propertyKe
 // store.RelPropertyTxMemberWindowCapability (see
 // ForEachNodePropertyTxMemberDuring).
 func (ts *Store) ForEachRelPropertyTxMemberDuring(relTypeToken uint16, propertyKey, valueKey string, validStart, validEnd, txAt types.Instant, fn func(id types.RelID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.RelID, types.Instant) bool) error {
-			return st.ForEachRelPropertyTxMemberDuring(relTypeToken, propertyKey, valueKey, validStart, validEnd, txAt, f)
-		})
-	}
 	return ts.ForEachRelPropertyTxMemberKeysDuring(relTypeToken, propertyKey, []string{valueKey}, validStart, validEnd, txAt, fn)
 }
 
@@ -427,11 +381,6 @@ var (
 // shard enumerating every key (unionPropertyTxMembers unites across shards
 // and keys).
 func (ts *Store) ForEachNodePropertyTxMemberKeys(labelToken uint16, propertyKey string, valueKeys []string, fn func(id types.NodeID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.NodeID, types.Instant) bool) error {
-			return st.ForEachNodePropertyTxMemberKeys(labelToken, propertyKey, valueKeys, f)
-		})
-	}
 	return unionPropertyTxMembers(ts, nil, nil, nodePropertyIndexAnswers(labelToken, propertyKey), untallied(eachKey(valueKeys, func(bs *BadgerStore, vk string, f func(types.NodeID, types.Instant) bool) error {
 		return bs.ForEachNodePropertyTxMember(labelToken, propertyKey, vk, f)
 	})), fn)
@@ -441,11 +390,6 @@ func (ts *Store) ForEachNodePropertyTxMemberKeys(labelToken uint16, propertyKey 
 // store.RelPropertyTxMemberKeysCapability (see
 // ForEachNodePropertyTxMemberKeys).
 func (ts *Store) ForEachRelPropertyTxMemberKeys(relTypeToken uint16, propertyKey string, valueKeys []string, fn func(id types.RelID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.RelID, types.Instant) bool) error {
-			return st.ForEachRelPropertyTxMemberKeys(relTypeToken, propertyKey, valueKeys, f)
-		})
-	}
 	return unionPropertyTxMembers(ts, nil, nil, relPropertyIndexAnswers(relTypeToken, propertyKey), untallied(eachKey(valueKeys, func(bs *BadgerStore, vk string, f func(types.RelID, types.Instant) bool) error {
 		return bs.ForEachRelPropertyTxMember(relTypeToken, propertyKey, vk, f)
 	})), fn)
@@ -454,11 +398,6 @@ func (ts *Store) ForEachRelPropertyTxMemberKeys(relTypeToken uint16, propertyKey
 // ForEachNodePropertyTxMemberKeysDuring implements
 // store.NodePropertyTxMemberKeysCapability's windowed form.
 func (ts *Store) ForEachNodePropertyTxMemberKeysDuring(labelToken uint16, propertyKey string, valueKeys []string, validStart, validEnd, txAt types.Instant, fn func(id types.NodeID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.NodeID, types.Instant) bool) error {
-			return st.ForEachNodePropertyTxMemberKeysDuring(labelToken, propertyKey, valueKeys, validStart, validEnd, txAt, f)
-		})
-	}
 	return unionPropertyTxMembers(ts, nil, nil, nodePropertyIndexAnswers(labelToken, propertyKey), untallied(eachKey(valueKeys, func(bs *BadgerStore, vk string, f func(types.NodeID, types.Instant) bool) error {
 		return bs.ForEachNodePropertyTxMemberDuring(labelToken, propertyKey, vk, validStart, validEnd, txAt, f)
 	})), fn)
@@ -467,11 +406,6 @@ func (ts *Store) ForEachNodePropertyTxMemberKeysDuring(labelToken uint16, proper
 // ForEachRelPropertyTxMemberKeysDuring implements
 // store.RelPropertyTxMemberKeysCapability's windowed form.
 func (ts *Store) ForEachRelPropertyTxMemberKeysDuring(relTypeToken uint16, propertyKey string, valueKeys []string, validStart, validEnd, txAt types.Instant, fn func(id types.RelID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.RelID, types.Instant) bool) error {
-			return st.ForEachRelPropertyTxMemberKeysDuring(relTypeToken, propertyKey, valueKeys, validStart, validEnd, txAt, f)
-		})
-	}
 	return unionPropertyTxMembers(ts, relMemberQuery(relTypeToken, &storecontract.PropertyTxMemberWindow{ValidStart: validStart, ValidEnd: validEnd, TxAt: txAt}).skip(), nil, relPropertyIndexAnswers(relTypeToken, propertyKey), untallied(eachKey(valueKeys, func(bs *BadgerStore, vk string, f func(types.RelID, types.Instant) bool) error {
 		return bs.ForEachRelPropertyTxMemberDuring(relTypeToken, propertyKey, vk, validStart, validEnd, txAt, f)
 	})), fn)
@@ -489,11 +423,6 @@ var _ storecontract.PropertyTxMemberMeteredCapability = (*Store)(nil) // READBUD
 // A shard that cannot answer and is open is found before any walk, so that
 // decline costs nothing; a decline found mid-walk keeps what was walked.
 func (ts *Store) ForEachNodePropertyTxMemberMetered(labelToken uint16, propertyKey string, valueKeys []string, window *storecontract.PropertyTxMemberWindow, t *storecontract.ReadTally, fn func(id types.NodeID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.NodeID, types.Instant) bool) error {
-			return st.ForEachNodePropertyTxMemberMetered(labelToken, propertyKey, valueKeys, window, t, f)
-		})
-	}
 	one := func(bs *BadgerStore, st *storecontract.ReadTally, vk string, f func(types.NodeID, types.Instant) bool) error {
 		return bs.ForEachNodePropertyTxMemberMetered(labelToken, propertyKey, []string{vk}, window, st, f) // each shard counts on t
 	}
@@ -503,11 +432,6 @@ func (ts *Store) ForEachNodePropertyTxMemberMetered(labelToken uint16, propertyK
 // ForEachRelPropertyTxMemberMetered is ForEachNodePropertyTxMemberMetered for
 // a relationship (type, key) sidecar.
 func (ts *Store) ForEachRelPropertyTxMemberMetered(relTypeToken uint16, propertyKey string, valueKeys []string, window *storecontract.PropertyTxMemberWindow, t *storecontract.ReadTally, fn func(id types.RelID, firstTxFrom types.Instant) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach2(ts, fn, func(st *Store, f func(types.RelID, types.Instant) bool) error {
-			return st.ForEachRelPropertyTxMemberMetered(relTypeToken, propertyKey, valueKeys, window, t, f)
-		})
-	}
 	one := func(bs *BadgerStore, st *storecontract.ReadTally, vk string, f func(types.RelID, types.Instant) bool) error {
 		return bs.ForEachRelPropertyTxMemberMetered(relTypeToken, propertyKey, []string{vk}, window, st, f)
 	}
@@ -794,11 +718,6 @@ func mergeValidEndCandidates(ref []storecontract.ValidEndCandidate, others [][]s
 // RelValidEndCandidates implements store.RelValidEndCapability over every
 // shard's valid-end index.
 func (ts *Store) RelValidEndCandidates(typeToken uint16, pin, validFrom types.Instant) ([]storecontract.ValidEndCandidate, error) {
-	if ts != nil && ts.streams != nil {
-		return foldIDs(ts, candidateKey, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
-			return st.RelValidEndCandidates(typeToken, pin, validFrom)
-		})
-	}
 	return ts.RelValidEndCandidatesMetered(typeToken, pin, validFrom, nil)
 }
 
@@ -811,11 +730,6 @@ var (
 // RelValidEndCandidates charging each closed shard's open to t before it
 // (allShardsBut) and counting every shard's first-call reads in t.
 func (ts *Store) RelValidEndCandidatesMetered(typeToken uint16, pin, validFrom types.Instant, t *storecontract.ReadTally) ([]storecontract.ValidEndCandidate, error) {
-	if ts != nil && ts.streams != nil {
-		return foldIDs(ts, candidateKey, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
-			return st.RelValidEndCandidatesMetered(typeToken, pin, validFrom, t)
-		})
-	}
 	ref, others, err := allShardsBut(ts, nil, t, func(bs *BadgerStore, _ bool) ([]storecontract.ValidEndCandidate, error) {
 		return bs.RelValidEndCandidatesMetered(typeToken, pin, validFrom, t)
 	})
@@ -834,22 +748,12 @@ func (ts *Store) RefineRelValidEnd(types.RelID, uint64, types.Instant) {}
 // NodeValidEndCandidates implements store.NodeValidEndCapability (see
 // RelValidEndCandidates).
 func (ts *Store) NodeValidEndCandidates(labelTokens []uint16, pin, validFrom types.Instant) ([]storecontract.ValidEndCandidate, error) {
-	if ts != nil && ts.streams != nil {
-		return foldIDs(ts, candidateKey, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
-			return st.NodeValidEndCandidates(labelTokens, pin, validFrom)
-		})
-	}
 	return ts.NodeValidEndCandidatesMetered(labelTokens, pin, validFrom, nil)
 }
 
 // NodeValidEndCandidatesMetered implements store.NodeValidEndMeteredCapability
 // (see RelValidEndCandidatesMetered).
 func (ts *Store) NodeValidEndCandidatesMetered(labelTokens []uint16, pin, validFrom types.Instant, t *storecontract.ReadTally) ([]storecontract.ValidEndCandidate, error) {
-	if ts != nil && ts.streams != nil {
-		return foldIDs(ts, candidateKey, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
-			return st.NodeValidEndCandidatesMetered(labelTokens, pin, validFrom, t)
-		})
-	}
 	ref, others, err := allShardsBut(ts, nil, t, func(bs *BadgerStore, _ bool) ([]storecontract.ValidEndCandidate, error) {
 		return bs.NodeValidEndCandidatesMetered(labelTokens, pin, validFrom, t)
 	})

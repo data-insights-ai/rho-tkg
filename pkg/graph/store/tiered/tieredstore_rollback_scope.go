@@ -21,9 +21,6 @@ var _ storecontract.CreatedRollbackCapability = (*Store)(nil)
 
 // WriteStamp returns the stamp a transaction takes before its first write.
 func (ts *Store) WriteStamp() uint64 {
-	if ts != nil && ts.streams != nil {
-		panic(refuseStreams("WriteStamp"))
-	}
 	return ts.sealSeq.Load()
 }
 
@@ -34,9 +31,6 @@ func (ts *Store) WriteStamp() uint64 {
 // the store in the scope; a caller using the store beside the graph must not
 // read it meanwhile.
 func (ts *Store) ScopeCreatedSince(stamp uint64) (end func()) {
-	if ts != nil && ts.streams != nil {
-		panic(refuseStreams("ScopeCreatedSince"))
-	}
 	ts.createdSince.Store(stamp + 1)
 	return func() { ts.createdSince.Store(0) }
 }

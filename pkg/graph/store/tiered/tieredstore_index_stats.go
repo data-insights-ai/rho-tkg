@@ -11,9 +11,6 @@ var _ storecontract.PropertyIndexStatsCapability = (*Store)(nil)
 // each open shard's definitions, Shard set to its name. A closed shard holds
 // none in RAM and is not opened.
 func (ts *Store) PropertyIndexStats() ([]storecontract.PropertyIndexStat, error) {
-	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]storecontract.PropertyIndexStat, error) { return st.PropertyIndexStats() })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}

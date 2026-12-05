@@ -45,9 +45,6 @@ type StorageStats struct {
 // each open handle's table list and reads atomic counters: it reads no table,
 // counts no shard access, opens nothing and keeps no shard open.
 func (ts *Store) StorageStats() (StorageStats, error) {
-	if ts != nil && ts.streams != nil {
-		return foldStatsErr(ts, (*Store).StorageStats)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return StorageStats{}, err
 	}

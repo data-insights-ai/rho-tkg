@@ -11,9 +11,6 @@ import (
 // --- Label/type queries ---
 
 func (ts *Store) NodesByLabel(token uint16, opts QueryOpts) ([]*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return foldQuery(ts, opts, nodeKey, func(st *Store) ([]*types.Node, error) { return st.NodesByLabel(token, opts) })
-	}
 	return ts.nodesByLabel(token, opts, false)
 }
 
@@ -28,9 +25,6 @@ var _ storecontract.NodesByLabelMeteredCapability = (*Store)(nil)
 // shard is touched, the event shards stop at their next check once one has
 // refused (ReadMeter.Exceeded).
 func (ts *Store) NodesByLabelMetered(token uint16, opts QueryOpts) ([]*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return foldQuery(ts, opts, nodeKey, func(st *Store) ([]*types.Node, error) { return st.NodesByLabelMetered(token, opts) })
-	}
 	return ts.nodesByLabel(token, opts, true)
 }
 
@@ -122,9 +116,6 @@ func (ts *Store) nodesByLabel(token uint16, opts QueryOpts, metered bool) ([]*ty
 }
 
 func (ts *Store) RelationshipsByType(token uint16, opts QueryOpts) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return foldQuery(ts, opts, relKey, func(st *Store) ([]*types.Relationship, error) { return st.RelationshipsByType(token, opts) })
-	}
 	ts.noteTypeScan("RelationshipsByType")
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
@@ -213,11 +204,6 @@ func (ts *Store) RelationshipsByType(token uint16, opts QueryOpts) ([]*types.Rel
 func (ts *Store) CountsPropertyQueryCandidates() {}
 
 func (ts *Store) NodesByLabelAndProperty(labelToken uint16, key string, value any, opts QueryOpts) ([]*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return foldQuery(ts, opts, nodeKey, func(st *Store) ([]*types.Node, error) {
-			return st.NodesByLabelAndProperty(labelToken, key, value, opts)
-		})
-	}
 	return ts.nodesByLabelPropertyKeys(labelToken, key, opts, func() ([]string, error) {
 		return storeutil.ValueIndexKeys(value, "nodes by label and property")
 	})
@@ -231,11 +217,6 @@ var _ storecontract.PropertyKeysLookupCapability = (*Store)(nil)
 // before, the graph asked once per numeric form and each ask walked every
 // shard).
 func (ts *Store) NodesByLabelAndPropertyKeys(labelToken uint16, key string, valueKeys []string, opts QueryOpts) ([]*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return foldQuery(ts, opts, nodeKey, func(st *Store) ([]*types.Node, error) {
-			return st.NodesByLabelAndPropertyKeys(labelToken, key, valueKeys, opts)
-		})
-	}
 	return ts.nodesByLabelPropertyKeys(labelToken, key, opts, func() ([]string, error) { return valueKeys, nil })
 }
 
@@ -247,9 +228,6 @@ var _ storecontract.NodePropertyKeysIDsCapability = (*Store)(nil)
 // where the shard answers so (badger NodeIDsByLabelAndPropertyKeys), else
 // the IDs of its loaded rows (ELEMPROBE), filtered as there.
 func (ts *Store) NodeIDsByLabelAndPropertyKeys(labelToken uint16, key string, valueKeys []string, opts QueryOpts) ([]types.NodeID, bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.sNodeIDsByKeys(labelToken, key, valueKeys, opts)
-	}
 	part := func(store *BadgerStore, elements bool, match storeutil.IndexKeyMatch, shardOpts QueryOpts) ([]types.NodeID, error) {
 		if have, has, err := store.PropertyIndexOptions(labelToken, key); err != nil {
 			return nil, err

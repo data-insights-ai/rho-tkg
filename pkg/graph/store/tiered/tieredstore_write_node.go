@@ -84,16 +84,10 @@ func (ts *Store) shardForNodeCreate(n *types.Node) (*BadgerStore, func(), error)
 }
 
 func (ts *Store) PutNode(n *types.Node) error {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(n.ID()).PutNode(n)
-	}
 	return ts.putNode(n, true)
 }
 
 func (ts *Store) PutNodeGeneratedID(n *types.Node, proof generatedcreate.Proof) error {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(n.ID()).PutNodeGeneratedID(n, proof)
-	}
 	if !proof.Valid() {
 		return ts.PutNode(n)
 	}
@@ -171,9 +165,6 @@ func (ts *Store) prepareNodeVectorUpdates(n *types.Node, id snowflake.ID) ([]ind
 }
 
 func (ts *Store) ReplaceNode(n *types.Node) error {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(n.ID()).ReplaceNode(n)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -214,9 +205,6 @@ func (ts *Store) ReplaceNode(n *types.Node) error {
 }
 
 func (ts *Store) DeleteNode(nid types.NodeID) error {
-	if ts != nil && ts.streams != nil {
-		return ts.sDeleteNode(nid, func(st *Store) error { return st.DeleteNode(nid) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -259,9 +247,6 @@ func (ts *Store) DeleteNode(nid types.NodeID) error {
 }
 
 func (ts *Store) RemoveNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).RemoveNodeLabelToken(nid, tok, updatedNode)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -304,9 +289,6 @@ func (ts *Store) RemoveNodeLabelToken(nid types.NodeID, tok uint16, updatedNode 
 
 func (ts *Store) RemoveNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node,
 	prevVersion uint32, prevState *types.Node) error {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).RemoveNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -354,9 +336,6 @@ func (ts *Store) RemoveNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, u
 }
 
 func (ts *Store) AddNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *types.Node) error {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).AddNodeLabelToken(nid, tok, updatedNode)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -399,9 +378,6 @@ func (ts *Store) AddNodeLabelToken(nid types.NodeID, tok uint16, updatedNode *ty
 
 func (ts *Store) AddNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, updatedNode *types.Node,
 	prevVersion uint32, prevState *types.Node) error {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).AddNodeLabelTokenWithHistory(nid, tok, updatedNode, prevVersion, prevState)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -449,16 +425,10 @@ func (ts *Store) AddNodeLabelTokenWithHistory(nid types.NodeID, tok uint16, upda
 }
 
 func (ts *Store) PutNodesBatch(nodes []*types.Node) error {
-	if ts != nil && ts.streams != nil {
-		return ts.sPutNodes("PutNodesBatch", nodes, func(st *Store) error { return st.PutNodesBatch(nodes) })
-	}
 	return ts.putNodesBatch(nodes, true)
 }
 
 func (ts *Store) PutNodesBatchGeneratedID(nodes []*types.Node, proof generatedcreate.Proof) error {
-	if ts != nil && ts.streams != nil {
-		return ts.sPutNodes("PutNodesBatchGeneratedID", nodes, func(st *Store) error { return st.PutNodesBatchGeneratedID(nodes, proof) })
-	}
 	if !proof.Valid() {
 		return ts.PutNodesBatch(nodes)
 	}
@@ -581,9 +551,6 @@ func (ts *Store) putNodesBatch(nodes []*types.Node, checkGlobalDuplicate bool) e
 }
 
 func (ts *Store) DeleteNodesBatch(ids []types.NodeID) error {
-	if ts != nil && ts.streams != nil {
-		return sBatchIDs(ts, "DeleteNodesBatch", ids, ts.streamOfNode, func(st *Store) error { return st.DeleteNodesBatch(ids) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

@@ -76,9 +76,6 @@ func (ts *Store) exAdjShardsCharged(nid types.NodeID, withEvent bool, opens *sto
 // reference-side node's mint shards of every tier included
 // (ForEachExAdjacentRelIDByDepth).
 func (ts *Store) ForEachExAdjacentRelID(nid types.NodeID, incoming bool, fn func(types.RelID) bool) error {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegIDs(nid, fn, func(st *Store, f func(types.RelID) bool) error { return st.ForEachExAdjacentRelID(nid, incoming, f) })
-	}
 	return ts.ForEachExAdjacentRelIDByDepth(nid, incoming, DepthAll, fn)
 }
 
@@ -103,9 +100,6 @@ func (ts *Store) exAdjRelIDsCharged(nid types.NodeID, incoming, withEvent bool, 
 // NoteExAdjacentRel implements store.ExAdjacencyCapability: each leg on its
 // endpoint's shard.
 func (ts *Store) NoteExAdjacentRel(id types.RelID, start, end types.NodeID) error {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfRel(id).NoteExAdjacentRel(id, start, end)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

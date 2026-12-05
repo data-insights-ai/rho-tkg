@@ -72,10 +72,6 @@ func (ts *Store) resetRelsByMint(ref *BadgerStore) error {
 // event shard of their mint instant was cold. Process-local; 0 without the
 // option.
 func (ts *Store) RelsByMintFallbacks() uint64 {
-	if ts != nil && ts.streams != nil {
-		n, _ := foldSum(ts, func(st *Store) (uint64, error) { return st.RelsByMintFallbacks(), nil })
-		return n
-	}
 	if ts == nil {
 		return 0
 	}
@@ -389,11 +385,6 @@ func (ts *Store) refSideNode(nid types.NodeID, opens *storecontract.ReadTally) (
 // ForEachExAdjacentRelID with a reference-side node's mint shards limited to
 // the tiers depth selects. An ID may repeat.
 func (ts *Store) ForEachExAdjacentRelIDByDepth(nid types.NodeID, incoming bool, depth ShardDepth, fn func(types.RelID) bool) error {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegIDs(nid, fn, func(st *Store, f func(types.RelID) bool) error {
-			return st.ForEachExAdjacentRelIDByDepth(nid, incoming, depth, f)
-		})
-	}
 	return ts.forEachExAdjacentRelIDCharged(nid, incoming, depth, nil, nil, fn)
 }
 
@@ -402,11 +393,6 @@ func (ts *Store) ForEachExAdjacentRelIDByDepth(nid types.NodeID, incoming bool, 
 // event shard of the node's mint time, and for a reference-side node the mint
 // shards) to t before the open.
 func (ts *Store) ForEachExAdjacentRelIDMetered(nid types.NodeID, incoming bool, t *storecontract.ReadTally, fn func(types.RelID) bool) error {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegIDs(nid, fn, func(st *Store, f func(types.RelID) bool) error {
-			return st.ForEachExAdjacentRelIDMetered(nid, incoming, t, f)
-		})
-	}
 	return ts.forEachExAdjacentRelIDCharged(nid, incoming, DepthAll, nil, t, fn)
 }
 
@@ -464,22 +450,12 @@ var _ storecontract.AdjacencyValidStartCapability = (*Store)(nil)
 // own shard, the hot shard, every open shard and a shard sealed without a
 // range are read.
 func (ts *Store) OutgoingRelationshipsValidStart(nid types.NodeID, typeToken uint16, starts storecontract.ValidStartRange, t *storecontract.ReadTally) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegs(nid, func(st *Store) ([]*types.Relationship, error) {
-			return st.OutgoingRelationshipsValidStart(nid, typeToken, starts, t)
-		})
-	}
 	return ts.outgoingRelationshipsTallied(nid, typeToken, DepthAll, &starts, t)
 }
 
 // IncomingRelationshipsValidStart is OutgoingRelationshipsValidStart for the
 // incoming adjacency.
 func (ts *Store) IncomingRelationshipsValidStart(nid types.NodeID, typeToken uint16, starts storecontract.ValidStartRange, t *storecontract.ReadTally) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegs(nid, func(st *Store) ([]*types.Relationship, error) {
-			return st.IncomingRelationshipsValidStart(nid, typeToken, starts, t)
-		})
-	}
 	return ts.incomingRelationshipsTallied(nid, typeToken, DepthAll, &starts, t)
 }
 
@@ -491,10 +467,5 @@ func (ts *Store) IncomingRelationshipsValidStart(nid types.NodeID, typeToken uin
 // recorded on their own shards), so a shard whose starts miss the filter
 // holds no version the filter keeps.
 func (ts *Store) ForEachExAdjacentRelIDValidStart(nid types.NodeID, incoming bool, starts storecontract.ValidStartRange, t *storecontract.ReadTally, fn func(types.RelID) bool) error {
-	if ts != nil && ts.streams != nil {
-		return ts.foldLegIDs(nid, fn, func(st *Store, f func(types.RelID) bool) error {
-			return st.ForEachExAdjacentRelIDValidStart(nid, incoming, starts, t, f)
-		})
-	}
 	return ts.forEachExAdjacentRelIDCharged(nid, incoming, DepthAll, &starts, t, fn)
 }

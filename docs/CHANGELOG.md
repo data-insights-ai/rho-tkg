@@ -8,17 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **One graph written through several write streams (RHO-1051)** — `tiered.Config.Streams` opens N stores below a
-  router inside one graph and `store.WithStream(ctx, i)` names a create's stream, carried in the ID's node field.
-  Every door is routed, folded, sent to all or refused with `store.ErrStreamsRefused`. Eight writers on eight
-  streams write 3.5 to 4.5 times one writer's rate (`TestStreams_EightWritersWriteThreeTimesOneStore`).
 - **One allowance for write buffers (RHO-1051)** — `store.WriteBuffers` on `tiered.Config` and `badger.Config`: a
   writable open takes the most its memtables hold before badger allocates them and is refused with
   `store.ErrWriteBufferAllowance` when they do not fit. A memtable may be as small as 1 MB with a `ValueThreshold`.
 
 - **A day written in several parts (RHO-1054)** — `tiered.Config.Parts` and `store.WithWriter(ctx, w)`: writer w
   writes its new event rows into part (w / 4) mod Parts of the day, an event shard of its own named by the ID's node
-  field; the reference part, key index, allowance, caches, registries and tick stay one. Badger's builder pool is one per process.
+  field; the reference part, key index, allowance, caches, registries and tick stay one. Badger's builder pool is one
+  per process. The write streams (`Config.Streams`, `store.WithStream`, `ErrStreamsRefused`) are removed.
 
 ### Changed
 

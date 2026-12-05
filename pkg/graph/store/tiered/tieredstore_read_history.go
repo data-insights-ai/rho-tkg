@@ -13,18 +13,12 @@ import (
 // --- History reads ---
 
 func (ts *Store) GetNodeVersion(nid types.NodeID, version uint32) (*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).GetNodeVersion(nid, version)
-	}
 	return ts.getNodeVersionVia(nid, version, directReads, nil)
 }
 
 // GetNodeVersionSharing is GetNodeVersion decoded beside share
 // (store.NodeVersionSharingCapability) on whichever shard holds the version.
 func (ts *Store) GetNodeVersionSharing(nid types.NodeID, version uint32, share *types.Node) (*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).GetNodeVersionSharing(nid, version, share)
-	}
 	return ts.getNodeVersionVia(nid, version, func(s *BadgerStore) shardNodeReads { return sharingReads{s, share} }, nil)
 }
 
@@ -105,9 +99,6 @@ func (ts *Store) getNodeVersionVia(nid types.NodeID, version uint32, via shardVi
 }
 
 func (ts *Store) GetNodeHistory(nid types.NodeID) ([]*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).GetNodeHistory(nid)
-	}
 	return ts.getNodeHistoryVia(nid, directReads, nil)
 }
 
@@ -167,16 +158,10 @@ func (ts *Store) getNodeHistoryVia(nid types.NodeID, via shardVia, opens *storec
 // left in the archive reads its whole chain, as does a node archived during the
 // walk (the shard's read may have missed its current row).
 func (ts *Store) NodeAsOfWalk(nid types.NodeID, txTime types.Instant) (*types.Node, bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).NodeAsOfWalk(nid, txTime)
-	}
 	return ts.nodeAsOfWalkCharged(nid, txTime, nil)
 }
 
 func (ts *Store) NodeHistoryVersionsFrom(nid types.NodeID, startVersion uint32, limit int) ([]*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).NodeHistoryVersionsFrom(nid, startVersion, limit)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -260,9 +245,6 @@ func (ts *Store) NodeHistoryVersionsFrom(nid types.NodeID, startVersion uint32, 
 // the reference shard, archive (if any) and every event shard. A wrapper over
 // AllNodeHistoryIDsFrom, paging 64K IDs at a time to keep the ID slice bounded.
 func (ts *Store) AllNodeHistoryIDs() ([]types.NodeID, error) {
-	if ts != nil && ts.streams != nil {
-		return foldIDs(ts, nodeIDKey, func(st *Store) ([]types.NodeID, error) { return st.AllNodeHistoryIDs() })
-	}
 	const pageSize = 65536
 	var (
 		all   []types.NodeID
@@ -298,10 +280,6 @@ func (ts *Store) AllNodeHistoryIDs() ([]types.NodeID, error) {
 // sorted ascending and trimmed to limit; cross-shard duplicates (e.g.
 // archive-then-update) collapse.
 func (ts *Store) AllNodeHistoryIDsFrom(after types.NodeID, limit int) ([]types.NodeID, error) {
-	if ts != nil && ts.streams != nil {
-		ids, err := foldSlice(ts, func(st *Store) ([]types.NodeID, error) { return st.AllNodeHistoryIDsFrom(after, limit) })
-		return lowestIDs(ids, limit, nodeIDKey), err
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -523,16 +501,10 @@ func (ts *Store) forEachHistoryShardMode(skip *BadgerStore, hold *[]func(), mode
 }
 
 func (ts *Store) ForEachNodeHistoryID(fn func(types.NodeID) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach(ts, fn, func(st *Store, f func(types.NodeID) bool) error { return st.ForEachNodeHistoryID(f) })
-	}
 	return ts.ForEachNodeHistoryIDByDepth(DepthAll, fn)
 }
 
 func (ts *Store) ForEachNodeHistoryIDByDepth(depth ShardDepth, fn func(types.NodeID) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach(ts, fn, func(st *Store, f func(types.NodeID) bool) error { return st.ForEachNodeHistoryIDByDepth(depth, f) })
-	}
 	ts.noteTypeScan("ForEachNodeHistoryIDByDepth")
 	if err := ts.checkOpen(); err != nil {
 		return err
@@ -962,16 +934,10 @@ func trimNodeHistoryPage(history []*types.Node, limit int) []*types.Node {
 // forEachNodeHistoryIDAll / forEachNodeHistoryIDByDepth); live entities are
 // skipped without buffering.
 func (ts *Store) ForEachDeletedNodeID(fn func(types.NodeID) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach(ts, fn, func(st *Store, f func(types.NodeID) bool) error { return st.ForEachDeletedNodeID(f) })
-	}
 	return ts.ForEachDeletedNodeIDByDepth(DepthAll, fn)
 }
 
 func (ts *Store) ForEachDeletedNodeIDByDepth(depth ShardDepth, fn func(types.NodeID) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach(ts, fn, func(st *Store, f func(types.NodeID) bool) error { return st.ForEachDeletedNodeIDByDepth(depth, f) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}

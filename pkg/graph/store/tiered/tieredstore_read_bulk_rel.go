@@ -12,9 +12,6 @@ import (
 // result is materialized before opts.Limit/opts.After apply. ForEachRelID is
 // the O(one-shard) streaming alternative (IDs only, no depth filtering).
 func (ts *Store) AllRelationships(opts QueryOpts) ([]*types.Relationship, error) {
-	if ts != nil && ts.streams != nil {
-		return foldQuery(ts, opts, relKey, func(st *Store) ([]*types.Relationship, error) { return st.AllRelationships(opts) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -91,9 +88,6 @@ func (ts *Store) AllRelationships(opts QueryOpts) ([]*types.Relationship, error)
 }
 
 func (ts *Store) RelationshipCount() (int, error) {
-	if ts != nil && ts.streams != nil {
-		return foldSum(ts, func(st *Store) (int, error) { return st.RelationshipCount() })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}
@@ -161,9 +155,6 @@ func (ts *Store) RelationshipCount() (int, error) {
 }
 
 func (ts *Store) RelCountByType(token uint16) (int, error) {
-	if ts != nil && ts.streams != nil {
-		return foldSum(ts, func(st *Store) (int, error) { return st.RelCountByType(token) })
-	}
 	return ts.RelCountByTypeMetered(token, nil)
 }
 
@@ -171,9 +162,6 @@ func (ts *Store) RelCountByType(token uint16) (int, error) {
 // (storecontract.MemberCountMeteredCapability), charged as
 // NodeCountByLabelMetered. A nil t is RelCountByType.
 func (ts *Store) RelCountByTypeMetered(token uint16, t *storecontract.ReadTally) (int, error) {
-	if ts != nil && ts.streams != nil {
-		return foldSum(ts, func(st *Store) (int, error) { return st.RelCountByTypeMetered(token, t) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, err
 	}
@@ -246,9 +234,6 @@ func (ts *Store) RelCountByTypeMetered(token uint16, t *storecontract.ReadTally)
 // AllRelIDs mirrors AllRelationships's memory caveat — see
 // AllNodes's doc comment (tieredstore_read_bulk.go) for the full writeup.
 func (ts *Store) AllRelIDs(opts QueryOpts) ([]types.RelID, error) {
-	if ts != nil && ts.streams != nil {
-		return foldQuery(ts, opts, relIDKey, func(st *Store) ([]types.RelID, error) { return st.AllRelIDs(opts) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -329,9 +314,6 @@ func (ts *Store) AllRelIDs(opts QueryOpts) ([]types.RelID, error) {
 }
 
 func (ts *Store) ForEachRelID(fn func(types.RelID) bool) error {
-	if ts != nil && ts.streams != nil {
-		return foldEach(ts, fn, func(st *Store, f func(types.RelID) bool) error { return st.ForEachRelID(f) })
-	}
 	ts.noteTypeScan("ForEachRelID")
 	if err := ts.checkOpen(); err != nil {
 		return err

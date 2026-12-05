@@ -21,9 +21,6 @@ const validEndSrcRef = 1
 // store.PropertyIndexValidEndCapability: NodesByLabelAndPropertyKeys with the
 // reference shard's pruning lookup. nil probes when no node is refinable.
 func (ts *Store) NodesByLabelAndPropertyKeysValidEnd(labelToken uint16, key string, valueKeys []string, opts QueryOpts) ([]*types.Node, []storecontract.ValidEndProbe, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.sNodesValidEnd(labelToken, key, valueKeys, opts)
-	}
 	var refProbes map[types.NodeID]storecontract.ValidEndProbe
 	nodes, err := ts.nodesByLabelPropertyKeysWith(labelToken, key, opts, func() ([]string, error) { return valueKeys, nil },
 		// The reference shard's own index options decide elements, so its
@@ -55,12 +52,6 @@ func (ts *Store) NodesByLabelAndPropertyKeysValidEnd(labelToken uint16, key stri
 // a reference shard probe's refine goes to the reference shard, any other is
 // dropped.
 func (ts *Store) RefineNodePropertyValidEnd(n *types.Node, probe storecontract.ValidEndProbe, end types.Instant) {
-	if ts != nil && ts.streams != nil {
-		if n != nil {
-			ts.streamOfNode(n.ID()).RefineNodePropertyValidEnd(n, probe, end)
-		}
-		return
-	}
 	if probe.Src != validEndSrcRef || ts.checkOpen() != nil {
 		return
 	}
@@ -77,9 +68,6 @@ func (ts *Store) RefineNodePropertyValidEnd(n *types.Node, probe storecontract.V
 // the reference shard trusts (an event label's nodes are read whole on their
 // shards).
 func (ts *Store) PropertyIndexValidEndListed(labelToken uint16, key string) bool {
-	if ts != nil && ts.streams != nil {
-		return ts.home().PropertyIndexValidEndListed(labelToken, key)
-	}
 	names := ts.labelNames.Load()
 	if names == nil || !ts.IsReferenceLabel(names.Resolve(labelToken)) {
 		return false
@@ -95,9 +83,6 @@ func (ts *Store) PropertyIndexValidEndListed(labelToken uint16, key string) bool
 // PropertyIndexValidEndStats implements store.PropertyIndexValidEndCapability:
 // the reference shard's counts.
 func (ts *Store) PropertyIndexValidEndStats() storecontract.PropertyIndexValidEndStats {
-	if ts != nil && ts.streams != nil {
-		return foldStats(ts, (*Store).PropertyIndexValidEndStats)
-	}
 	ref, checkin, err := ts.checkoutRefShard()
 	if err != nil {
 		return storecontract.PropertyIndexValidEndStats{}
@@ -111,9 +96,6 @@ func (ts *Store) PropertyIndexValidEndStats() storecontract.PropertyIndexValidEn
 // PropertyIndexCurrentOnlyLabels and definitions, so the reference shard
 // answers for all (CURRENTONLY).
 func (ts *Store) PropertyIndexCurrentOnly(labelToken uint16, key string) bool {
-	if ts != nil && ts.streams != nil {
-		return ts.home().PropertyIndexCurrentOnly(labelToken, key)
-	}
 	ref, checkin, err := ts.checkoutRefShard()
 	if err != nil {
 		return false

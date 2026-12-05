@@ -986,70 +986,6 @@ each run compared with a serial run of the same operations in a valid order: nod
 with both end keys, adjacency in both directions, by-start reads, the integrity chains, each end hash matched to a
 stored node version. Red today: 2 of 6 seeds differ on each store, with failed rollbacks.
 
-### RHO-1051 One graph is written through several write streams, under one allowance for write buffers
-
-- area: RHO
-- kind: feature
-- provides: PERF, MEM
-- state: review
-- release: next
-- owner: the coordinating session
-- depends: -
-- blocks: a consumer's workers writing one graph side by side
-- links: branch `streams-l1`; `pkg/graph/streams_test.go`, `pkg/graph/streams_writers_test.go`,
-  `pkg/graph/streams_buffers_test.go`; RHO-1048 (the lock inside one store, which this item goes around)
-
-#### Goal
-
-K writers of one consumer write one graph at K times one writer's rate, or as near as their shared nodes allow,
-without a second copy of any fact and without memory that grows with K beyond one allowance. rho/sigma: write
-rate (eight writers 3.5 to 4.5 times one), memory (the write buffers under one allowance, the caches split).
-
-#### Built
-
-- `tiered.Config.Streams`: N stores below a router with no shard of its own; `store.WithStream` names a create's
-  stream; the stream mints on node field 31 - i. Every door is in the class table of `streams_test.go`: routed,
-  folded, sent to all, refused by name (`store.ErrStreamsRefused`), or a marker.
-- A shared node's legs: a 4-byte meta entry at the node's own stream per node another stream points at, written
-  before the relationship; at most 65,536 of them cached.
-- `store.WriteBuffers`: taken before every writable badger open, given back at its close, refusal by name.
-  `MemTableSize` from 1 MB with a `ValueThreshold`.
-- One entity cache budget per store: each stream's shards take the N-th part of the rows and of the bytes.
-- The index-options read without the index lock (a table published at every declaration; this package's tests
-  check it at every release of the lock).
-
-#### Measured, and what it leaves open
-
-A stream is a whole store: settled it holds four open parts (reference, owner index, two days), each with its own
-write buffers, node hash cache (up to 65,536 hashes), revision tables and badger handle, and per stream two create
-lock tables and a day entry table. On a consumer's production-sized day at sixteen writers the settled heap is 1.9
-times one store's with 2 MB memtables, and at the peak badger's table-builder pools hold one or two 4 MB buffers
-per open part. Memory therefore still follows the stream count; the allowance bounds the write buffers only.
-Open: every such structure shared between the streams or sized from one budget; one owner index for all streams;
-a cap on the pooled table-builder buffers of a process; streams opened when a writer first names them.
-
-#### Open, each refused by name today
-
-- Reopen: the stream count in the store's meta, another count refused; the crash order of a leg mark and its row.
-- Transactions, batches over several streams and the change log on a store with streams.
-- Folds that need a merge by value: ordered walks, column reads, vector search, the planner's sketches, history
-  compaction. Streaming walks (`ForEachNodeID` and its kin) visit stream after stream, not in the order of the IDs.
-- A relationship create still takes its two ends' entity stripes alone, so writers that meet at one node wait for
-  each other there; holding them shared needs the class table of every taker of an end stripe.
-
-#### Tests
-
-1. `TestStreams_WritersLeaveTheGraphOfOneStore` (slow tier): four writers on four and on two streams leave the
-   graph one store holds, read back by key, by ID and from both ends of every edge.
-2. `TestStreams_EightWritersWriteThreeTimesOneStore` (slow tier): eight writers on eight streams against one
-   writer on one store, bar 3; the rate of eight writers on one store is printed beside it.
-3. `TestStreams_OneAllowanceBoundsTheWriteBuffers`, `TestStreams_CachesHoldWhatOneStoreHolds`,
-   `TestWriteBuffersAreTakenBeforeTheOpenAndGivenBackAtClose`,
-   `TestWriteBufferBytesIsTheArenaBadgerAllocates`, `TestValidateMemTableSize`.
-4. `TestIndexOptionsAnswerWhileTheIndexLockIsHeld`.
-5. `TestStreams_EveryDoorAnswersAsItsColumn`, `TestStreams_RefusedBeyondTheDoors`,
-   `TestStreams_LegStubSurvivesClose`, `TestStreams_OneGraphReadsAcrossStreams`.
-
 ### RHO-1053 One store takes several writers
 
 - area: RHO
@@ -1104,14 +1040,14 @@ for room, 29 % at the buffer lock. RHO-1054 splits the day.
 - release: next
 - owner: the coordinating session
 - depends: RHO-1053
-- blocks: the removal of the write streams of RHO-1051
-- links: RHO-1048 "Not in this item" (one flush at a time per part), RHO-1051
+- blocks: -
+- links: RHO-1048 "Not in this item" (one flush at a time per part)
 
 #### Goal
 
 One part takes one flush at a time and badger writes it in one goroutine: one badger store takes about 100,000
 edges a second whatever its writers, four take 600,000. A day is therefore written in several parts inside one
-store, with nothing else doubled: the write streams of RHO-1051 doubled every structure per stream (sixteen streams
+store, with nothing else doubled: the write streams tried before doubled every structure per stream (sixteen streams
 held 59 open badger stores against 4 and 1.4 to 1.8 times the settled heap).
 
 #### Design
@@ -1140,12 +1076,23 @@ held 59 open badger stores against 4 and 1.4 to 1.8 times the settled heap).
   consumer's to split: `WarmMemTableSize` / Parts keeps the day's buffer whatever its parts.
 - The write-buffer allowance, the reference part, the key index, the caches, the registries, the lock tables and
   the flush tick were already one per store; a part adds none.
+- The write streams are removed: the router, its doors and leg marks, `tiered.Config.Streams`, `store.WithStream`
+  and `store.ErrStreamsRefused`; transactions and batches are no longer refused for them.
 
 #### Test
 
 `TestParts_WritersLeaveTheGraphOfOnePart` (twelve writers, three parts against one, and again after a reopen:
 every node once, every edge at both its ends in the order of its valid start). Shown red with a day entry that does
-not name the part. A probe of K parts on made-up data: settled heap flat over the parts. The consumer's write rig on four cuts, RAM and
+not name the part. A probe of K parts on made-up data: settled heap flat over the parts.
+
+#### Result
+
+The consumer's write rig, four parts, the day's 8 MB buffer split over them, RAM: sixteen writers 2.2 to 2.4 times
+one writer on four cuts; the graph's digest equal at 1 and 16 writers on disk. Against writers that share nothing,
+measured the same day: 0.42 to 0.51 at four writers, 0.30 to 0.33 at eight, 0.35 at sixteen; the bar is 0.85. What
+bounds them now: writers wait 40 % of their time for room, while the tick writes the key index alone for a third of
+its time and the parts' rows wait behind it. Store heap at 16 writers 1.21 to 1.30 times one writer's: the three
+further parts' buffers and the shared builder pool's idle allocators (at most eight). The consumer's write rig on four cuts, RAM and
 real disk: at 8 writers at least 0.85 of the rate of 8 separate processes measured the same day; heap and RSS at
 16 writers at most 1.1 times those at 4.
 

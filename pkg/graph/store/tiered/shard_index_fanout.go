@@ -490,9 +490,6 @@ func (ts *Store) syncColdShardIndexes(store *BadgerStore, shard string) {
 // reference shard and every hot and warm event shard (hot + warm bound).
 // Returns ErrTemporalIndexExists if it already exists.
 func (ts *Store) CreateRelTemporalIndex(relType uint16) error {
-	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.CreateRelTemporalIndex(relType) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -505,9 +502,6 @@ func (ts *Store) CreateRelTemporalIndex(relType uint16) error {
 // DropRelTemporalIndex removes the rel-type temporal index from the shards
 // carrying it. Returns ErrTemporalIndexNotFound if no such index exists.
 func (ts *Store) DropRelTemporalIndex(relType uint16) error {
-	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.DropRelTemporalIndex(relType) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -520,9 +514,6 @@ func (ts *Store) DropRelTemporalIndex(relType uint16) error {
 // RelTemporalIndexTypes lists the relationship-type tokens carrying a
 // temporal interval index, ascending, from the anchoring reference shard.
 func (ts *Store) RelTemporalIndexTypes() ([]uint16, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.home().RelTemporalIndexTypes()
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -544,9 +535,6 @@ func (ts *Store) RelTemporalIndexTypes() ([]uint16, error) {
 // exists: ArchiveNode splits a relationship's rows across archive and
 // reference, so neither envelope then covers all of them.
 func (ts *Store) PruneRelTypeTemporalCandidates(relType uint16, ids []types.RelID, opts QueryOpts) ([]types.RelID, bool) {
-	if ts != nil && ts.streams != nil {
-		return ts.sPrune(relType, ids, opts)
-	}
 	if ts == nil {
 		return ids, false
 	}
@@ -617,9 +605,6 @@ func (ts *Store) PruneRelTypeTemporalCandidates(relType uint16, ids []types.RelI
 // event label's nodes spread over the event shards). Returns ErrIndexExists
 // for a duplicate (labelToken, ordered keys) definition.
 func (ts *Store) CreateCompositePropertyIndex(labelToken uint16, keys []string) error {
-	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.CreateCompositePropertyIndex(labelToken, keys) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -635,9 +620,6 @@ func (ts *Store) CreateCompositePropertyIndex(labelToken uint16, keys []string) 
 // DropCompositePropertyIndex removes the composite index declared over the
 // exact ordered keys from every shard. Returns ErrIndexNotFound if absent.
 func (ts *Store) DropCompositePropertyIndex(labelToken uint16, keys []string) error {
-	if ts != nil && ts.streams != nil {
-		return ts.all(func(st *Store) error { return st.DropCompositePropertyIndex(labelToken, keys) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return err
 	}
@@ -653,9 +635,6 @@ func (ts *Store) DropCompositePropertyIndex(labelToken uint16, keys []string) er
 // ListCompositePropertyIndexes returns the declared key tuples registered
 // under labelToken, from the anchoring reference shard (caller-owned copies).
 func (ts *Store) ListCompositePropertyIndexes(labelToken uint16) ([][]string, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.home().ListCompositePropertyIndexes(labelToken)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -676,9 +655,6 @@ func (ts *Store) ListCompositePropertyIndexes(labelToken uint16) ([][]string, er
 // reference always, archive at DepthAll, event shards by opts.Depth; each
 // answers the same page (After, Limit), whose merge holds the global page.
 func (ts *Store) NodesByLabelAndProperties(labelToken uint16, values map[string]any, opts QueryOpts) ([]*types.Node, error) {
-	if ts != nil && ts.streams != nil {
-		return foldQuery(ts, opts, nodeKey, func(st *Store) ([]*types.Node, error) { return st.NodesByLabelAndProperties(labelToken, values, opts) })
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -749,9 +725,6 @@ var _ storecontract.CompositeIndexIDPageCapability = (*Store)(nil)
 // merged ascending, duplicates once, the first n. handled is false when a
 // shard has no composite index answering values.
 func (ts *Store) NodeIDsByLabelAndPropertiesPage(labelToken uint16, values map[string]any, after types.NodeID, n int, depth storecontract.ShardDepth) ([]types.NodeID, bool, bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.sNodeIDsPage(labelToken, values, after, n, depth)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, false, false, err
 	}

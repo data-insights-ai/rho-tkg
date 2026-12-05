@@ -19,9 +19,6 @@ var _ storecontract.TemporalMetaHistoryCapability = (*Store)(nil)
 // NodeHistoryTemporalMeta returns the temporal skeleton of every history
 // version of nid, ascending by version.
 func (ts *Store) NodeHistoryTemporalMeta(nid types.NodeID) ([]storecontract.VersionTemporalMeta, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).NodeHistoryTemporalMeta(nid)
-	}
 	return ts.nodeHistoryTemporalMetaVia(nid, directReads, nil)
 }
 
@@ -51,9 +48,6 @@ func (ts *Store) nodeHistoryTemporalMetaVia(nid types.NodeID, via shardVia, open
 
 // RelHistoryTemporalMeta mirrors NodeHistoryTemporalMeta for relationships.
 func (ts *Store) RelHistoryTemporalMeta(rid types.RelID) ([]storecontract.VersionTemporalMeta, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfRel(rid).RelHistoryTemporalMeta(rid)
-	}
 	return ts.relHistoryTemporalMetaVia(rid, directRelReads, nil)
 }
 

@@ -13,9 +13,6 @@ var _ storecontract.NodeStoredSizeCapability = (*Store)(nil)
 // as NodeHistoryTemporalMeta (and so GetNodeHistory): the owner shard's rows,
 // then the other shards' history rows, one row per (version, current).
 func (ts *Store) NodeStoredSizes(nid types.NodeID) ([]storecontract.StoredRow, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.streamOfNode(nid).NodeStoredSizes(nid)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return nil, err
 	}

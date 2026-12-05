@@ -78,17 +78,11 @@ func vtInIDRange(t time.Time) bool {
 
 func (ts *Store) vtID(c int64, part int) int64 {
 	field := partField(part)
-	if ts.stream.field != 0 {
-		field = ts.stream.field
-	}
 	return (c>>vtStepBits)<<vtTimeShift | field<<vtNodeShift | c&(1<<vtStepBits-1)
 }
 
 // MintsAtValidTime reports whether the store mints (Config.MintAtValidFrom).
 func (ts *Store) MintsAtValidTime() bool {
-	if ts != nil && ts.streams != nil {
-		return ts.home().MintsAtValidTime()
-	}
 	return ts.calendar
 }
 
@@ -96,9 +90,6 @@ func (ts *Store) MintsAtValidTime() bool {
 // clock). A reference label, or a store without MintAtValidFrom, is left to
 // the caller's generator (ok false).
 func (ts *Store) MintNodeIDAt(primaryLabel uint16, at types.Instant, set bool) (types.NodeID, bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.MintNodeIDAtStream(0, primaryLabel, at, set)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, false, err
 	}
@@ -116,9 +107,6 @@ func (ts *Store) MintNodeIDAt(primaryLabel uint16, at types.Instant, set bool) (
 // carry that (a "valid from forever" stamp): its stored ValidFrom answers
 // every valid-time read, the ID's time only places it.
 func (ts *Store) MintRelIDAt(start types.NodeID, at types.Instant, set bool) (types.RelID, bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.MintRelIDAtStream(0, start, at, set)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return 0, false, err
 	}
@@ -132,9 +120,6 @@ func (ts *Store) MintRelIDAt(start types.NodeID, at types.Instant, set bool) (ty
 
 // MintRelIDAtEnds is MintRelIDAt using what ReadRelEnds read of the start node.
 func (ts *Store) MintRelIDAtEnds(ends generatedcreate.RelEnds, at types.Instant, set bool) (types.RelID, bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.MintRelIDAtStream(0, ends.Start, at, set)
-	}
 	if !ends.StartRef {
 		return ts.MintRelIDAt(ends.Start, at, set)
 	}

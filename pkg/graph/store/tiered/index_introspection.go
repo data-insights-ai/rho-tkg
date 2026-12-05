@@ -20,9 +20,6 @@ var (
 // HasPropertyIndex reports whether a property index exists on (labelToken,
 // propertyKey), from the anchoring reference shard.
 func (ts *Store) HasPropertyIndex(labelToken uint16, propertyKey string) (bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.home().HasPropertyIndex(labelToken, propertyKey)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return false, err
 	}
@@ -40,9 +37,6 @@ func (ts *Store) HasPropertyIndex(labelToken uint16, propertyKey string) (bool, 
 // PropertyIndexOptions returns the options of the index on (labelToken,
 // propertyKey) from the reference shard.
 func (ts *Store) PropertyIndexOptions(labelToken uint16, propertyKey string) (storecontract.PropertyIndexOptions, bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.home().PropertyIndexOptions(labelToken, propertyKey)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return storecontract.PropertyIndexOptions{}, false, err
 	}
@@ -60,9 +54,6 @@ func (ts *Store) PropertyIndexOptions(labelToken uint16, propertyKey string) (st
 // HasRelPropertyIndex reports whether a relationship property index exists on
 // (relTypeToken, propertyKey), from the anchoring reference shard.
 func (ts *Store) HasRelPropertyIndex(relTypeToken uint16, propertyKey string) (bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.home().HasRelPropertyIndex(relTypeToken, propertyKey)
-	}
 	_, ok, err := ts.RelPropertyIndexOptions(relTypeToken, propertyKey)
 	return ok, err
 }
@@ -70,9 +61,6 @@ func (ts *Store) HasRelPropertyIndex(relTypeToken uint16, propertyKey string) (b
 // RelPropertyIndexOptions returns the options of the relationship property
 // index on (relTypeToken, propertyKey) from the anchoring reference shard.
 func (ts *Store) RelPropertyIndexOptions(relTypeToken uint16, propertyKey string) (storecontract.PropertyIndexOptions, bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.home().RelPropertyIndexOptions(relTypeToken, propertyKey)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return storecontract.PropertyIndexOptions{}, false, err
 	}
@@ -90,9 +78,6 @@ func (ts *Store) RelPropertyIndexOptions(relTypeToken uint16, propertyKey string
 // HasTemporalIndex reports whether a temporal interval index exists on labelToken,
 // from the store-level label list (membership is tracked once, store-wide).
 func (ts *Store) HasTemporalIndex(labelToken uint16) (bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.home().HasTemporalIndex(labelToken)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return false, err
 	}
@@ -112,9 +97,6 @@ func (ts *Store) HasTemporalIndex(labelToken uint16) (bool, error) {
 // VectorIndexInfo returns the declared configuration of the vector index on
 // (labelToken, propertyKey); vector indexes are store-level on tiered.
 func (ts *Store) VectorIndexInfo(labelToken uint16, propertyKey string) (storecontract.VectorIndexInfo, bool, error) {
-	if ts != nil && ts.streams != nil {
-		return ts.home().VectorIndexInfo(labelToken, propertyKey)
-	}
 	if err := ts.checkOpen(); err != nil {
 		return storecontract.VectorIndexInfo{}, false, err
 	}
