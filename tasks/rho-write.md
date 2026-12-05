@@ -1057,7 +1057,8 @@ held 59 open badger stores against 4 and 1.4 to 1.8 times the settled heap).
 - A relationship's ID carries its part; the day entry of a node already names its shard
   (`store/tiered/tieredstore_adjacency_by_start.go`), so a node's read on a day opens only the parts that hold it.
 - One of each, shared by all parts: the reference part and the key index, the write-buffer allowance
-  (`store/write_buffers.go`), one pool of table builders, the caches, the registries, the lock tables, the tick.
+  (`store/write_buffers.go`), one pool of table builders, the caches, the registries, the lock tables, the key
+  index's flusher.
 - Lasting relationships (the consumer's seat firsts, sightings and pairs) stay in the reference part, so a reader
   of them reads one place.
 
@@ -1072,10 +1073,10 @@ held 59 open badger stores against 4 and 1.4 to 1.8 times the settled heap).
   lives in that node's part.
 - A day entry names the part above the day's start (`dayShardRef`); a hold of a cold day holds its parts.
 - Badger's table-builder pool is one per process (`third_party/ristretto/z/allocator.go`, `NewAllocatorPool`).
-- The parts of a day share its entity-cache budget (`CacheBudgetBytes` / Parts each). Its write buffer is the
-  consumer's to split: `WarmMemTableSize` / Parts keeps the day's buffer whatever its parts.
-- The write-buffer allowance, the reference part, the key index, the caches, the registries, the lock tables and
-  the flush tick were already one per store; a part adds none.
+- The parts of a day share its entity-cache budget (`CacheBudgetBytes` / Parts each) and its write buffer
+  (`WarmMemTableSize` / Parts each, RHO-1056).
+- The write-buffer allowance, the reference part, the key index, the caches, the registries and the lock tables
+  were already one per store; a part adds none.
 - The write streams are removed: the router, its doors and leg marks, `tiered.Config.Streams`, `store.WithStream`
   and `store.ErrStreamsRefused`; transactions and batches are no longer refused for them.
 
@@ -1095,6 +1096,49 @@ its time and the parts' rows wait behind it. Store heap at 16 writers 1.21 to 1.
 further parts' buffers and the shared builder pool's idle allocators (at most eight). The consumer's write rig on four cuts, RAM and
 real disk: at 8 writers at least 0.85 of the rate of 8 separate processes measured the same day; heap and RSS at
 16 writers at most 1.1 times those at 4.
+
+### RHO-1056 Each part of a day flushes on its own; the key index is written ahead
+
+- area: RHO
+- kind: feature
+- provides: PERF
+- state: built; on disk 16 writers slower, open
+- release: next
+- owner: the coordinating session
+- depends: RHO-1054
+- blocks: -
+- links: RHO-1052, RHO-1033
+
+#### Goal
+
+Sixteen writers on one store near the rate of separate processes with memory flat. RHO-1054 left one lockstep
+flush tick per store: writers waited 40 % of their time for room while the tick wrote the key index alone.
+
+#### Built
+
+- Every writable shard flushes on its own goroutine at its bound or every flush interval
+  (`badger.Config.FlushInBackground`, `store/badger/badgerstore_flush.go`); no writer flushes.
+- The key index has one flusher (`store/tiered/tieredstore_flushers.go`): it writes entries ahead at 4,096 pending,
+  and for the shards that wait, once, with one sync for all; a shard covered by the running round waits for it.
+  Registries and valid-time leases go with its rounds. Sync: once per its own round, not per part flush.
+- The key index's pending entries in 64 stripes by key or prefix (`store/tiered/owner_index.go`).
+- rho splits a day's `WarmMemTableSize` over its parts (`store/tiered/tieredstore_parts.go`, at least 1 MB each).
+- A write buffer is made at its last size, so it grows without rehashing.
+- Tried and dropped: a read-write lock on the ID sets (16 writers 14.8 s against 7.9 s).
+
+#### Test
+
+`TestParts_AKillLeavesNoRowWithoutItsKeyEntries` (16 writers, four parts, four kills: every edge found by valid
+start from its kept ends, every keyed node by its key). Shown red with the wait before rows removed (4 of 5 runs).
+`TestFlushInBackground_TheWriterNeverFlushes`.
+
+#### Result
+
+The consumer's write rig, four parts, 06:00 cut in RAM, seconds: 16 writers 10.39 before, 7.50 after; one writer
+26.14 and 26.50. Settled heap at 16 writers +395 MB before, +419 MB after. Midnight on disk: 16 writers 3.05 s
+before, 10.98 s after (one run, CPU 18 s: waiting, likely a key-index sync per part flush); digest equal. Open: the
+disk case, the ratio to separate processes, the sync counts, the restart digest. What bounds 16 writers in RAM: room
+waits (2.0 writers of 14), the ID sets (2.1), the part buffer lock (1.5).
 
 ### RHO-1055 An edge keeps no key that repeats a by-start key
 

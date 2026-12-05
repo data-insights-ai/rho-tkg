@@ -33,6 +33,12 @@ var ptDay = time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 // ptOpen opens a store of day shards on dir, new or again, with a day written in up to parts parts.
 func ptOpen(t *testing.T, dir string, parts int) (*graphpkg.Graph, *tiered.Store) {
 	t.Helper()
+	return ptOpenSized(t, dir, parts, 32<<20)
+}
+
+// ptOpenSized is ptOpen with the reference shard's write buffer of memTable bytes.
+func ptOpenSized(t *testing.T, dir string, parts int, memTable int64) (*graphpkg.Graph, *tiered.Store) {
+	t.Helper()
 	st, err := tiered.New(tiered.Config{
 		DataDir: dir, RefLabels: []string{"P", "H"},
 		ShardWindow: 24 * time.Hour, ShardWindowLocation: time.UTC,
@@ -42,7 +48,7 @@ func ptOpen(t *testing.T, dir string, parts int) (*graphpkg.Graph, *tiered.Store
 		AdjacencyIndexOnDisk: true, LabelIndexOnDisk: true, PropertyIndexOnDisk: true,
 		DisablePlannerStats: true, CacheBudgetBytes: 64 << 20, NoCompression: true,
 		BlockCacheSizeFor: func(tiered.BlockCacheOpen) int64 { return 0 },
-		MemTableSize:      32 << 20, WarmMemTableSize: 8 << 20, NumMemtables: 2, NumCompactors: 2, TableSizeMultiplier: 1,
+		MemTableSize:      memTable, WarmMemTableSize: 8 << 20, NumMemtables: 2, NumCompactors: 2, TableSizeMultiplier: 1,
 		Parts: parts,
 	})
 	if err != nil {

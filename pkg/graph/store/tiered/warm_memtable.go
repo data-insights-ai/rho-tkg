@@ -107,8 +107,8 @@ func (ts *Store) pendColdGrowLocked(es *EventShard) {
 // closes it and the open after (grow, EventShard.growNext) takes MemTableSize.
 // A read-only open allocates no memtable and keeps the hot size (see
 // validateWarmMemTableSize), so every WAL a smaller handle leaves fits the
-// read-only recovery probe.
-func (ts *Store) nonHotCfg(cfg BadgerStoreConfig, small bool) BadgerStoreConfig {
+// read-only recovery probe. A part of a day takes its share of the size (partBuffer).
+func (ts *Store) nonHotCfg(name string, cfg BadgerStoreConfig, small bool) BadgerStoreConfig {
 	switch {
 	case cfg.ReadOnly:
 	case ts.warmMemTableSize > 0:
@@ -116,7 +116,7 @@ func (ts *Store) nonHotCfg(cfg BadgerStoreConfig, small bool) BadgerStoreConfig 
 	case small && !ts.inMemory:
 		cfg.MemTableSize = min(hotMemTableSize(cfg.MemTableSize), coldMemTableSize)
 	}
-	return cfg
+	return ts.partBuffer(name, cfg)
 }
 
 // openNonHotBadgerStore is openBadgerStore for a shard made in a non-hot role
@@ -126,5 +126,5 @@ func (ts *Store) openNonHotBadgerStore(name string, cold bool) (*BadgerStore, er
 	if err := ts.requireVolume(name); err != nil {
 		return nil, err
 	}
-	return ts.newShardStore(ts.nonHotCfg(ts.badgerCfg(name, false), cold))
+	return ts.newShardStore(ts.nonHotCfg(name, ts.badgerCfg(name, false), cold))
 }

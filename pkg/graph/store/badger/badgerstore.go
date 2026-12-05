@@ -486,11 +486,10 @@ type Config struct {
 	// reference row is never durable ahead of the rows buffered before it. An
 	// error aborts the flush.
 	BeforeFlushRows func(durable bool) error
-	// FlushKick, when set, hands this store's flushes to its owner (the tiered store's one flush tick): the store
-	// runs no flush loop, and a writer whose buffer reached its bound calls FlushKick and waits only while the
-	// buffer is at its hard bound (pendingOverLocked), never for a flush of its own. FlushKick returns false while
-	// the owner's tick is not running (an open, a close); the writer then flushes as without it.
-	FlushKick func() bool
+	// FlushInBackground: the store's own flush goroutine writes the buffer when it reaches its bound and every
+	// FlushInterval; a writer never flushes and waits only while the buffer is at its hard bound
+	// (pendingOverLocked). Without a flush interval (SyncWrites) it has no effect.
+	FlushInBackground bool
 	// EncryptionKey enables AES encryption-at-rest (SSTables, value log, WAL, key
 	// registry). Length must be 0 (disabled), 16, 24 or 32, else New fails with
 	// ErrInvalidEncryptionKeyLength. Badger panics on Open without a BlockCacheSize, so
@@ -824,6 +823,7 @@ type Store struct {
 	// entries. Entity-index keys include their value and optional axis. Guarded by
 	// wbMu, swapped and dropped with the buffers they list.
 	pendingByPrefix  map[string][]string
+	prefixHint       int // pendingByPrefix's size at the last flush, the size a new one is made with; under wbMu
 	flushingByPrefix map[string][]string
 	// commitGen counts the commits that move buffered rows into Badger (flush,
 	// Clear). Two things are checked against it. A read snapshot re-pins its
@@ -1213,7 +1213,8 @@ type Store struct {
 	commitFloorDurable int64
 	onCommitFloor      func(types.Instant, bool) error
 	beforeFlushRows    func(bool) error
-	flushKick          func() bool           // Config.FlushKick
+	bgFlush            bool                  // Config.FlushInBackground with a flush loop
+	flushNow           chan struct{}         // wakes the flush loop for a full buffer (bgFlush)
 	drained            chan struct{}         // closed and replaced when a flush takes the buffer or fails; under wbMu
 	flushErr           atomic.Pointer[error] // the last flush's error, nil after a flush that succeeded
 	onCloseCaches      func(block, index CacheMetrics)
@@ -1484,7 +1485,8 @@ func open(cfg Config) (*Store, error) {
 		onChangeLogFlush:        cfg.OnChangeLogFlush,
 		onCommitFloor:           cfg.OnCommitFloor,
 		beforeFlushRows:         cfg.BeforeFlushRows,
-		flushKick:               cfg.FlushKick,
+		bgFlush:                 cfg.FlushInBackground && flushInt > 0 && !cfg.ReadOnly,
+		flushNow:                make(chan struct{}, 1),
 		drained:                 make(chan struct{}),
 		onCloseCaches:           cfg.OnCloseCaches,
 		onClose:                 cfg.OnClose,
@@ -1675,7 +1677,7 @@ func open(cfg Config) (*Store, error) {
 	}
 
 	// Start background goroutines (skip when read-only or no flush interval).
-	if flushInt > 0 && !cfg.ReadOnly && cfg.FlushKick == nil {
+	if flushInt > 0 && !cfg.ReadOnly {
 		go bs.flushLoop()
 	} else {
 		close(bs.flushDone)

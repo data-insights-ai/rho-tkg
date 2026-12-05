@@ -8,10 +8,10 @@ import (
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
-// TestFlushTick_LeaseInTheKeyIndexSurvivesReopen: a store with the key index keeps its valid-time leases there,
+// TestKeyIndex_LeaseSurvivesReopen: a store with the key index keeps its valid-time leases there,
 // written with the key index before any row; IDs minted after a restart from what the index holds (a crash) and
 // after a clean reopen are all distinct, and the reference shard holds no lease.
-func TestFlushTick_LeaseInTheKeyIndexSurvivesReopen(t *testing.T) {
+func TestKeyIndex_LeaseSurvivesReopen(t *testing.T) {
 	dir := t.TempDir()
 	clock := &tierClock{}
 	clock.set(julDay(25, 9))

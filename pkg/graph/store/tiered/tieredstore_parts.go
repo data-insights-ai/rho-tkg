@@ -16,8 +16,9 @@ import (
 // every door finds the shard of an ID from the ID alone: its window, then its part. A part is an event shard of its
 // own, with the window of the first part, made at its first write and kept in the catalog with its number; it is
 // warm (or cold, as its window), so the window's one hot shard stays the first part. The reference shard, the key
-// index, the registries, the caches' budget, the write-buffer allowance and the flush tick stay one for all parts. A
-// relationship whose start node is an event node lives with it, in the start node's part.
+// index and its flusher, the registries, the write-buffer allowance stay one for all parts; the parts of a window
+// share its caches' budget and its write buffer (partBuffer). A relationship whose start node is an event node lives
+// with it, in the start node's part.
 
 // writersPerPart is how many writers share a part.
 const writersPerPart = 4
@@ -216,6 +217,23 @@ func (ts *Store) makePartShardLocked(first *EventShard, p int) error {
 	}
 	return nil
 }
+
+// partBuffer gives a writable open of a part of a day its share of the day's write buffer: the memtable divided by
+// Parts, at least 1 MB, with a value threshold of at most 14 % of it (badger takes at most 15 %).
+func (ts *Store) partBuffer(name string, cfg BadgerStoreConfig) BadgerStoreConfig {
+	if ts.parts <= 1 || cfg.ReadOnly || blockCacheKind(name) != ShardEvent {
+		return cfg
+	}
+	size := max(hotMemTableSize(cfg.MemTableSize)/int64(ts.parts), minPartBuffer)
+	cfg.MemTableSize = size
+	if limit := size * 14 / 100; cfg.ValueThreshold == 0 || cfg.ValueThreshold > limit {
+		cfg.ValueThreshold = limit
+	}
+	return cfg
+}
+
+// minPartBuffer is the smallest memtable of a part (badger's floor with a value threshold).
+const minPartBuffer = 1 << 20
 
 // dayShardRef is how a day entry names es: its window's start in milliseconds, its part above them.
 func dayShardRef(es *EventShard) int64 {

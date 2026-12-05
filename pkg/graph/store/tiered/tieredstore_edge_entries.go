@@ -110,10 +110,11 @@ func (e *ownerEntries) putEnd(end edgeEnd) {
 // ends returns the pending edge entries under prefix in key order, the
 // newest of a key.
 func (p *ownerPending) ends(prefix []byte) []edgeEnd {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	st := p.stripe(string(prefix))
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	var out []edgeEnd
-	for _, e := range []*ownerEntries{&p.cur, p.batch} {
+	for _, e := range []*ownerEntries{&st.cur, st.batch} {
 		if e != nil {
 			out = append(out, e.ends[string(prefix)]...)
 		}
@@ -122,22 +123,24 @@ func (p *ownerPending) ends(prefix []byte) []edgeEnd {
 	return slices.CompactFunc(out, func(a, b edgeEnd) bool { return a.key == b.key })
 }
 
-// putNaming makes a naming pending: its entries and the mark on its day entry.
+// putNaming makes a naming pending: its entries, then the mark on its day entry, so a reader that finds the mark
+// finds the entries.
 func (p *ownerPending) putNaming(ends []edgeEnd, dayKey, mark []byte) {
-	p.mu.Lock()
+	added := 0
 	for _, end := range ends {
-		p.cur.putEnd(end)
+		st := p.stripe(string(end.key[:dayEntryPrefixLen]))
+		st.mu.Lock()
+		n := st.cur.n
+		st.cur.putEnd(end)
+		added += st.cur.n - n
+		st.mu.Unlock()
 	}
-	p.cur.putClaim(string(dayKey), mark)
-	p.mu.Unlock()
+	added += p.putClaimEntry(string(dayKey), mark)
+	p.putDone(added)
 }
 
 // size is the number of pending entries not yet in a batch.
-func (p *ownerPending) size() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.cur.n
-}
+func (p *ownerPending) size() int { return int(p.n.Load()) }
 
 // dayMark is the mark on a day entry.
 type dayMark struct {

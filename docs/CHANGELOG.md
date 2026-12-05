@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A day written in several parts (RHO-1054)** — `tiered.Config.Parts` and `store.WithWriter(ctx, w)`: writer w
   writes its new event rows into part (w / 4) mod Parts of the day, an event shard of its own named by the ID's node
-  field; the reference part, key index, allowance, caches, registries and tick stay one. Badger's builder pool is one
+  field; the reference part, key index, allowance, caches and registries stay one. Badger's builder pool is one
   per process. The write streams (`Config.Streams`, `store.WithStream`, `ErrStreamsRefused`) are removed.
 
 ### Changed
@@ -23,12 +23,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `RelPropertyIndexOptions` on a badger store read a table published at every declaration, so a get-or-create by
   key no longer waits behind the creates of the reference shard.
 
-- **No writer waits for the disk: one flush tick per tiered store (RHO-1052)** — every flush interval, or when a
-  shard's buffer reaches its bound, one tick takes every writable shard's snapshot, saves the registries a writer
-  changed, writes and syncs the key index once, then writes the shards' rows side by side and the reference
-  shard's last. A writer never flushes (`badger.Config.FlushKick`); it waits only when its buffer reaches three
-  quarters of a badger transaction. Valid-time leases are key-index entries written with the tick.
-  Sync calls on a consumer's rig stay flat from 1 to 16 writers and fall by a quarter.
+- **No writer waits for the disk; each part flushes on its own (RHO-1052, RHO-1056)** — every writable shard
+  flushes on its own goroutine when its buffer fills or every flush interval (`badger.Config.FlushInBackground`); a
+  writer waits only when its buffer reaches three quarters of a badger transaction. The key index has its own
+  flusher: it writes entries ahead of the rows and, for every shard that waits, writes and syncs once before their
+  rows, and a shard that waits while a round runs that took its entries waits for that round. Its pending entries
+  sit in 64 stripes. The parts of a day split its `WarmMemTableSize`; a write buffer is made at its last size.
+  Sixteen writers on a consumer's rig in RAM: 7.5 s against 10.4 s on one hour; on disk 3.6 times slower (open).
 - **One store takes several writers (RHO-1053, RHO-1048 steps 1 and 2)** — a create holds a badger store's index
   lock shared when it feeds no index kept in memory (labels, adjacency and property indexes on disk, no planner
   statistics, no sidecar built), beside a create gate the flush's snapshot and the open images take alone and a

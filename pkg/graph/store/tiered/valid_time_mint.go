@@ -266,8 +266,7 @@ func (ts *Store) saveVTLease(wsMs, lo, hi int64) error {
 	v = binary.BigEndian.AppendUint64(v, uint64(hi))                    // #nosec G115 -- counters are non-negative
 	ts.vtLeaseSaves.Add(1)
 	if idx := ts.leaseIndex(); idx != nil {
-		idx.pend.putClaim(vtLeaseIndexKey(wsMs), v) // written and synced before any row (syncOwnerIndexBeforeRows)
-		idx.leaseSync.Store(true)
+		idx.putLease(vtLeaseIndexKey(wsMs), v) // written and synced before any row (keysBeforeRows)
 		return nil
 	}
 	if err := ts.refShard.MetaSetDurable(vtLeaseKeyMs(wsMs), v); err != nil {
@@ -309,10 +308,10 @@ func vtLeaseIndexKey(wsMs int64) []byte {
 	return binary.BigEndian.AppendUint64([]byte{vtLeaseTag}, uint64(wsMs)) // #nosec G115 -- a window start's bits round-trip
 }
 
-// leaseIndex is the owner index when the flush tick keeps the leases there, nil otherwise: a store with the tick
-// writes a lease with the key index, synced before any row that carries an ID of it.
+// leaseIndex is the owner index when its flusher keeps the leases there, nil otherwise: a writable store writes a
+// lease with the key index, synced before any row that carries an ID of it.
 func (ts *Store) leaseIndex() *ownerIndex {
-	if !ts.tick.on {
+	if !ts.keys.on {
 		return nil
 	}
 	ts.ownerIdxMu.Lock()

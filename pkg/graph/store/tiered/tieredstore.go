@@ -566,7 +566,7 @@ type Store struct {
 	vectorIdxFile     string // path to vector_indexes.msgpack
 	dataDir           string
 	closing           atomic.Bool
-	tick              flushTick     // the store's one flush (tieredstore_tick.go)
+	keys              indexFlusher  // the key index's flusher (tieredstore_flushers.go)
 	ownerIdxMu        sync.Mutex    // guards ownerIdx
 	ownerIdx          *ownerIndex   // the owner index (owner_index.go); nil until it exists
 	ownerIdxSyncs     atomic.Int64  // owner-index syncs before rows (ShardAccessStats)
@@ -964,7 +964,7 @@ func New(cfg Config) (*Store, error) {
 		historyDeltaEncoding:  cfg.HistoryDeltaEncoding,
 		openImageInterval:     cfg.OpenImageInterval,
 		syncWrites:            cfg.SyncWrites,
-		tick:                  flushTick{on: !cfg.ReadOnly},
+		keys:                  newIndexFlusher(!cfg.ReadOnly),
 		closeCh:               make(chan struct{}),
 		hfIdxBuckets:          make(map[uint16]time.Duration),
 		vectorIndexes:         make(map[indexpkg.VectorIndexKey]*indexpkg.VectorIndex),
@@ -1435,7 +1435,7 @@ func New(cfg Config) (*Store, error) {
 		return ts, nil
 	}
 
-	ts.startTick()
+	ts.startFlushers()
 	// Before the first read: a marked cold shard a metered read would refuse
 	// is recovered and closed here (handle_sweep.go).
 	ts.settleMarkedAtOpen(recoverAtOpen)
@@ -1547,8 +1547,7 @@ func (ts *Store) SavePropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) e
 	if ts.refShard == nil {
 		return ErrStoreClosed
 	}
-	if ts.tick.running.Load() {
-		ts.tick.keysDirty.Store(true) // saved before the next write of rows
+	if ts.deferPropertyKeys() { // saved before the next write of rows
 		return nil
 	}
 	return ts.refShard.SavePropertyKeyRegistry(reg)
@@ -1705,7 +1704,7 @@ func (ts *Store) Close() error {
 	var closeErr error
 	ts.closeOnce.Do(func() {
 		ts.closing.Store(true) // a running move stops instead of holding Close
-		ts.stopTick()
+		ts.stopFlushers()
 		ts.lifecycleMu.Lock()
 		defer ts.lifecycleMu.Unlock()
 
@@ -2380,9 +2379,7 @@ func (ts *Store) badgerCfg(name string, readOnly bool) BadgerStoreConfig {
 		// group's hold (rotation, lazy open) starts held.
 		SharedFlushHold: &ts.flushHold,
 	}
-	if ts.tick.on && !cfg.ReadOnly {
-		cfg.FlushKick = ts.kickTick
-	}
+	cfg.FlushInBackground = ts.keys.on && !cfg.ReadOnly
 	if len(ts.propDiskLabels) > 0 || len(ts.currentOnlyLabels) > 0 || len(ts.validEndDefs) > 0 {
 		cfg.LabelNames = ts.labelNames.Load()
 		if cfg.LabelNames == nil {
@@ -2450,7 +2447,7 @@ func (ts *Store) badgerCfg(name string, readOnly bool) BadgerStoreConfig {
 	if name == string(ShardReference) {
 		cfg.BeforeFlushRows = ts.flushRowShardsBeforeReference
 	} else {
-		cfg.BeforeFlushRows = ts.syncOwnerIndexBeforeRows
+		cfg.BeforeFlushRows = ts.keysBeforeRows
 		cfg.OnClose = ts.rowWriterClosed
 	}
 	// Change-log: slave this shard's LSNs to the store-global allocator and, for
@@ -2500,7 +2497,7 @@ func (ts *Store) shardOpenCfg(name string, readOnly, cold, grow bool) BadgerStor
 	// A cold shard is often opened for one read: answer HasHistory by a per-ID
 	// key probe instead of a scan of its whole history keyspace.
 	cfg.HistoryPresenceProbeOnly = cold
-	return ts.nonHotCfg(cfg, cold && !grow)
+	return ts.nonHotCfg(name, cfg, cold && !grow)
 }
 
 // transientColdBlockCache is the most block cache a transient read-only cold

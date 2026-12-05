@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -54,11 +55,12 @@ type ownerIndex struct {
 	// them as one batch and syncs the index before its rows
 	// (syncOwnerIndexBeforeRows). syncMu orders that batch and sync with the
 	// dirty mark, so no flush skips a write or sync another one has not
-	// finished. Lock order: ownerIdxMu, mu, syncMu, pend.mu.
+	// finished. Lock order: ownerIdxMu, mu, syncMu, the pending stripes in order.
 	syncMu sync.Mutex
 	dirty  atomic.Bool
 	pend   ownerPending
-	// leaseSync is set by a valid-time lease put pending (saveVTLease): the next write of the pending entries syncs.
+	// leaseSync is set with a valid-time lease put pending (putLease) and taken with the batch that writes it: that
+	// batch's writer syncs, or sets it again.
 	leaseSync atomic.Bool
 	// view is the index's committed read transaction: a batch installs a new one before its entries leave pend, so
 	// a read that misses pend finds them here; nil while a direct write runs. Guarded by viewMu.
@@ -129,14 +131,72 @@ func (idx *ownerIndex) close() error {
 	return err
 }
 
-// ownerPending holds the index's entries not yet written: cur takes new
-// ones; batch is the set a batch is writing, nil between batches. An entry
-// leaves both only after its batch is written, so a reader that finds it in
-// neither finds it in the store.
+// ownerPending holds the index's entries not yet written, in stripes by key (a claim) or by prefix (a node's day
+// and edge entries), so writers on different keys take different locks. In a stripe cur takes new entries; batch
+// is the set a batch is writing, nil between batches. An entry leaves both only after its batch is written, so a
+// reader that finds it in neither finds it in the store. A batch takes every stripe's cur under all their locks.
 type ownerPending struct {
+	stripes [pendStripes]pendStripe
+	seed    maphash.Seed
+	puts    atomic.Uint64 // the puts so far, each counted after its entries; a batch writes every put counted when it takes cur
+	n       atomic.Int64  // the entries in cur over all stripes
+	ahead   chan struct{} // woken when cur holds keyAheadEntries (the index's flusher writes them ahead)
+}
+
+// pendStripes is the stripes of the pending entries.
+const pendStripes = 64
+
+type pendStripe struct {
 	mu    sync.Mutex // a plain lock: under writers a read-write lock was measured slower
 	cur   ownerEntries
 	batch *ownerEntries
+	_     [64]byte // a stripe per cache line
+}
+
+func newOwnerPending() ownerPending { return ownerPending{seed: maphash.MakeSeed()} }
+
+// stripe is the stripe of a claim's key or an entry's prefix.
+func (p *ownerPending) stripe(k string) *pendStripe {
+	return &p.stripes[maphash.String(p.seed, k)%pendStripes]
+}
+
+// putDone counts a put whose entries are in cur and wakes the index's flusher once cur holds enough entries.
+func (p *ownerPending) putDone(added int) {
+	n := p.n.Add(int64(added))
+	p.puts.Add(1)
+	if p.ahead != nil && n >= keyAheadEntries {
+		select {
+		case p.ahead <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// count is the puts so far.
+func (p *ownerPending) count() uint64 { return p.puts.Load() }
+
+// lockAll locks every stripe, in order; unlockAll releases them.
+func (p *ownerPending) lockAll() {
+	for i := range p.stripes {
+		p.stripes[i].mu.Lock()
+	}
+}
+
+func (p *ownerPending) unlockAll() {
+	for i := range p.stripes {
+		p.stripes[i].mu.Unlock()
+	}
+}
+
+// putClaimEntry puts a claim into its stripe's cur and returns the entries it added.
+func (p *ownerPending) putClaimEntry(k string, v []byte) int {
+	st := p.stripe(k)
+	st.mu.Lock()
+	n := st.cur.n
+	st.cur.putClaim(k, v)
+	n = st.cur.n - n
+	st.mu.Unlock()
+	return n
 }
 
 // ownerEntries is a set of index entries: claims by key, and day entries by
@@ -197,33 +257,37 @@ func (e *ownerEntries) mergeOlder(older *ownerEntries) {
 
 // putClaim makes the claim k -> v pending.
 func (p *ownerPending) putClaim(k []byte, v []byte) {
-	p.mu.Lock()
-	p.cur.putClaim(string(k), v)
-	p.mu.Unlock()
+	p.putDone(p.putClaimEntry(string(k), v))
 }
 
-// putDays makes the type keys typeKeys and the day entries keys pending in
-// one hold, the type keys first, so no batch takes a day entry without them.
+// putDays makes the type keys typeKeys and the day entries keys pending, the
+// type keys first, so no batch takes a day entry without them.
 func (p *ownerPending) putDays(typeKeys, keys [][]byte) {
-	p.mu.Lock()
+	added := 0
 	for _, k := range typeKeys {
-		p.cur.putClaim(string(k), nil)
+		added += p.putClaimEntry(string(k), nil)
 	}
 	for _, k := range keys {
-		p.cur.putDay(k)
+		st := p.stripe(string(k[:dayEntryPrefixLen]))
+		st.mu.Lock()
+		n := st.cur.n
+		st.cur.putDay(k)
+		added += st.cur.n - n
+		st.mu.Unlock()
 	}
-	p.mu.Unlock()
+	p.putDone(added)
 }
 
 // claim returns the pending claim of k, the newest first.
 func (p *ownerPending) claim(k []byte) ([]byte, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if v, ok := p.cur.claims[string(k)]; ok {
+	st := p.stripe(string(k))
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if v, ok := st.cur.claims[string(k)]; ok {
 		return v, true
 	}
-	if p.batch != nil {
-		v, ok := p.batch.claims[string(k)]
+	if st.batch != nil {
+		v, ok := st.batch.claims[string(k)]
 		return v, ok
 	}
 	return nil, false
@@ -232,10 +296,11 @@ func (p *ownerPending) claim(k []byte) ([]byte, bool) {
 // dayKeys returns the pending day entries under prefix as whole keys, in key
 // order.
 func (p *ownerPending) dayKeys(prefix []byte) [][]byte {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	st := p.stripe(string(prefix))
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	var out [][]byte
-	for _, e := range []*ownerEntries{&p.cur, p.batch} {
+	for _, e := range []*ownerEntries{&st.cur, st.batch} {
 		if e == nil {
 			continue
 		}
@@ -248,34 +313,81 @@ func (p *ownerPending) dayKeys(prefix []byte) [][]byte {
 }
 
 // writePendingLocked writes the pending entries as one write batch and marks
-// the index dirty; on a failure they stay pending. Caller holds idx.syncMu.
+// the index dirty; on a failure they stay pending. A lease it writes stays to
+// be synced (leaseSync). Caller holds idx.syncMu.
 func (ts *Store) writePendingLocked(idx *ownerIndex) error {
-	p := &idx.pend
-	p.mu.Lock()
-	if p.cur.n == 0 {
-		p.mu.Unlock()
-		return nil
+	_, lease, err := ts.writePendingCounted(idx, nil)
+	if lease {
+		idx.leaseSync.Store(true)
 	}
-	batch := p.cur
-	p.cur = ownerEntries{}
-	p.batch = &batch
-	p.mu.Unlock()
-	err := idx.writeEntries(&batch)
+	return err
+}
+
+// writePendingCounted is writePendingLocked and returns the puts it covers (every put counted up to it is written)
+// and whether a valid-time lease written now or before waits for a sync, which the caller then owes; took, when
+// set, learns both once the entries are taken. Caller holds idx.syncMu.
+func (ts *Store) writePendingCounted(idx *ownerIndex, took func(puts uint64, lease bool)) (uint64, bool, error) {
+	p := &idx.pend
+	p.lockAll()
+	puts, lease := p.puts.Load(), idx.leaseSync.Swap(false)
+	if p.n.Load() == 0 {
+		p.unlockAll()
+		if took != nil {
+			took(puts, lease)
+		}
+		return puts, lease, nil
+	}
+	var batches [pendStripes]ownerEntries
+	taken := 0
+	for i := range p.stripes {
+		st := &p.stripes[i]
+		batches[i] = st.cur
+		st.cur = ownerEntries{}
+		st.batch = &batches[i]
+		taken += batches[i].n
+	}
+	p.n.Add(-int64(taken))
+	p.unlockAll()
+	if took != nil {
+		took(puts, lease)
+	}
+	err := idx.writeEntries(batches[:])
 	if err == nil {
 		idx.renew() // before the entries leave pend
 	}
-	p.mu.Lock()
-	p.batch = nil
-	if err != nil {
-		p.cur.mergeOlder(&batch)
+	for i := range p.stripes {
+		st := &p.stripes[i]
+		st.mu.Lock()
+		st.batch = nil
+		if err != nil {
+			n := st.cur.n
+			st.cur.mergeOlder(&batches[i])
+			p.n.Add(int64(st.cur.n - n))
+		}
+		st.mu.Unlock()
 	}
-	p.mu.Unlock()
 	if err != nil {
-		return fmt.Errorf("graph: write the global index: %w", err)
+		if lease {
+			idx.leaseSync.Store(true)
+		}
+		return 0, false, fmt.Errorf("graph: write the global index: %w", err)
 	}
 	idx.dirty.Store(true)
 	ts.ownerIdxBatches.Add(1)
-	return nil
+	return puts, lease, nil
+}
+
+// putLease makes a valid-time lease pending, to be synced with the batch that writes it.
+func (idx *ownerIndex) putLease(k, v []byte) {
+	p := &idx.pend
+	st := p.stripe(string(k))
+	st.mu.Lock()
+	n := st.cur.n
+	st.cur.putClaim(string(k), v)
+	idx.leaseSync.Store(true)
+	n = st.cur.n - n
+	st.mu.Unlock()
+	p.putDone(n)
 }
 
 // writePending is writePendingLocked under idx.syncMu.
@@ -285,26 +397,30 @@ func (ts *Store) writePending(idx *ownerIndex) error {
 	return ts.writePendingLocked(idx)
 }
 
-// writeEntries writes e to the index's store in one write batch.
-func (idx *ownerIndex) writeEntries(e *ownerEntries) error {
+// writeEntries writes the sets es to the index's store in one write batch.
+func (idx *ownerIndex) writeEntries(es []ownerEntries) error {
 	wb := idx.db.NewWriteBatch()
 	defer wb.Cancel()
-	for k, v := range e.claims { // the type keys before the day entries
-		if err := wb.Set([]byte(k), v); err != nil {
-			return err
-		}
-	}
-	for p, list := range e.days {
-		for _, sfx := range list {
-			if err := wb.Set(append([]byte(p), sfx[:]...), nil); err != nil {
+	for _, e := range es {
+		for k, v := range e.claims { // the type keys before the day entries
+			if err := wb.Set([]byte(k), v); err != nil {
 				return err
 			}
 		}
 	}
-	for _, list := range e.ends {
-		for _, end := range list {
-			if err := wb.Set(end.key[:], end.value[:]); err != nil {
-				return err
+	for _, e := range es {
+		for p, list := range e.days {
+			for _, sfx := range list {
+				if err := wb.Set(append([]byte(p), sfx[:]...), nil); err != nil {
+					return err
+				}
+			}
+		}
+		for _, list := range e.ends {
+			for _, end := range list {
+				if err := wb.Set(end.key[:], end.value[:]); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -358,7 +474,8 @@ func (ts *Store) openOwnerIndex(create bool) (*ownerIndex, error) {
 	if err != nil {
 		return nil, fmt.Errorf("graph: open owner index: %w", err)
 	}
-	idx := &ownerIndex{db: db, give: give, declared: make(map[ownerDecl]struct{}), ready: make(map[ownerDecl]struct{})}
+	idx := &ownerIndex{db: db, give: give, declared: make(map[ownerDecl]struct{}), ready: make(map[ownerDecl]struct{}), pend: newOwnerPending()}
+	idx.pend.ahead = ts.keys.ahead
 	err = db.View(func(txn *badgerv4.Txn) error {
 		for tag, into := range map[byte]map[ownerDecl]struct{}{'D': idx.declared, 'R': idx.ready} {
 			opts := badgerv4.DefaultIteratorOptions
