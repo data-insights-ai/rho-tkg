@@ -1100,7 +1100,7 @@ for room, 29 % at the buffer lock. RHO-1054 splits the day.
 - area: RHO
 - kind: feature
 - provides: PERF, MEM
-- state: designed
+- state: built
 - release: next
 - owner: the coordinating session
 - depends: RHO-1053
@@ -1125,9 +1125,25 @@ held 59 open badger stores against 4 and 1.4 to 1.8 times the settled heap).
 - Lasting relationships (the consumer's seat firsts, sightings and pairs) stay in the reference part, so a reader
   of them reads one place.
 
+#### Built
+
+- `Config.Parts` (needs `MintAtValidFrom`, at most 24) and `store.WithWriter`; writer w writes into part
+  (w / 4) mod Parts (`store/tiered/tieredstore_parts.go`). The core mints a named writer's event IDs through
+  `generatedcreate.PartMintCapability`; the part is the ID's node field (31 − part).
+- A part is an event shard of its own, named `<day>.pNN`, with its day's window, made at its first write, kept in
+  the catalog with its number (`ShardEntry.Part`), warm or cold as its day; the day's first part stays the one hot
+  shard. Every door finds an ID's shard from the ID: its day, then its part. A relationship with an event start node
+  lives in that node's part.
+- A day entry names the part above the day's start (`dayShardRef`); a hold of a cold day holds its parts.
+- Badger's table-builder pool is one per process (`third_party/ristretto/z/allocator.go`, `NewAllocatorPool`).
+- The write-buffer allowance, the reference part, the key index, the caches, the registries, the lock tables and
+  the flush tick were already one per store; a part adds none.
+
 #### Test
 
-A probe of K parts on made-up data: settled heap flat over the parts. The consumer's write rig on four cuts, RAM and
+`TestParts_WritersLeaveTheGraphOfOnePart` (twelve writers, three parts against one, and again after a reopen:
+every node once, every edge at both its ends in the order of its valid start). Shown red with a day entry that does
+not name the part. A probe of K parts on made-up data: settled heap flat over the parts. The consumer's write rig on four cuts, RAM and
 real disk: at 8 writers at least 0.85 of the rate of 8 separate processes measured the same day; heap and RSS at
 16 writers at most 1.1 times those at 4.
 

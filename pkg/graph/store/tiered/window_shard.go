@@ -22,6 +22,14 @@ import (
 // path of every create; the look under ts.mu makes one shard when creates of
 // one new window race.
 func (ts *Store) ensureWindowShard(raw snowflake.ID) error {
+	if err := ts.ensureWindowFirstShard(raw); err != nil {
+		return err
+	}
+	return ts.ensurePartShard(raw)
+}
+
+// ensureWindowFirstShard is ensureWindowShard for the first part of raw's window.
+func (ts *Store) ensureWindowFirstShard(raw snowflake.ID) error {
 	created := snowflakepkg.Layout.CreatedAt(raw)
 	ts.mu.RLock()
 	covered := shardWindowFor(ts.shardIndex, created) != nil

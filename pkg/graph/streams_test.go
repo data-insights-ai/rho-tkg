@@ -223,6 +223,8 @@ func init() {
 		SetPropertyKeyRegistry SetValidAxis HoldMutationFlushes ReleaseMutationFlushes RecoverBackgroundError Clear Close`)
 	// Transactions: the graph's Tx and Batch refuse first; the store's stamps panic with the refusal.
 	add(refused, `WriteStamp ScopeCreatedSince`)
+	add(refused, `MintNodeIDForWriter MintRelIDForWriter`) // parts of a day and write streams do not mix
+	add(noop, `Parts`)
 	// The change log.
 	add(refused, `ChangeFeed ChangeLogFloor DropChangesThrough ForEachChange LastCommittedLSN MintedLSN RecoverChangeLog
 		BeginLogScope CommitLogScope DiscardLogScope`)

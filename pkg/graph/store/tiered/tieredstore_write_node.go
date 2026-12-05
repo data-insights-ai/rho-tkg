@@ -48,9 +48,7 @@ func (ts *Store) nodeIDExistsForCreate(n *types.Node) (bool, error) {
 		return false, nil
 	}
 	if !ts.idOutsideHotShardWindow(raw) {
-		ts.mu.RLock()
-		hotES := ts.hotShard
-		ts.mu.RUnlock()
+		hotES := ts.timestampToEventShardEntry(raw) // the hot window's shard, or its part
 		hot, err := hotES.checkoutStore(ts)
 		if err != nil {
 			return false, err

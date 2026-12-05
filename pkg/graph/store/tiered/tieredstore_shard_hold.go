@@ -160,11 +160,13 @@ func (ts *Store) HoldShardsAt(instants []types.Instant, opens *storecontract.Rea
 	ts.mu.RLock()
 	for _, at := range instants {
 		t := time.UnixMilli(int64(at))
-		if es := shardWindowFor(ts.shardIndex, t); es != nil {
-			if es.currentTier() == TierCold && !slices.Contains(shards, es) {
-				shards = append(shards, es)
-				if !opens.HoldsShard(es) {
-					fresh++
+		if first := shardWindowFor(ts.shardIndex, t); first != nil {
+			for _, es := range append([]*EventShard{first}, first.parts...) { // the window and its parts
+				if es != nil && es.currentTier() == TierCold && !slices.Contains(shards, es) {
+					shards = append(shards, es)
+					if !opens.HoldsShard(es) {
+						fresh++
+					}
 				}
 			}
 			continue

@@ -305,13 +305,28 @@ type AllocatorPool struct {
 	closer  *Closer
 }
 
+// processPool is the one pool every NewAllocatorPool of the process shares, so each open store keeps no idle
+// builders of its own; refs counts the pools not yet released.
+var processPool struct {
+	mu   sync.Mutex
+	pool *AllocatorPool
+	refs int
+}
+
+// NewAllocatorPool returns the process's one pool, made with sz kept allocators by its first caller.
 func NewAllocatorPool(sz int) *AllocatorPool {
-	a := &AllocatorPool{
-		allocCh: make(chan *Allocator, sz),
-		closer:  NewCloser(1),
+	processPool.mu.Lock()
+	defer processPool.mu.Unlock()
+	if processPool.pool == nil {
+		a := &AllocatorPool{
+			allocCh: make(chan *Allocator, sz),
+			closer:  NewCloser(1),
+		}
+		go a.freeupAllocators()
+		processPool.pool = a
 	}
-	go a.freeupAllocators()
-	return a
+	processPool.refs++
+	return processPool.pool
 }
 
 func (p *AllocatorPool) Get(sz int, tag string) *Allocator {
@@ -350,10 +365,20 @@ func (p *AllocatorPool) Return(a *Allocator) {
 	}
 }
 
+// Release gives back one NewAllocatorPool; the last one frees the pool's allocators.
 func (p *AllocatorPool) Release() {
 	if p == nil {
 		return
 	}
+	processPool.mu.Lock()
+	defer processPool.mu.Unlock()
+	if p != processPool.pool {
+		return
+	}
+	if processPool.refs--; processPool.refs > 0 {
+		return
+	}
+	processPool.pool = nil
 	p.closer.SignalAndWait()
 }
 

@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   writable open takes the most its memtables hold before badger allocates them and is refused with
   `store.ErrWriteBufferAllowance` when they do not fit. A memtable may be as small as 1 MB with a `ValueThreshold`.
 
+- **A day written in several parts (RHO-1054)** — `tiered.Config.Parts` and `store.WithWriter(ctx, w)`: writer w
+  writes its new event rows into part (w / 4) mod Parts of the day, an event shard of its own named by the ID's node
+  field; the reference part, key index, allowance, caches, registries and tick stay one. Badger's builder pool is one per process.
+
 ### Changed
 
 - **A read of an index's options takes no index lock (RHO-1051)** — `PropertyIndexOptions` and

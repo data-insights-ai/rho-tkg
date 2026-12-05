@@ -400,6 +400,10 @@ Wire format and backup naming: [persistence.md](persistence.md).
 - Opens fail closed: `ErrCatalogConflict`, `ErrCatalogCorrupt`. A mid-sequence batch failure is a typed `*sharded.PartialBatchError{Op, CommittedShards, FailedShard, Err}`; `VerifyConsistency() (Report, error)` finds dangling references without repairing.
 - Declined (`ErrCapabilityNotSupported`): transaction-time query, history rollback trim, label/type tx membership, depth-iteration accelerators, history compaction.
 
+### Parts of a day (`tiered.Config.Parts`)
+
+`tiered.Config.Parts` = N (2 to 24, with `MintAtValidFrom`) lets several writers write one day side by side: `store.WithWriter(ctx, w)` names the writer of the creates made with `ctx` (none named: writer 0), and writer w writes its new event rows into part (w / 4) mod N of the day. A part is an event shard of its own (`<day>.pNN` under `events/`), made at its first write and kept in the catalog; the part is carried in the new ID's node field (`31 - part`), so every later read and write finds the entity from its ID alone. A relationship with an event start node lives in that node's part. The reference shard, the key index, the write-buffer allowance, the caches, the registries and the flush tick stay one for all parts; reads and answers are those of one part.
+
 ### Write streams (`tiered.Config.Streams`)
 
 `tiered.Config.Streams` = N (2 to 24) opens one graph that N writers write side by side: N stores below a router that holds no shard of its own, in `stream-00` … below `DataDir`. `store.WithStream(ctx, i)` names the stream of the creates made with `ctx` (no stream named: stream 0); the stream is carried in the new ID's node field (`31 - i`), so every later read and write finds the entity from its ID alone. A relationship lives in the stream that wrote it, whatever streams its ends live in; a unique value's claim lives in the stream its hash picks, so a key created in two streams exists once. More writers than streams share streams.

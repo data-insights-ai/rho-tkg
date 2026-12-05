@@ -49,14 +49,16 @@ type ShardEntry struct {
 	Path string    `json:"path"`
 	// Volume is where the shard's directory lives (ADR-0012): "" = hot
 	// (DataDir), VolumeWarm or VolumeCold, resolved through the config.
-	Volume      string    `json:"volume,omitempty"`
-	TimeStart   time.Time `json:"time_start,omitempty"`
-	TimeEnd     time.Time `json:"time_end,omitempty"`
-	Labels      []string  `json:"labels"`
-	RelTypes    []string  `json:"rel_types"`
-	ApproxNodes int       `json:"approx_nodes"`
-	ApproxRels  int       `json:"approx_rels"`
-	Verified    bool      `json:"verified"`
+	Volume    string    `json:"volume,omitempty"`
+	TimeStart time.Time `json:"time_start,omitempty"`
+	TimeEnd   time.Time `json:"time_end,omitempty"`
+	// Part is the shard's part of its window (Config.Parts); 0 the window's first, which the others hang on.
+	Part        int      `json:"part,omitempty"`
+	Labels      []string `json:"labels"`
+	RelTypes    []string `json:"rel_types"`
+	ApproxNodes int      `json:"approx_nodes"`
+	ApproxRels  int      `json:"approx_rels"`
+	Verified    bool     `json:"verified"`
 
 	// CountsSealed marks ApproxNodes/ApproxRels and the two maps below as
 	// EXACT and FINAL for a shard that can no longer change: a closed shard

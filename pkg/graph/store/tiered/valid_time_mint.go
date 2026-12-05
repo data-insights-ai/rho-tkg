@@ -76,8 +76,8 @@ func vtInIDRange(t time.Time) bool {
 	return !t.Before(idlayout.Epoch) && t.Sub(idlayout.Epoch).Microseconds() <= vtMaxMicros
 }
 
-func (ts *Store) vtID(c int64) int64 {
-	field := int64(vtField)
+func (ts *Store) vtID(c int64, part int) int64 {
+	field := partField(part)
 	if ts.stream.field != 0 {
 		field = ts.stream.field
 	}
@@ -105,7 +105,7 @@ func (ts *Store) MintNodeIDAt(primaryLabel uint16, at types.Instant, set bool) (
 	if !ts.calendar || ts.ontology.ClassifyByToken(primaryLabel) == ClassReference {
 		return 0, false, nil
 	}
-	id, err := ts.mintAt(ts.validInstant(at, set), nil)
+	id, err := ts.mintAt(ts.validInstant(at, set), nil, 0)
 	return types.NodeID(id), err == nil, err
 }
 
@@ -127,7 +127,7 @@ func (ts *Store) MintRelIDAt(start types.NodeID, at types.Instant, set bool) (ty
 	}
 	raw := start.SnowflakeID()
 	archive := ts.refArchive.Load()
-	return ts.mintRelID(start, ts.refShard.HasNodeID(raw) || (archive != nil && archive.HasNodeID(raw)), at, set)
+	return ts.mintRelID(start, ts.refShard.HasNodeID(raw) || (archive != nil && archive.HasNodeID(raw)), at, set, 0)
 }
 
 // MintRelIDAtEnds is MintRelIDAt using what ReadRelEnds read of the start node.
@@ -144,22 +144,22 @@ func (ts *Store) MintRelIDAtEnds(ends generatedcreate.RelEnds, at types.Instant,
 	if !ts.calendar {
 		return 0, false, nil
 	}
-	return ts.mintRelID(ends.Start, true, at, set)
+	return ts.mintRelID(ends.Start, true, at, set, 0)
 }
 
-// mintRelID mints a relationship's ID: at its valid time when the start node
-// is a reference or archived one (startRef), else inside the start node's window.
-func (ts *Store) mintRelID(start types.NodeID, startRef bool, at types.Instant, set bool) (types.RelID, bool, error) {
+// mintRelID mints a relationship's ID: at its valid time in part when the start node is a reference or archived
+// one (startRef), else inside the start node's window and part, where it lives with the start node.
+func (ts *Store) mintRelID(start types.NodeID, startRef bool, at types.Instant, set bool, part int) (types.RelID, bool, error) {
 	t := ts.validInstant(at, set)
 	if startRef {
 		if !vtInIDRange(t) {
 			t = ts.clock().In(ts.shardLoc)
 		}
-		id, err := ts.mintAt(t, nil)
+		id, err := ts.mintAt(t, nil, part)
 		return types.RelID(id), err == nil, err
 	}
 	home := time.UnixMilli(int64(start.MintInstant())).In(ts.shardLoc)
-	id, err := ts.mintAt(t, &home)
+	id, err := ts.mintAt(t, &home, ts.partOfID(start.SnowflakeID()))
 	return types.RelID(id), err == nil, err
 }
 
@@ -172,8 +172,8 @@ func (ts *Store) validInstant(at types.Instant, set bool) time.Time {
 }
 
 // mintAt mints at t in t's window, or in home's window (t clamped into it)
-// when home is set.
-func (ts *Store) mintAt(t time.Time, home *time.Time) (int64, error) {
+// when home is set, in the window's part.
+func (ts *Store) mintAt(t time.Time, home *time.Time, part int) (int64, error) {
 	anchor := t
 	if home != nil {
 		anchor = *home
@@ -224,7 +224,7 @@ func (ts *Store) mintAt(t time.Time, home *time.Time) (int64, error) {
 		w.lo, w.hi, w.used = c, c, true
 	}
 	w.lo, w.hi = min(w.lo, c), max(w.hi, c)
-	return ts.vtID(c), nil
+	return ts.vtID(c, part), nil
 }
 
 // vtWindowFor returns the cursors of the window [ws, we), made on first use.
@@ -315,7 +315,7 @@ func (ts *Store) saveExactVTLeases() error {
 }
 
 // vtID is the ID of counter c on the store's own field.
-func vtID(c int64) int64 { return (&Store{}).vtID(c) }
+func vtID(c int64) int64 { return (&Store{}).vtID(c, 0) }
 
 // vtLeaseTag keys a window's lease in the owner index: 'L' and the window start in ms, big-endian.
 const vtLeaseTag = 'L'

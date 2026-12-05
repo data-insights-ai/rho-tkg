@@ -36,6 +36,10 @@ type Config struct {
 	// under DataDir/stream-NN; 0 or 1: none (tieredstore_streams.go).
 	Streams int
 	stream  streamSpec
+	// Parts is the most parts a window's rows are written in (tieredstore_parts.go): a writer named by
+	// store.WithWriter writes its new rows into a part of its own, one part per writersPerPart writers. 0 or 1:
+	// one part. It needs MintAtValidFrom.
+	Parts int
 	// InMemory creates in-memory shards (testing only).
 	InMemory bool
 	// ReadOnly opens an existing on-disk store without writing a file: every
@@ -383,6 +387,9 @@ type Config struct {
 // EventShard wraps a BadgerStore with metadata for an event shard.
 type EventShard struct {
 	name      string
+	part      int                         // the shard's part of its window (Config.Parts); 0: the window's first
+	owner     *EventShard                 // ts.mu: the window's first part, for a part > 0
+	parts     []*EventShard               // ts.mu: on the first part, the window's parts by number (nil where none is made)
 	store     *BadgerStore                // nil when cold + closed (lazy-open)
 	openStore atomic.Pointer[BadgerStore] // store as of the last noteHandle, read without shardMu (MemoryStats)
 	tier      ShardTier
@@ -595,6 +602,7 @@ type Store struct {
 	shardLoc         *time.Location      // Config.ShardWindowLocation, time.Local when nil
 	clock            func() time.Time    // Config.Clock, time.Now when nil (ADR-0013)
 	calendar         bool                // Config.MintAtValidFrom: calendar windows, rotation by the clock
+	parts            int                 // Config.Parts, at least 1
 	refTypes         map[string]struct{} // Config.RefTypes; read-only after New
 	coldDayRefTypes  map[string]struct{} // Config.ColdDayRefTypes; read-only after New
 	vtMu             sync.Mutex          // guards vtWindows
@@ -802,6 +810,7 @@ func (ts *Store) openWarmShards(cfg Config, entries []ShardEntry, warmIdx []int,
 				}
 				es := &EventShard{
 					name:      entry.Name,
+					part:      entry.Part,
 					store:     warmStore,
 					tier:      TierWarm,
 					timeStart: entry.TimeStart,
@@ -828,6 +837,9 @@ func (ts *Store) openWarmShards(cfg Config, entries []ShardEntry, warmIdx []int,
 func New(cfg Config) (*Store, error) {
 	if cfg.Streams > 1 {
 		return newStreams(cfg)
+	}
+	if err := checkParts(cfg); err != nil {
+		return nil, err
 	}
 	openStart := time.Now()
 	if !cfg.InMemory && cfg.DataDir == "" {
@@ -922,6 +934,7 @@ func New(cfg Config) (*Store, error) {
 		clock:                 clock,
 		readOnly:              cfg.ReadOnly,
 		calendar:              cfg.MintAtValidFrom,
+		parts:                 max(cfg.Parts, 1),
 		nameSession:           newNameSession(),
 		refTypes:              refTypes,
 		coldDayRefTypes:       coldDayRefTypes,
@@ -1279,6 +1292,7 @@ func New(cfg Config) (*Store, error) {
 			// Cold shards are NOT opened on startup — lazy-open on first access.
 			coldES := &EventShard{
 				name:      entry.Name,
+				part:      entry.Part,
 				store:     nil, // lazy-open
 				tier:      TierCold,
 				timeStart: entry.TimeStart,

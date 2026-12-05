@@ -260,7 +260,7 @@ func (ts *Store) writeDayEntries(r *types.Relationship, es *EventShard, holder *
 		return nil
 	}
 	day := ts.dayOf(ts.validAxis.Get().RelStart(r))
-	shard := es.timeStart.UnixMilli()
+	shard := dayShardRef(es)
 	var keys [][]byte
 	for _, leg := range [2]struct {
 		incoming bool
@@ -678,14 +678,15 @@ func (d *byStartDays) read(rd *byStartRead) error {
 	return nil
 }
 
-// eventShardOfWindow returns the event shard whose window starts at ms, nil
-// when the catalog has none.
-func (ts *Store) eventShardOfWindow(ms int64) *EventShard {
+// eventShardOfWindow returns the event shard a day entry's shard names
+// (dayShardRef): its window's part, nil when the catalog has none.
+func (ts *Store) eventShardOfWindow(ref int64) *EventShard {
+	ms, part := splitDayShardRef(ref)
 	ts.mu.RLock()
 	defer ts.mu.RUnlock()
 	es := shardWindowFor(ts.shardIndex, time.UnixMilli(ms))
 	if es == nil || es.timeStart.UnixMilli() != ms {
 		return nil
 	}
-	return es
+	return partOfShardLocked(es, part)
 }

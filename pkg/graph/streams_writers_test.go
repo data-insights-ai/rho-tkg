@@ -139,7 +139,7 @@ func swRead(t *testing.T, g *graphpkg.Graph) []string {
 	ctx := context.Background()
 	keys := map[types.NodeID]string{}
 	var out []string
-	for _, label := range []string{"P", "H"} {
+	for _, label := range []string{"P", "H", "V"} { // V: the event nodes of ptWrite
 		nodes, err := g.Nodes().ByLabel(label, storepkg.QueryOpts{})
 		if err != nil {
 			t.Fatal(err)

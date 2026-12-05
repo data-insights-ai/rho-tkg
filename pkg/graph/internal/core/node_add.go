@@ -173,7 +173,7 @@ func (c *Core) addNodeInternal(ctx context.Context, labels []string, props map[s
 		}
 	}()
 
-	id, err := c.mintNodeIDAtStream(storepkg.StreamOf(ctx), 0, primaryToken, validFrom)
+	id, err := c.mintNodeIDAtStream(storepkg.StreamOf(ctx), storepkg.WriterOf(ctx), 0, primaryToken, validFrom)
 	if err != nil {
 		return nil, finishLabels(err)
 	}

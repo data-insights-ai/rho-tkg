@@ -216,7 +216,7 @@ func (ts *Store) MintNodeIDAtStream(stream int, primaryLabel uint16, at types.In
 		return 0, false, err
 	}
 	if st.ontology.ClassifyByToken(primaryLabel) == ClassReference {
-		id, err := st.mintAt(st.clock().In(st.shardLoc), nil)
+		id, err := st.mintAt(st.clock().In(st.shardLoc), nil, 0)
 		return types.NodeID(id), err == nil, err
 	}
 	return st.MintNodeIDAt(primaryLabel, at, set)
@@ -235,7 +235,7 @@ func (ts *Store) MintRelIDAtStream(stream int, start types.NodeID, at types.Inst
 	owner := ts.streamOfNode(start)
 	raw := start.SnowflakeID()
 	archive := owner.refArchive.Load()
-	return st.mintRelID(start, owner.refShard.HasNodeID(raw) || (archive != nil && archive.HasNodeID(raw)), at, set)
+	return st.mintRelID(start, owner.refShard.HasNodeID(raw) || (archive != nil && archive.HasNodeID(raw)), at, set, 0)
 }
 
 // --- Writes that read both ends, each in its own stream ---

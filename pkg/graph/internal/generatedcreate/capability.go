@@ -68,6 +68,16 @@ type RelationshipEndsCapability interface {
 	PutRelationshipGeneratedIDWithEnds(r *types.Relationship, ends RelEnds, proof Proof) (string, string, error)
 }
 
+// PartMintCapability is OPTIONAL: a store that writes a window in several parts mints a writer's new event IDs in
+// the writer's part (store.WithWriter names the writer).
+type PartMintCapability interface {
+	// Parts is the most parts a window is written in; 1 for a store of one part.
+	Parts() int
+	MintNodeIDForWriter(writer int, primaryLabel uint16, at types.Instant, set bool) (types.NodeID, bool, error)
+	// MintRelIDForWriter is MintRelIDAt (ends nil) or MintRelIDAtEnds in the writer's part.
+	MintRelIDForWriter(writer int, start types.NodeID, ends *RelEnds, at types.Instant, set bool) (types.RelID, bool, error)
+}
+
 // ForeignEndpointRelCapability is an optional generated-ID create path for a
 // PARTITIONED store: it persists a relationship whose END node lives on a
 // FOREIGN partition — a slot owned by another machine and not present in this

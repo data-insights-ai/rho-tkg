@@ -12,9 +12,9 @@ import (
 )
 
 // TestTableBuilderPoolHoldsOneFirstBuffer builds tables of growing size through badger's builder pool.
-// The pool must then hold one allocator's first buffer, however many and however large the builds were.
+// The pool must then hold one allocator's first buffer, however many and however large the builds were. The pool is
+// the process's, so the test runs with no store open beside it.
 func TestTableBuilderPoolHoldsOneFirstBuffer(t *testing.T) {
-	t.Parallel()
 	const tableSize = 64 << 10
 	probe := z.NewAllocator(2*tableSize, "probe")
 	first := probe.Allocated()

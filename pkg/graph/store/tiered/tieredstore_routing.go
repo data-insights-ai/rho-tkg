@@ -77,6 +77,9 @@ func (ts *Store) timestampToEventShardEntry(id snowflake.ID) *EventShard {
 	defer ts.mu.RUnlock()
 
 	if es := shardWindowFor(ts.shardIndex, created); es != nil {
+		if p := partOfShardLocked(es, ts.partOfID(id)); p != nil {
+			return p
+		}
 		return es
 	}
 	return ts.hotShard // fallback: newest shard (always open)
@@ -126,13 +129,14 @@ func (ts *Store) reindexShardsLocked() {
 		// A zero-length shard (two rotations in one millisecond) holds no
 		// window and shares its timeStart with its successor: indexing it
 		// could hide the successor behind an unstable sort.
-		if !es.timeEnd.After(es.timeStart) {
-			continue
+		if !es.timeEnd.After(es.timeStart) || es.part > 0 {
+			continue // a part > 0 hangs on its window's first part (attachPartsLocked)
 		}
 		idx = append(idx, es)
 	}
 	sort.Slice(idx, func(i, j int) bool { return idx[i].timeStart.Before(idx[j].timeStart) })
 	ts.shardIndex = idx
+	ts.attachPartsLocked(idx)
 }
 
 // shardWindowFor returns the shard in idx (sorted by timeStart, windows
@@ -598,8 +602,8 @@ func (ts *Store) eventShardSnapshot(depth ShardDepth) []*EventShard {
 	for _, es := range ts.eventShardsOrdered() {
 		switch depth {
 		case DepthHot:
-			if es.currentTier() == TierHot {
-				shards = append(shards, es)
+			if es.currentTier() == TierHot || (es.owner != nil && es.owner.currentTier() == TierHot) {
+				shards = append(shards, es) // a part of the hot window is the hot window's
 			}
 		case DepthWarm:
 			tier := es.currentTier()
