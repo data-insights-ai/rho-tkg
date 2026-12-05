@@ -72,6 +72,12 @@ func ptOpenSized(t *testing.T, dir string, parts int, memTable int64) (*graphpkg
 // eighth edge.
 func ptWrite(t *testing.T, g *graphpkg.Graph, k, lines int) {
 	t.Helper()
+	ptWriteLines(t, g, k, 0, lines)
+}
+
+// ptWriteLines is ptWrite of each writer's lines from to to.
+func ptWriteLines(t *testing.T, g *graphpkg.Graph, k, from, to int) {
+	t.Helper()
 	errs := make([]error, k)
 	var wg sync.WaitGroup
 	for i := range k {
@@ -96,7 +102,7 @@ func ptWrite(t *testing.T, g *graphpkg.Graph, k, lines int) {
 			for j := range hubs {
 				hubs[j] = node("H", "hub"+strconv.Itoa(j))
 			}
-			for x := 0; x < lines && errs[i] == nil; x++ {
+			for x := from; x < to && errs[i] == nil; x++ {
 				at := ptDay.Add(time.Duration(x%2)*24*time.Hour).UnixMilli() + int64(x*k+i)
 				from := own[x%ptOwn]
 				if x%8 == 0 {
@@ -161,6 +167,31 @@ func TestParts_WritersLeaveTheGraphOfOnePart(t *testing.T) {
 			}
 		}
 		t.Fatalf("three parts: %d lines of the graph, one part %d", len(got), len(want))
+	}
+}
+
+// Writers in two parts that stop, reopen the store and go on leave the graph of one unbroken run.
+func TestParts_StopReopenContinueIsOneRun(t *testing.T) {
+	testtier.Slow(t)
+	const k, lines = 8, 40
+	dir := t.TempDir()
+	g, _ := ptOpen(t, dir, 2)
+	ptWrite(t, g, k, lines)
+	want := ptRead(t, g)
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir = t.TempDir()
+	g, _ = ptOpen(t, dir, 2)
+	ptWriteLines(t, g, k, 0, lines/2)
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = ptOpen(t, dir, 2)
+	defer func() { _ = g.Close() }()
+	ptWriteLines(t, g, k, lines/2, lines)
+	if got := ptRead(t, g); !slices.Equal(got, want) {
+		t.Fatalf("stopped and reopened: %d lines of the graph, one run %d", len(got), len(want))
 	}
 }
 

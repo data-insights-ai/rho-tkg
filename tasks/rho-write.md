@@ -1128,9 +1128,10 @@ flush tick per store: writers waited 40 % of their time for room while the tick 
 
 #### Test
 
-`TestParts_AKillLeavesNoRowWithoutItsKeyEntries` (16 writers, four parts, four kills: every edge found by valid
-start from its kept ends, every keyed node by its key). Shown red with the wait before rows removed (4 of 5 runs).
-`TestFlushInBackground_TheWriterNeverFlushes`.
+`TestParts_AKillLeavesNoRowWithoutItsKeyEntries` (1.2 s: 16 writers in four parts, one kill; every edge found by
+valid start from its kept ends, every keyed node by its key). Shown red with the wait before rows removed (1 of 8
+runs: the kill moment is random). `TestParts_StopReopenContinueIsOneRun` (1.3 s: eight writers in two parts stop,
+reopen and go on; the graph equals one unbroken run). Most of either is the store's open and close.
 
 #### Result
 
