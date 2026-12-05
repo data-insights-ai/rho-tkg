@@ -107,3 +107,4 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-1054 | A day is written in several parts | built | next | the coordinating session | [rho-write](rho-write.md) |
 | RHO-1055 | An edge keeps no key that repeats a by-start key | idea | later | - | [rho-write](rho-write.md) |
 | RHO-1056 | Each part of a day flushes on its own; the key index is written ahead | built; on disk 16 writers slower, open | next | the coordinating session | [rho-write](rho-write.md) |
+| RHO-1057 | Each part of a day has a whole write buffer | built | next | the coordinating session | [rho-write](rho-write.md) |

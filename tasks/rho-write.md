@@ -1073,8 +1073,8 @@ held 59 open badger stores against 4 and 1.4 to 1.8 times the settled heap).
   lives in that node's part.
 - A day entry names the part above the day's start (`dayShardRef`); a hold of a cold day holds its parts.
 - Badger's table-builder pool is one per process (`third_party/ristretto/z/allocator.go`, `NewAllocatorPool`).
-- The parts of a day share its entity-cache budget (`CacheBudgetBytes` / Parts each) and its write buffer
-  (`WarmMemTableSize` / Parts each, RHO-1056).
+- The parts of a day share its entity-cache budget (`CacheBudgetBytes` / Parts each); each part has a write buffer
+  of its own (RHO-1057).
 - The write-buffer allowance, the reference part, the key index, the caches, the registries and the lock tables
   were already one per store; a part adds none.
 - The write streams are removed: the router, its doors and leg marks, `tiered.Config.Streams`, `store.WithStream`
@@ -1122,7 +1122,6 @@ flush tick per store: writers waited 40 % of their time for room while the tick 
   and for the shards that wait, once, with one sync for all; a shard covered by the running round waits for it.
   Registries and valid-time leases go with its rounds. Sync: once per its own round, not per part flush.
 - The key index's pending entries in 64 stripes by key or prefix (`store/tiered/owner_index.go`).
-- rho splits a day's `WarmMemTableSize` over its parts (`store/tiered/tieredstore_parts.go`, at least 1 MB each).
 - A write buffer is made at its last size, so it grows without rehashing.
 - Tried and dropped: a read-write lock on the ID sets (16 writers 14.8 s against 7.9 s).
 
@@ -1140,6 +1139,35 @@ The consumer's write rig, four parts, 06:00 cut in RAM, seconds: 16 writers 10.3
 before, 10.98 s after (one run, CPU 18 s: waiting, likely a key-index sync per part flush); digest equal. Open: the
 disk case, the ratio to separate processes, the sync counts, the restart digest. What bounds 16 writers in RAM: room
 waits (2.0 writers of 14), the ID sets (2.1), the part buffer lock (1.5).
+
+### RHO-1057 Each part of a day has a whole write buffer
+
+- area: RHO
+- kind: perf
+- provides: PERF
+- state: built
+- release: next
+- owner: the coordinating session
+- depends: RHO-1056
+- blocks: -
+- links: RHO-1054
+
+#### Goal
+
+RHO-1056 divided a day's `WarmMemTableSize` over its parts: with four parts and 8 MB each part but the hot one
+had 2 MB, and small buffers cost writer flushes, commits and merges (the consumer's analysis of 5 Dec). It also
+broke the option's own meaning, the memtable of a shard opened in a non-hot role, and its check against
+`MemTableSize`.
+
+#### Built
+
+- A part opens with the write buffer of a shard in its role: `WarmMemTableSize` when not hot
+  (`store/tiered/warm_memtable.go`, `nonHotCfg`); the division and its 1 MB floor are removed
+  (`store/tiered/tieredstore_parts.go`). A day of N parts holds N buffers, all under the one allowance.
+
+#### Test
+
+None new: the consumer's findings at 1 and 16 workers on its medium sets stay equal (its own check).
 
 ### RHO-1055 An edge keeps no key that repeats a by-start key
 

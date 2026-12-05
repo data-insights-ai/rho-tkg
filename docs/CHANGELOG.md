@@ -19,6 +19,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Each part of a day has a whole write buffer (RHO-1057)** — a part that is not the hot one opens with
+  `WarmMemTableSize`, as any shard in that role; rho no longer divides it by `Parts`, so a consumer sizes a part's
+  buffer directly, and a day of N parts holds N buffers under the one allowance.
+
 - **A read of an index's options takes no index lock (RHO-1051)** — `PropertyIndexOptions` and
   `RelPropertyIndexOptions` on a badger store read a table published at every declaration, so a get-or-create by
   key no longer waits behind the creates of the reference shard.
@@ -28,7 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   writer waits only when its buffer reaches three quarters of a badger transaction. The key index has its own
   flusher: it writes entries ahead of the rows and, for every shard that waits, writes and syncs once before their
   rows, and a shard that waits while a round runs that took its entries waits for that round. Its pending entries
-  sit in 64 stripes. The parts of a day split its `WarmMemTableSize`; a write buffer is made at its last size.
+  sit in 64 stripes. A write buffer is made at its last size.
   Sixteen writers on a consumer's rig in RAM: 7.5 s against 10.4 s on one hour; on disk 3.6 times slower (open).
 - **One store takes several writers (RHO-1053, RHO-1048 steps 1 and 2)** — a create holds a badger store's index
   lock shared when it feeds no index kept in memory (labels, adjacency and property indexes on disk, no planner

@@ -2497,7 +2497,7 @@ func (ts *Store) shardOpenCfg(name string, readOnly, cold, grow bool) BadgerStor
 	// A cold shard is often opened for one read: answer HasHistory by a per-ID
 	// key probe instead of a scan of its whole history keyspace.
 	cfg.HistoryPresenceProbeOnly = cold
-	return ts.nonHotCfg(name, cfg, cold && !grow)
+	return ts.nonHotCfg(cfg, cold && !grow)
 }
 
 // transientColdBlockCache is the most block cache a transient read-only cold
