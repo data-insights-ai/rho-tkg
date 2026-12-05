@@ -1136,6 +1136,8 @@ held 59 open badger stores against 4 and 1.4 to 1.8 times the settled heap).
   lives in that node's part.
 - A day entry names the part above the day's start (`dayShardRef`); a hold of a cold day holds its parts.
 - Badger's table-builder pool is one per process (`third_party/ristretto/z/allocator.go`, `NewAllocatorPool`).
+- The parts of a day share its entity-cache budget (`CacheBudgetBytes` / Parts each). Its write buffer is the
+  consumer's to split: `WarmMemTableSize` / Parts keeps the day's buffer whatever its parts.
 - The write-buffer allowance, the reference part, the key index, the caches, the registries, the lock tables and
   the flush tick were already one per store; a part adds none.
 

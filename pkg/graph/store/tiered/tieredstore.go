@@ -2463,6 +2463,15 @@ func (ts *Store) badgerCfg(name string, readOnly bool) BadgerStoreConfig {
 	}
 	cfg.OnCloseCaches = ts.foldClosedCaches
 	ts.sizeBlockCache(&cfg, name)
+	if ts.parts > 1 && blockCacheKind(name) == ShardEvent {
+		// The parts of a day share the day's entity caches.
+		if cfg.CacheBudgetBytes > 0 {
+			cfg.CacheBudgetBytes = max(cfg.CacheBudgetBytes/int64(ts.parts), 1)
+		}
+		if cfg.CacheCapacity > 0 {
+			cfg.CacheCapacity = max(cfg.CacheCapacity/ts.parts, 1)
+		}
+	}
 	// A shard opened below the hot size (WarmMemTableSize) replays a leftover
 	// WAL at the hot size first: a WAL badger cut to its content no longer
 	// shows the memtable that wrote it (P0 WALREPLAY).
