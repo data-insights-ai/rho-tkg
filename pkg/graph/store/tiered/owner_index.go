@@ -45,6 +45,8 @@ var ErrUniqueOwnerIndexNotDeclared = errors.New("graph: no owner index is declar
 type ownerIndex struct {
 	mu       sync.RWMutex
 	db       *badgerv4.DB
+	give     func()    // gives the handle's memtables back to Config.WriteBuffers
+	giveOnce sync.Once // a second close gives nothing back
 	declared map[ownerDecl]struct{}
 	ready    map[ownerDecl]struct{}
 	// Claims and day entries are not written one by one: they wait in pend,
@@ -120,7 +122,9 @@ func (idx *ownerIndex) close() error {
 	idx.stale()
 	idx.viewMu.Lock()
 	defer idx.viewMu.Unlock()
-	return idx.db.Close()
+	err := idx.db.Close()
+	idx.giveOnce.Do(idx.give)
+	return err
 }
 
 // ownerPending holds the index's entries not yet written: cur takes new
@@ -348,11 +352,11 @@ func (ts *Store) openOwnerIndex(create bool) (*ownerIndex, error) {
 	if err := badger.ValidateBlockCache(cfg); err != nil {
 		return nil, fmt.Errorf("graph: open owner index: %w", err)
 	}
-	db, err := badger.OpenDB(badger.BadgerOptions(cfg))
+	db, give, err := badger.OpenDBWithin(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("graph: open owner index: %w", err)
 	}
-	idx := &ownerIndex{db: db, declared: make(map[ownerDecl]struct{}), ready: make(map[ownerDecl]struct{})}
+	idx := &ownerIndex{db: db, give: give, declared: make(map[ownerDecl]struct{}), ready: make(map[ownerDecl]struct{})}
 	err = db.View(func(txn *badgerv4.Txn) error {
 		for tag, into := range map[byte]map[ownerDecl]struct{}{'D': idx.declared, 'R': idx.ready} {
 			opts := badgerv4.DefaultIteratorOptions
@@ -373,6 +377,7 @@ func (ts *Store) openOwnerIndex(create bool) (*ownerIndex, error) {
 	})
 	if err != nil {
 		_ = db.Close()
+		give()
 		return nil, fmt.Errorf("graph: load owner index: %w", err)
 	}
 	idx.renew()

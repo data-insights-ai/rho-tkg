@@ -30,23 +30,40 @@ func foldSlice[T any](ts *Store, read func(*Store) ([]T, error)) ([]T, error) {
 	return out, nil
 }
 
-// foldQuery is foldSlice for a query with opts: one stream when opts names
-// it; with a limit, the lowest IDs, as one store pages by ID.
+// foldQuery is a query with opts over every stream, answered as one store
+// answers it: each stream's rows, which come in the order of their IDs, merged
+// in that order, the first opts.Limit of them kept.
 func foldQuery[T any](ts *Store, opts QueryOpts, id func(T) uint64, read func(*Store) ([]T, error)) ([]T, error) {
-	if s := opts.LocalStream; s > 0 {
-		return read(ts.streamAt(s - 1))
+	parts := make([][]T, 0, len(ts.streams))
+	for _, st := range ts.streams {
+		rows, err := read(st)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) > 0 {
+			parts = append(parts, rows)
+		}
 	}
-	out, err := foldSlice(ts, read)
-	return lowestIDs(out, opts.Limit, id), err
+	out := mergeSortedSlices(parts, func(a, b T) bool { return id(a) < id(b) })
+	if opts.Limit > 0 && len(out) > opts.Limit {
+		out = out[:opts.Limit]
+	}
+	return out, nil
 }
 
-// lowestIDs keeps the limit rows of rows with the lowest IDs; all when limit is 0.
+// lowestIDs puts rows in the order of their IDs and keeps the first limit; all when limit is 0.
 func lowestIDs[T any](rows []T, limit int, id func(T) uint64) []T {
-	if limit <= 0 || len(rows) <= limit {
-		return rows
-	}
 	slices.SortFunc(rows, func(a, b T) int { return cmp.Compare(id(a), id(b)) })
-	return rows[:limit]
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows
+}
+
+// foldIDs joins every stream's answer in the order of the IDs, as one store lists them.
+func foldIDs[T any](ts *Store, id func(T) uint64, read func(*Store) ([]T, error)) ([]T, error) {
+	out, err := foldSlice(ts, read)
+	return lowestIDs(out, 0, id), err
 }
 
 func nodeKey(n *types.Node) uint64                          { return uint64(n.ID()) }
@@ -261,15 +278,18 @@ func (ts *Store) foldLegs(nid types.NodeID, read func(*Store) ([]*types.Relation
 	if err != nil {
 		return nil, err
 	}
-	var out []*types.Relationship
+	parts := make([][]*types.Relationship, 0, len(sts))
 	for _, st := range sts {
 		rows, err := read(st)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, rows...)
+		if len(rows) > 0 {
+			parts = append(parts, rows)
+		}
 	}
-	return out, nil
+	// Each stream lists a node's relationships in the order of their IDs; so does the fold.
+	return mergeRelSlices(parts), nil
 }
 
 func (ts *Store) foldLegCount(nid types.NodeID, read func(*Store) (int, error)) (int, error) {
@@ -514,12 +534,8 @@ func (ts *Store) sNodeIDsPage(labelToken uint16, values map[string]any, after ty
 	if err != nil {
 		return nil, false, false, err
 	}
-	if n > 0 && len(ids) > n {
-		ids, more = lowestIDs(ids, n, nodeIDKey), true
-	} else {
-		slices.SortFunc(ids, func(a, b types.NodeID) int { return cmp.Compare(a, b) })
-	}
-	return ids, all, more, nil
+	more = more || n > 0 && len(ids) > n
+	return lowestIDs(ids, n, nodeIDKey), all, more, nil
 }
 
 // sPrune folds PruneRelTypeTemporalCandidates over each stream's share.

@@ -90,6 +90,54 @@ var (
 	_ storecontract.RelPropertyIndexOptionsCapability = (*Store)(nil)
 )
 
+// indexOptions is the options of every declared property index, read without
+// the index lock: a get-or-create asks them on every call, and a read under
+// the lock waits behind every create of the shard.
+type indexOptions struct {
+	nodes map[indexpkg.PropertyIndexKey]storecontract.PropertyIndexOptions
+	rels  map[indexpkg.RelPropertyIndexKey]storecontract.PropertyIndexOptions
+}
+
+// publishIndexOptionsLocked hands the declared indexes' options to the readers.
+// Every change of propertyIndexes or relPropertyIndexes calls it before it
+// gives up idxMu.
+func (bs *Store) publishIndexOptionsLocked() {
+	o := &indexOptions{
+		nodes: make(map[indexpkg.PropertyIndexKey]storecontract.PropertyIndexOptions, len(bs.propertyIndexes)),
+		rels:  make(map[indexpkg.RelPropertyIndexKey]storecontract.PropertyIndexOptions, len(bs.relPropertyIndexes)),
+	}
+	for k, idx := range bs.propertyIndexes {
+		o.nodes[k] = storecontract.PropertyIndexOptions{RangeCounts: idx.RangeCounts(), Elements: idx.Elements()}
+	}
+	for k, idx := range bs.relPropertyIndexes {
+		o.rels[k] = storecontract.PropertyIndexOptions{RangeCounts: idx.RangeCounts(), Elements: idx.Elements()}
+	}
+	bs.indexOptions.Store(o)
+}
+
+// indexOptionsPublishedLocked reports whether the published options are those
+// of the declared indexes. Caller holds idxMu.
+func (bs *Store) indexOptionsPublishedLocked() bool {
+	o := bs.indexOptions.Load()
+	if o == nil {
+		return len(bs.propertyIndexes) == 0 && len(bs.relPropertyIndexes) == 0
+	}
+	if len(o.nodes) != len(bs.propertyIndexes) || len(o.rels) != len(bs.relPropertyIndexes) {
+		return false
+	}
+	for k, idx := range bs.propertyIndexes {
+		if got, ok := o.nodes[k]; !ok || got.RangeCounts != idx.RangeCounts() || got.Elements != idx.Elements() {
+			return false
+		}
+	}
+	for k, idx := range bs.relPropertyIndexes {
+		if got, ok := o.rels[k]; !ok || got.RangeCounts != idx.RangeCounts() || got.Elements != idx.Elements() {
+			return false
+		}
+	}
+	return true
+}
+
 // PropertyIndexOptions returns the options the index on (labelToken, propertyKey)
 // was created with; ok=false when there is none.
 func (bs *Store) PropertyIndexOptions(labelToken uint16, propertyKey string) (storecontract.PropertyIndexOptions, bool, error) {
@@ -99,10 +147,12 @@ func (bs *Store) PropertyIndexOptions(labelToken uint16, propertyKey string) (st
 	if err := storecontract.ValidateLabelToken(labelToken); err != nil {
 		return storecontract.PropertyIndexOptions{}, false, err
 	}
-	bs.idxMu.RLock()
-	defer bs.idxMu.RUnlock()
-	idx, ok := bs.propertyIndexes[indexpkg.PropertyIndexKey{LabelToken: labelToken, PropertyKey: propertyKey}]
-	return storecontract.PropertyIndexOptions{RangeCounts: idx.RangeCounts(), Elements: idx.Elements()}, ok, nil
+	o := bs.indexOptions.Load()
+	if o == nil {
+		return storecontract.PropertyIndexOptions{}, false, nil
+	}
+	opts, ok := o.nodes[indexpkg.PropertyIndexKey{LabelToken: labelToken, PropertyKey: propertyKey}]
+	return opts, ok, nil
 }
 
 // RelPropertyIndexOptions is the relationship mirror of PropertyIndexOptions.
@@ -113,10 +163,12 @@ func (bs *Store) RelPropertyIndexOptions(relTypeToken uint16, propertyKey string
 	if err := storecontract.ValidateRelTypeToken(relTypeToken); err != nil {
 		return storecontract.PropertyIndexOptions{}, false, err
 	}
-	bs.idxMu.RLock()
-	defer bs.idxMu.RUnlock()
-	idx, ok := bs.relPropertyIndexes[indexpkg.RelPropertyIndexKey{RelTypeToken: relTypeToken, PropertyKey: propertyKey}]
-	return storecontract.PropertyIndexOptions{RangeCounts: idx.RangeCounts(), Elements: idx.Elements()}, ok, nil
+	o := bs.indexOptions.Load()
+	if o == nil {
+		return storecontract.PropertyIndexOptions{}, false, nil
+	}
+	opts, ok := o.rels[indexpkg.RelPropertyIndexKey{RelTypeToken: relTypeToken, PropertyKey: propertyKey}]
+	return opts, ok, nil
 }
 
 // PropertyIndexUsable reports whether the node property index on (labelToken,

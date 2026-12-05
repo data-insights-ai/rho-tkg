@@ -261,7 +261,7 @@ func (ts *Store) NodeHistoryVersionsFrom(nid types.NodeID, startVersion uint32, 
 // AllNodeHistoryIDsFrom, paging 64K IDs at a time to keep the ID slice bounded.
 func (ts *Store) AllNodeHistoryIDs() ([]types.NodeID, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]types.NodeID, error) { return st.AllNodeHistoryIDs() })
+		return foldIDs(ts, nodeIDKey, func(st *Store) ([]types.NodeID, error) { return st.AllNodeHistoryIDs() })
 	}
 	const pageSize = 65536
 	var (

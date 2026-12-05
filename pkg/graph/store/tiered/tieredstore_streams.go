@@ -27,6 +27,7 @@ import (
 	snowflake "github.com/bds421/rho-snowflake-2026"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/generatedcreate"
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
+	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store/badger"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
 )
 
@@ -38,6 +39,9 @@ type streamSpec struct {
 	field, base int64
 	router      *Store
 }
+
+// minStreamCacheCapacity is the fewest entries a stream's shard caches.
+const minStreamCacheCapacity = 256
 
 // maxStreams bounds the streams: their fields lie above the core's generators.
 const maxStreams = 24
@@ -72,9 +76,17 @@ func newStreams(cfg Config) (*Store, error) {
 		return nil, refuseStreams("New (reopen)")
 	}
 	ts := &Store{closeCh: make(chan struct{}), legs: new(legCache)}
+	// The entity caches are the store's, not each stream's: a stream's shards
+	// take the n-th part of the entries and of the bytes.
+	cacheCap := cfg.CacheCapacity
+	if cacheCap <= 0 {
+		cacheCap = badger.DefaultCacheCapacity
+	}
 	for s := 0; s < n; s++ {
 		sub := cfg
 		sub.Streams = 0
+		sub.CacheCapacity = max(cacheCap/n, minStreamCacheCapacity)
+		sub.CacheBudgetBytes = cfg.CacheBudgetBytes / int64(n)
 		if !cfg.InMemory {
 			sub.DataDir = filepath.Join(cfg.DataDir, fmt.Sprintf("stream-%02d", s))
 		}

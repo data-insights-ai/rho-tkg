@@ -34,25 +34,6 @@ func StreamOf(ctx context.Context) int {
 	return s
 }
 
-type localKey struct{}
-
-// WithLocalReads makes the label and property reads made with ctx read only
-// the stream ctx names: a reader whose state lies in its own stream.
-func WithLocalReads(ctx context.Context) context.Context {
-	return context.WithValue(ctx, localKey{}, true)
-}
-
-// LocalStreamOf is 1+ the stream ctx reads alone, 0 when it reads every stream.
-func LocalStreamOf(ctx context.Context) int {
-	if ctx == nil {
-		return 0
-	}
-	if on, _ := ctx.Value(localKey{}).(bool); !on {
-		return 0
-	}
-	return StreamOf(ctx) + 1
-}
-
 // StreamMintCapability is OPTIONAL: a store with several write streams mints
 // an entity's ID in the stream the caller names.
 type StreamMintCapability interface {

@@ -103,7 +103,7 @@ func mergeMemberPages[ID ~int64](lists [][]txMember[ID], limit int, fn func(ID, 
 // without reading a row.
 func (ts *Store) NodeIDsByLabel(labelToken uint16) ([]types.NodeID, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]types.NodeID, error) { return st.NodeIDsByLabel(labelToken) })
+		return foldIDs(ts, nodeIDKey, func(st *Store) ([]types.NodeID, error) { return st.NodeIDsByLabel(labelToken) })
 	}
 	return ts.NodeIDsByLabelMetered(labelToken, nil)
 }
@@ -114,7 +114,7 @@ func (ts *Store) NodeIDsByLabel(labelToken uint16) ([]types.NodeID, error) {
 // sealed with none of the label is skipped.
 func (ts *Store) NodeIDsByLabelMetered(labelToken uint16, t *storecontract.ReadTally) ([]types.NodeID, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]types.NodeID, error) { return st.NodeIDsByLabelMetered(labelToken, t) })
+		return foldIDs(ts, nodeIDKey, func(st *Store) ([]types.NodeID, error) { return st.NodeIDsByLabelMetered(labelToken, t) })
 	}
 	ts.noteTypeScan("NodeIDsByLabel")
 	if err := storecontract.ValidateLabelToken(labelToken); err != nil {
@@ -135,7 +135,7 @@ func (ts *Store) NodeIDsByLabelMetered(labelToken uint16, t *storecontract.ReadT
 // once, without reading a row.
 func (ts *Store) RelIDsByType(typeToken uint16) ([]types.RelID, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]types.RelID, error) { return st.RelIDsByType(typeToken) })
+		return foldIDs(ts, relIDKey, func(st *Store) ([]types.RelID, error) { return st.RelIDsByType(typeToken) })
 	}
 	return ts.RelIDsByTypeMetered(typeToken, nil)
 }
@@ -143,7 +143,7 @@ func (ts *Store) RelIDsByType(typeToken uint16) ([]types.RelID, error) {
 // RelIDsByTypeMetered is NodeIDsByLabelMetered for a relationship type.
 func (ts *Store) RelIDsByTypeMetered(typeToken uint16, t *storecontract.ReadTally) ([]types.RelID, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]types.RelID, error) { return st.RelIDsByTypeMetered(typeToken, t) })
+		return foldIDs(ts, relIDKey, func(st *Store) ([]types.RelID, error) { return st.RelIDsByTypeMetered(typeToken, t) })
 	}
 	ts.noteTypeScan("RelIDsByType")
 	if err := storecontract.ValidateRelTypeToken(typeToken); err != nil {

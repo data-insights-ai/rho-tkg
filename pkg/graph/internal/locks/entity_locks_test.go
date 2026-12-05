@@ -61,15 +61,11 @@ func threeDifferentShardIDs() (snowflake.ID, snowflake.ID, snowflake.ID) {
 
 // heldShards returns the indices of the mutexes in mus that are locked, probing
 // each with TryLock (and releasing the probe at once).
-func heldShards[M sync.Mutex | sync.RWMutex](mus []M) []int {
+func heldShards(mus []sync.Mutex) []int {
 	var held []int
 	for i := range mus {
-		m := any(&mus[i]).(interface {
-			TryLock() bool
-			Unlock()
-		})
-		if m.TryLock() {
-			m.Unlock()
+		if mus[i].TryLock() {
+			mus[i].Unlock()
 			continue
 		}
 		held = append(held, i)

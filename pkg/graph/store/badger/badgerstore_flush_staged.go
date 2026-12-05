@@ -585,10 +585,11 @@ func DiscardStagedFlush(cfg Config) (bool, error) {
 	if err := MigrateOversizedWAL(cfg); err != nil {
 		return false, err
 	}
-	db, err := OpenDB(buildBadgerOptions(cfg))
+	db, give, err := OpenDBWithin(cfg)
 	if err != nil {
 		return false, fmt.Errorf("graph: badger open: %w", err)
 	}
+	defer give()
 	if _, err := verifyAndStampWireFormatVersion(db, true, nil); err != nil { // read-only: verifies, stamps nothing
 		return false, errors.Join(err, db.Close())
 	}

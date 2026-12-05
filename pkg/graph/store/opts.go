@@ -27,10 +27,8 @@ const (
 // QueryOpts controls pagination and temporal filtering for unbounded query methods.
 // Zero values mean "return all" — backward-compatible with existing callers.
 type QueryOpts struct {
-	Limit int // Max results. 0 = no limit.
-	// LocalStream (streams prototype): 1+s reads only write stream s; 0: every stream.
-	LocalStream int
-	After       types.EntityID // Return entities with ID > After. 0 = from start.
+	Limit int            // Max results. 0 = no limit.
+	After types.EntityID // Return entities with ID > After. 0 = from start.
 
 	// Temporal filters — zero values = no filter (backward-compatible).
 	// ValidAt takes precedence if both ValidAt and ValidStart/ValidEnd are set.

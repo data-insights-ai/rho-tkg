@@ -122,6 +122,7 @@ func (bs *Store) CreatePropertyIndexWithOptions(labelToken uint16, propertyKey s
 			// Fatal error — remove the incomplete index.
 			bs.idxMu.Lock()
 			deletePropertyIndexIfCurrent(bs.propertyIndexes, key, liveIdx)
+			bs.publishIndexOptionsLocked()
 			bs.idxMu.Unlock()
 			return fmt.Errorf("graph: create property index: %w", err)
 		}

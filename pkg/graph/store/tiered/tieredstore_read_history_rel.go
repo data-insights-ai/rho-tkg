@@ -226,7 +226,7 @@ func (ts *Store) RelHistoryVersionsFrom(rid types.RelID, startVersion uint32, li
 
 func (ts *Store) AllRelHistoryIDs() ([]types.RelID, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]types.RelID, error) { return st.AllRelHistoryIDs() })
+		return foldIDs(ts, relIDKey, func(st *Store) ([]types.RelID, error) { return st.AllRelHistoryIDs() })
 	}
 	const pageSize = 65536
 	var (

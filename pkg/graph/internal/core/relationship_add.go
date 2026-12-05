@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	eventspkg "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/events"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/graph/internal/generatedcreate"
@@ -164,13 +163,8 @@ func (c *Core) createRelationshipLocked(ctx context.Context, typeName string, st
 
 	// Lock both endpoints to prevent write-skew with concurrent DeleteNode.
 	// Lock ordering: ascending shard index — deadlock-free.
-	if sharedRelEndLocks {
-		c.entityLocks.RLockTwo(startID.SnowflakeID(), endID.SnowflakeID())
-		defer c.entityLocks.RUnlockTwo(startID.SnowflakeID(), endID.SnowflakeID())
-	} else {
-		c.entityLocks.LockTwo(startID.SnowflakeID(), endID.SnowflakeID())
-		defer c.entityLocks.UnlockTwo(startID.SnowflakeID(), endID.SnowflakeID())
-	}
+	c.entityLocks.LockTwo(startID.SnowflakeID(), endID.SnowflakeID())
+	defer c.entityLocks.UnlockTwo(startID.SnowflakeID(), endID.SnowflakeID())
 
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
@@ -401,8 +395,3 @@ func nodeIntegrityHash(n *types.Node) string {
 	}
 	return ""
 }
-
-// sharedRelEndLocks (streams prototype, RHO_SHARED_END_LOCKS set): a
-// relationship create holds its ends' entity stripes shared, so creates at one
-// node run side by side; a change of the node still takes the stripe alone.
-var sharedRelEndLocks = os.Getenv("RHO_SHARED_END_LOCKS") != ""

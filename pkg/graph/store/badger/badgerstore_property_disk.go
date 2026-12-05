@@ -499,6 +499,7 @@ func (bs *Store) refreshPropDiskDefsLocked() {
 	}
 	bs.propDiskDefs = defs
 	bs.refreshValidEndDefsLocked()
+	bs.publishIndexOptionsLocked()
 }
 
 // maintainPropertyIndexesPurge is the corruption-path brute-force fallback

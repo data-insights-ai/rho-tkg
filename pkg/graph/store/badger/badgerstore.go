@@ -387,6 +387,11 @@ type Config struct {
 	// for compressible rows (docs/badger.md section 6). In memory every value
 	// stays in the LSM and the value limit becomes ValueThreshold.
 	ValueThreshold int64
+	// WriteBuffers is the allowance a writable open takes its memtables from
+	// before it allocates them (WriteBufferBytes) and gives them back to at
+	// its close; an open they do not fit is refused with
+	// store.ErrWriteBufferAllowance. nil: no allowance.
+	WriteBuffers *storecontract.WriteBuffers
 	// ChangeLog enables the durable ordered change-log: every committed mutation
 	// appends a framed record under KeyChangeLog in the same WriteBatch as the data,
 	// tagged with a monotonic LSN. Off by default (write path unchanged). Surfaces
@@ -544,7 +549,10 @@ type Store struct {
 
 	// In-memory indexes (source of truth while running).
 	// Protected by idxMu for concurrent read/write access.
+	giveWriteBuffers func() // gives the handle's memtables back to Config.WriteBuffers, after the db's close
+
 	idxMu                     shardMu
+	indexOptions              atomic.Pointer[indexOptions]                  // the declared property indexes' options, read without idxMu (publishIndexOptionsLocked)
 	nodeIDs                   indexpkg.IDSet                                // live node IDs (EXISTMAP: gap-coded blocks, about 2 to 3 B per minted ID)
 	nodeHashes                map[types.NodeID]string                       // lazy cache of current node integrity hashes (NodeIntegrityHash fills, every node-row write drops), at most nodeHashLimit() entries (EXISTMAP)
 	nodeHashCap               int                                           // test switch for nodeHashLimit; 0 = nodeHashCacheCap
@@ -1247,7 +1255,24 @@ func newRelCache(capacity int, budget int64) indexpkg.EntityCache[*types.Relatio
 	}, cacheShards())
 }
 
+// New opens a store. A writable open takes its memtables from
+// cfg.WriteBuffers before badger allocates them and gives them back when the
+// open fails or the store has closed.
 func New(cfg Config) (*Store, error) {
+	give, err := takeWriteBuffers(cfg)
+	if err != nil {
+		return nil, err
+	}
+	bs, err := open(cfg)
+	if err != nil {
+		give()
+		return nil, err
+	}
+	bs.giveWriteBuffers = give
+	return bs, nil
+}
+
+func open(cfg Config) (*Store, error) {
 	if cfg.FlushInterval < 0 {
 		return nil, fmt.Errorf("graph: FlushInterval must not be negative")
 	}
@@ -1464,6 +1489,7 @@ func New(cfg Config) (*Store, error) {
 		imageDone:               make(chan struct{}),
 		logger:                  badgerLogger(cfg),
 	}
+	bs.checkIndexOptionsAtUnlock()
 	// atomic.Bool cannot be set in a composite literal; set it before bs escapes.
 	bs.logEnabled.Store(cfg.ChangeLog && !cfg.ReadOnly)
 	if bs.flushHold == nil {
@@ -3136,6 +3162,7 @@ func (bs *Store) Close() error {
 		bs.statsMu.Lock()
 		err = errors.Join(err, bs.db.Close())
 		bs.statsMu.Unlock()
+		bs.giveWriteBuffers()
 		if injected := bs.failNextClose.Swap(nil); injected != nil { // test seam
 			err = errors.Join(err, *injected)
 		}

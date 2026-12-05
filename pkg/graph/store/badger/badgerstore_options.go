@@ -8,6 +8,7 @@ import (
 
 	badgerv4 "github.com/dgraph-io/badger/v4"
 	"github.com/dgraph-io/badger/v4/options"
+	"github.com/dgraph-io/badger/v4/skl"
 )
 
 // ErrOversizedWAL is returned when a data dir holds a WAL that cannot be safely
@@ -79,11 +80,14 @@ const (
 	// range for ValueLogFileSize: [1MB, 2GB).
 	minValueLogFileSize = 1 << 20
 	maxValueLogFileSize = 2<<30 - 1
-	// minMemTableSize is the practical floor: Badger's Open rejects a
-	// MemTableSize where the (default 1MB) ValueThreshold exceeds 15% of it, so
-	// memtables below ~6.7MB fail; 8MB is the safe, round floor.
-	minMemTableSize = 8 << 20
-	maxMemTableSize = 1 << 30
+	// minMemTableSize is the floor at badger's 1 MB ValueThreshold: badger's
+	// Open rejects a MemTableSize where the threshold exceeds 15% of it, so
+	// memtables below ~6.7MB fail; 8MB is the safe, round floor. With a
+	// ValueThreshold set, the floor is minSmallMemTableSize and the threshold
+	// is checked against 15% of the size (below).
+	minMemTableSize      = 8 << 20
+	minSmallMemTableSize = 1 << 20
+	maxMemTableSize      = 1 << 30
 	// minNumCompactors is Badger's documented minimum compactor count.
 	minNumCompactors = 2
 	// minBaseTableSize / maxBaseTableSize bound BaseTableSize: badger's
@@ -105,11 +109,63 @@ const (
 	maxValueThreshold = 1 << 20
 )
 
-// ValidateMemTableSize reports whether size is a MemTableSize New accepts: 0
-// (badger's stock) or within [8MB, 1GB]. The tiered store checks its
+// ValidateMemTableSize reports whether size is a MemTableSize New accepts
+// with valueThreshold: 0 (badger's stock) or within [8MB, 1GB], from 1MB with
+// a threshold of at most 15% of it. The tiered store checks its
 // WarmMemTableSize with it at New.
-func ValidateMemTableSize(size int64) error {
-	return validateTuningConfig(Config{MemTableSize: size})
+func ValidateMemTableSize(size, valueThreshold int64) error {
+	return validateTuningConfig(Config{MemTableSize: size, ValueThreshold: valueThreshold})
+}
+
+// memTableFloor is the smallest MemTableSize cfg's ValueThreshold allows.
+func memTableFloor(cfg Config) int64 {
+	if cfg.ValueThreshold != 0 {
+		return minSmallMemTableSize
+	}
+	return minMemTableSize
+}
+
+// WriteBufferBytes is the most the memtables of a writable open with cfg hold:
+// badger allocates each memtable's arena whole (db.go arenaSize) and keeps the
+// one written and up to NumMemtables being flushed. A read-only open holds none.
+func WriteBufferBytes(cfg Config) int64 {
+	if cfg.ReadOnly {
+		return 0
+	}
+	opts := buildBadgerOptions(cfg)
+	batch := opts.MemTableSize * 15 / 100
+	arena := opts.MemTableSize + batch + batch/int64(skl.MaxNodeSize)*int64(skl.MaxNodeSize)
+	return arena * int64(opts.NumMemtables+1)
+}
+
+// takeWriteBuffers takes cfg's write buffers from its allowance before the
+// open that allocates them; give returns them after that handle's close.
+func takeWriteBuffers(cfg Config) (give func(), err error) {
+	n := WriteBufferBytes(cfg)
+	if cfg.WriteBuffers == nil || n == 0 {
+		return func() {}, nil
+	}
+	what := cfg.Dir
+	if what == "" {
+		what = "a shard in memory"
+	}
+	if err := cfg.WriteBuffers.Take(n, what); err != nil {
+		return nil, err
+	}
+	return func() { cfg.WriteBuffers.Give(n) }, nil
+}
+
+// OpenDBWithin is OpenDB for cfg under its write buffer allowance, for a side
+// index beside the store's shards; give is called once after the db's Close.
+func OpenDBWithin(cfg Config) (db *badgerv4.DB, give func(), err error) {
+	if give, err = takeWriteBuffers(cfg); err != nil {
+		return nil, nil, err
+	}
+	if db, err = OpenDB(buildBadgerOptions(cfg)); err != nil {
+		give()
+		return nil, nil, err
+	}
+	return db, give, nil
 }
 
 // validateTuningConfig rejects out-of-range per-instance footprint knobs. Zero
@@ -123,12 +179,12 @@ func validateTuningConfig(cfg Config) error {
 		return fmt.Errorf("graph: ValueLogFileSize %d out of range [1MB, 2GB)", cfg.ValueLogFileSize)
 	}
 	if cfg.MemTableSize != 0 &&
-		(cfg.MemTableSize < minMemTableSize || cfg.MemTableSize > maxMemTableSize) {
-		return fmt.Errorf("graph: MemTableSize %d out of range [8MB, 1GB]", cfg.MemTableSize)
+		(cfg.MemTableSize < memTableFloor(cfg) || cfg.MemTableSize > maxMemTableSize) {
+		return fmt.Errorf("graph: MemTableSize %d out of range [8MB, 1GB] (from 1MB with a ValueThreshold of at most 15%% of it)", cfg.MemTableSize)
 	}
 	if cfg.WALReplayMemTableSize != 0 &&
-		(cfg.WALReplayMemTableSize < minMemTableSize || cfg.WALReplayMemTableSize > maxMemTableSize) {
-		return fmt.Errorf("graph: WALReplayMemTableSize %d out of range [8MB, 1GB]", cfg.WALReplayMemTableSize)
+		(cfg.WALReplayMemTableSize < memTableFloor(cfg) || cfg.WALReplayMemTableSize > maxMemTableSize) {
+		return fmt.Errorf("graph: WALReplayMemTableSize %d out of range [8MB, 1GB] (from 1MB with a ValueThreshold of at most 15%% of it)", cfg.WALReplayMemTableSize)
 	}
 	if cfg.ValueThreshold != 0 {
 		// badger also refuses a threshold above its transaction limit, 15% of
@@ -386,10 +442,11 @@ func MigrateOversizedWAL(cfg Config) error {
 		cfg.Logger.Infof("graph: flushing oversized WAL before memtable shrink: dir=%s wal_bytes=%d flush_memtable=%d target_memtable=%d",
 			cfg.Dir, maxWAL, flushCfg.MemTableSize, target)
 	}
-	db, err := OpenDB(buildBadgerOptions(flushCfg))
+	db, give, err := OpenDBWithin(flushCfg)
 	if err != nil {
 		return fmt.Errorf("graph: WAL migration open %s: %w", cfg.Dir, err)
 	}
+	defer give()
 	// A tiered owner can call migration before New. Preserve the dirty-WAL
 	// witness here before raw Close removes the files: a surviving close
 	// header alone cannot vouch for a partially applied history index.

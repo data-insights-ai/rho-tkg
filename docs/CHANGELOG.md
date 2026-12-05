@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **One graph written through several write streams (RHO-1051)** — `tiered.Config.Streams` opens N stores below a
+  router inside one graph and `store.WithStream(ctx, i)` names a create's stream, carried in the ID's node field.
+  Every door is routed, folded, sent to all or refused with `store.ErrStreamsRefused`. Eight writers on eight
+  streams write 3.5 to 4.5 times one writer's rate (`TestStreams_EightWritersWriteThreeTimesOneStore`).
+- **One allowance for write buffers (RHO-1051)** — `store.WriteBuffers` on `tiered.Config` and `badger.Config`: a
+  writable open takes the most its memtables hold before badger allocates them and is refused with
+  `store.ErrWriteBufferAllowance` when they do not fit. A memtable may be as small as 1 MB with a `ValueThreshold`.
+
+### Changed
+
+- **A read of an index's options takes no index lock (RHO-1051)** — `PropertyIndexOptions` and
+  `RelPropertyIndexOptions` on a badger store read a table published at every declaration, so a get-or-create by
+  key no longer waits behind the creates of the reference shard.
+
 ## [4.107.37] - 2026-12-04
 
 ### Changed

@@ -173,6 +173,7 @@ func TestBadgerStoreQueriesIgnoreBuildingIndexPlaceholders(t *testing.T) {
 		placeholder.Mutated = make(map[snowflake.ID]struct{})
 		bs.idxMu.Lock()
 		bs.propertyIndexes[key] = placeholder
+		bs.publishIndexOptionsLocked()
 		bs.idxMu.Unlock()
 
 		nodes, err := bs.NodesByLabelAndProperty(1, "status", "active", QueryOpts{})

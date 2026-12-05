@@ -225,6 +225,17 @@ type Config struct {
 	// ValueThreshold sends every shard's values of at least this many bytes to
 	// the value log (badger.Config.ValueThreshold). 0 keeps badger's 1 MB.
 	ValueThreshold int64
+	// WriteBuffers is the one allowance for the memtables of every writable
+	// handle of the store: the reference shard, the owner index and each
+	// writable day, in every write stream. A writable open takes the most its
+	// memtables can hold (badger.WriteBufferBytes: NumMemtables + 1 arenas of
+	// about 1.3 times its memtable size) before badger allocates them and
+	// gives it back at its close; an open that does not fit is refused with
+	// store.ErrWriteBufferAllowance, New included. The sizes stay the
+	// caller's: MemTableSize and WarmMemTableSize, from 1 MB with a
+	// ValueThreshold of at most 15% of the smaller. One allowance may be
+	// handed to several stores of a process. nil: no allowance.
+	WriteBuffers *storecontract.WriteBuffers
 	// EncryptionKey / EncryptionKeyRotation enable AES encryption-at-rest for
 	// EVERY shard (reference, hot, warm, lazy cold/archive, and
 	// rotation-created) — see badger.Config for length validation and the
@@ -613,6 +624,7 @@ type Store struct {
 	memTableSize          int64
 	warmMemTableSize      int64
 	valueThreshold        int64
+	writeBuffers          *storecontract.WriteBuffers // Config.WriteBuffers
 	blockCacheSize        int64
 	blockCacheSizeFor     func(BlockCacheOpen) int64
 	closedCachesMu        sync.Mutex
@@ -937,6 +949,7 @@ func New(cfg Config) (*Store, error) {
 		baseTableSize:         cfg.BaseTableSize,
 		tableSizeMultiplier:   cfg.TableSizeMultiplier,
 		valueThreshold:        cfg.ValueThreshold,
+		writeBuffers:          cfg.WriteBuffers,
 		encryptionKey:         cfg.EncryptionKey,
 		encryptionKeyRotation: cfg.EncryptionKeyRotation,
 		cacheBudgetBytes:      cfg.CacheBudgetBytes,
@@ -2382,6 +2395,7 @@ func (ts *Store) badgerCfg(name string, readOnly bool) BadgerStoreConfig {
 		BaseTableSize:                  ts.baseTableSize,
 		TableSizeMultiplier:            ts.tableSizeMultiplier,
 		ValueThreshold:                 ts.valueThreshold,
+		WriteBuffers:                   ts.writeBuffers,
 		EncryptionKey:                  ts.encryptionKey,
 		EncryptionKeyRotation:          ts.encryptionKeyRotation,
 		PropertyIndexOnDisk:            ts.propertyIndexOnDisk,

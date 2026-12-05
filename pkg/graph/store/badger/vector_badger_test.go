@@ -737,6 +737,7 @@ func TestBadgerStorePersistIndexDefinitionsSkipBuildingIndexes(t *testing.T) {
 	bs.idxMu.Lock()
 	bs.propertyIndexes[readyProp] = indexpkg.NewPropertyIndex()
 	bs.propertyIndexes[buildingProp] = indexpkg.NewPropertyIndex()
+	bs.publishIndexOptionsLocked()
 	bs.propertyIndexes[buildingProp].Mutated = make(map[snowflake.ID]struct{})
 	bs.persistPropertyIndexDefs()
 

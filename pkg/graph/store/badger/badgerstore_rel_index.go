@@ -78,6 +78,7 @@ func (bs *Store) CreateRelPropertyIndexWithOptions(relTypeToken uint16, property
 	liveIdx := indexpkg.NewPropertyIndexWith(opts.RangeCounts, opts.Elements)
 	liveIdx.Mutated = make(map[snowflake.ID]struct{})
 	bs.relPropertyIndexes[key] = liveIdx
+	bs.publishIndexOptionsLocked()
 	rids := bs.relTypeRelIDsSnapshotLocked(relTypeToken)
 	bs.idxMu.Unlock()
 
@@ -91,6 +92,7 @@ func (bs *Store) CreateRelPropertyIndexWithOptions(relTypeToken uint16, property
 			}
 			bs.idxMu.Lock()
 			deleteRelPropertyIndexIfCurrent(bs.relPropertyIndexes, key, liveIdx)
+			bs.publishIndexOptionsLocked()
 			bs.idxMu.Unlock()
 			return fmt.Errorf("graph: create relationship property index: %w", err)
 		}
@@ -133,6 +135,7 @@ func (bs *Store) DropRelPropertyIndex(relTypeToken uint16, propertyKey string) e
 	}
 	dropped := bs.relPropertyIndexes[key]
 	delete(bs.relPropertyIndexes, key)
+	bs.publishIndexOptionsLocked()
 	if _, ok := bs.relPropTx[key]; ok {
 		delete(bs.relPropTx, key) // its membership sidecar goes with it
 		bs.propTxGen++

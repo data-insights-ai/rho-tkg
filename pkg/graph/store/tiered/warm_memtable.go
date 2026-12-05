@@ -27,8 +27,8 @@ func validateWarmMemTableSize(cfg Config) error {
 	if warm == 0 {
 		return nil
 	}
-	if err := badger.ValidateMemTableSize(warm); err != nil {
-		return fmt.Errorf("graph: WarmMemTableSize %d out of range [8MB, 1GB]", warm)
+	if err := badger.ValidateMemTableSize(warm, cfg.ValueThreshold); err != nil {
+		return fmt.Errorf("graph: WarmMemTableSize %d out of range [8MB, 1GB] (from 1MB with a ValueThreshold of at most 15%% of it)", warm)
 	}
 	hot := hotMemTableSize(cfg.MemTableSize)
 	if warm > hot {

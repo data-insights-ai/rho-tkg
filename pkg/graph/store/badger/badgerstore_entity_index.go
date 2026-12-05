@@ -54,6 +54,7 @@ func (bs *Store) refreshRelDiskDefsLocked() {
 		}
 	}
 	bs.relDiskDefs = defs
+	bs.publishIndexOptionsLocked()
 }
 
 // relIdxOnDiskWanted reports whether a property index on relTypeToken keeps

@@ -103,3 +103,4 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-1043 | Several write transactions open at once | design | next | - | [rho-write](rho-write.md) |
 | RHO-1048 | Writers on different nodes do not wait for one lock of the store | designed | next | - | [rho-write](rho-write.md) |
 | RHO-1050 | A transaction beside plain writes to the same nodes loses an update and can fail its rollback | idea | next | - | [rho-write](rho-write.md) |
+| RHO-1051 | One graph is written through several write streams, under one allowance for write buffers | review | next | the coordinating session | [rho-write](rho-write.md) |

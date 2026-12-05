@@ -795,7 +795,7 @@ func mergeValidEndCandidates(ref []storecontract.ValidEndCandidate, others [][]s
 // shard's valid-end index.
 func (ts *Store) RelValidEndCandidates(typeToken uint16, pin, validFrom types.Instant) ([]storecontract.ValidEndCandidate, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
+		return foldIDs(ts, candidateKey, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
 			return st.RelValidEndCandidates(typeToken, pin, validFrom)
 		})
 	}
@@ -812,7 +812,7 @@ var (
 // (allShardsBut) and counting every shard's first-call reads in t.
 func (ts *Store) RelValidEndCandidatesMetered(typeToken uint16, pin, validFrom types.Instant, t *storecontract.ReadTally) ([]storecontract.ValidEndCandidate, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
+		return foldIDs(ts, candidateKey, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
 			return st.RelValidEndCandidatesMetered(typeToken, pin, validFrom, t)
 		})
 	}
@@ -835,7 +835,7 @@ func (ts *Store) RefineRelValidEnd(types.RelID, uint64, types.Instant) {}
 // RelValidEndCandidates).
 func (ts *Store) NodeValidEndCandidates(labelTokens []uint16, pin, validFrom types.Instant) ([]storecontract.ValidEndCandidate, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
+		return foldIDs(ts, candidateKey, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
 			return st.NodeValidEndCandidates(labelTokens, pin, validFrom)
 		})
 	}
@@ -846,7 +846,7 @@ func (ts *Store) NodeValidEndCandidates(labelTokens []uint16, pin, validFrom typ
 // (see RelValidEndCandidatesMetered).
 func (ts *Store) NodeValidEndCandidatesMetered(labelTokens []uint16, pin, validFrom types.Instant, t *storecontract.ReadTally) ([]storecontract.ValidEndCandidate, error) {
 	if ts != nil && ts.streams != nil {
-		return foldSlice(ts, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
+		return foldIDs(ts, candidateKey, func(st *Store) ([]storecontract.ValidEndCandidate, error) {
 			return st.NodeValidEndCandidatesMetered(labelTokens, pin, validFrom, t)
 		})
 	}

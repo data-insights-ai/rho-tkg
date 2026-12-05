@@ -10,38 +10,12 @@ import (
 // shardBits is the number of ID hash bits that pick a stripe.
 const shardBits = 16
 
-// ShardCount is the number of mutex stripes held by Manager, 1.5 MB of read-write mutexes.
+// ShardCount is the number of mutex stripes held by Manager, 512 KB of mutexes.
 const ShardCount = 1 << shardBits
 
 // Manager serializes the writes of one entity on a mutex stripe picked by a hash of its node or relationship ID.
 type Manager struct {
-	shards [ShardCount]sync.RWMutex
-}
-
-// RLockTwo takes two entities' stripes shared, in ascending order: a write
-// that must keep them alive but changes neither.
-func (lm *Manager) RLockTwo(a, b snowflake.ID) {
-	sa, sb := ShardIndex(a), ShardIndex(b)
-	if sa == sb {
-		lm.shards[sa].RLock()
-		return
-	}
-	if sa > sb {
-		sa, sb = sb, sa
-	}
-	lm.shards[sa].RLock()
-	lm.shards[sb].RLock()
-}
-
-// RUnlockTwo releases what RLockTwo took.
-func (lm *Manager) RUnlockTwo(a, b snowflake.ID) {
-	sa, sb := ShardIndex(a), ShardIndex(b)
-	if sa == sb {
-		lm.shards[sa].RUnlock()
-		return
-	}
-	lm.shards[sa].RUnlock()
-	lm.shards[sb].RUnlock()
+	shards [ShardCount]sync.Mutex
 }
 
 // NewManager creates a new entity lock manager.
