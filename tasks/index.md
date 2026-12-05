@@ -104,3 +104,7 @@ Start here. This file lists every open item of this repository, one row each, so
 | RHO-1048 | Writers on different nodes do not wait for one lock of the store | designed | next | - | [rho-write](rho-write.md) |
 | RHO-1050 | A transaction beside plain writes to the same nodes loses an update and can fail its rollback | idea | next | - | [rho-write](rho-write.md) |
 | RHO-1051 | One graph is written through several write streams, under one allowance for write buffers | review | next | the coordinating session | [rho-write](rho-write.md) |
+| RHO-1052 | No writer waits for the disk: one flush tick for the whole store | building | next | the coordinating session | [rho-write](rho-write.md) |
+| RHO-1053 | One store takes several writers | designed | next | the coordinating session | [rho-write](rho-write.md) |
+| RHO-1054 | A day is written in several parts | designed | next | the coordinating session | [rho-write](rho-write.md) |
+| RHO-1055 | An edge keeps no key that repeats a by-start key | idea | later | - | [rho-write](rho-write.md) |

@@ -58,6 +58,8 @@ type ownerIndex struct {
 	syncMu sync.Mutex
 	dirty  atomic.Bool
 	pend   ownerPending
+	// leaseSync is set by a valid-time lease put pending (saveVTLease): the next write of the pending entries syncs.
+	leaseSync atomic.Bool
 	// view is the index's committed read transaction: a batch installs a new one before its entries leave pend, so
 	// a read that misses pend finds them here; nil while a direct write runs. Guarded by viewMu.
 	viewMu sync.Mutex
@@ -717,6 +719,9 @@ func (ts *Store) syncOwnerIndexBeforeRows(durable bool) error {
 	if h := ts.flushRowsHook; h != nil {
 		h()
 	}
+	if err := ts.savePendingRegistries(); err != nil {
+		return fmt.Errorf("graph: save registries before rows: %w", err)
+	}
 	ts.ownerIdxMu.Lock()
 	idx := ts.ownerIdx
 	ts.ownerIdxMu.Unlock()
@@ -728,7 +733,7 @@ func (ts *Store) syncOwnerIndexBeforeRows(durable bool) error {
 	if err := ts.writePendingLocked(idx); err != nil {
 		return err
 	}
-	if !durable && !ts.adjByStart {
+	if !durable && !ts.adjByStart && !idx.leaseSync.Swap(false) {
 		return nil
 	}
 	if !idx.dirty.Swap(false) {

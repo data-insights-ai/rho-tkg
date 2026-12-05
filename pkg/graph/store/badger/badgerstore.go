@@ -486,6 +486,11 @@ type Config struct {
 	// reference row is never durable ahead of the rows buffered before it. An
 	// error aborts the flush.
 	BeforeFlushRows func(durable bool) error
+	// FlushKick, when set, hands this store's flushes to its owner (the tiered store's one flush tick): the store
+	// runs no flush loop, and a writer whose buffer reached its bound calls FlushKick and waits only while the
+	// buffer is at its hard bound (pendingOverLocked), never for a flush of its own. FlushKick returns false while
+	// the owner's tick is not running (an open, a close); the writer then flushes as without it.
+	FlushKick func() bool
 	// EncryptionKey enables AES encryption-at-rest (SSTables, value log, WAL, key
 	// registry). Length must be 0 (disabled), 16, 24 or 32, else New fails with
 	// ErrInvalidEncryptionKeyLength. Badger panics on Open without a BlockCacheSize, so
@@ -1204,6 +1209,9 @@ type Store struct {
 	commitFloorDurable int64
 	onCommitFloor      func(types.Instant, bool) error
 	beforeFlushRows    func(bool) error
+	flushKick          func() bool           // Config.FlushKick
+	drained            chan struct{}         // closed and replaced when a flush takes the buffer or fails; under wbMu
+	flushErr           atomic.Pointer[error] // the last flush's error, nil after a flush that succeeded
 	onCloseCaches      func(block, index CacheMetrics)
 	onClose            func(*Store, error)
 	// statsMu: StorageStats reads badger's table list (mapped table indexes)
@@ -1472,6 +1480,8 @@ func open(cfg Config) (*Store, error) {
 		onChangeLogFlush:        cfg.OnChangeLogFlush,
 		onCommitFloor:           cfg.OnCommitFloor,
 		beforeFlushRows:         cfg.BeforeFlushRows,
+		flushKick:               cfg.FlushKick,
+		drained:                 make(chan struct{}),
 		onCloseCaches:           cfg.OnCloseCaches,
 		onClose:                 cfg.OnClose,
 		maxPending:              maxPending,
@@ -1661,7 +1671,7 @@ func open(cfg Config) (*Store, error) {
 	}
 
 	// Start background goroutines (skip when read-only or no flush interval).
-	if flushInt > 0 && !cfg.ReadOnly {
+	if flushInt > 0 && !cfg.ReadOnly && cfg.FlushKick == nil {
 		go bs.flushLoop()
 	} else {
 		close(bs.flushDone)

@@ -405,7 +405,7 @@ func (ts *Store) SaveRegistries(labelReg *registrypkg.LabelRegistry, relTypeReg 
 	if relTypeReg == nil {
 		return errNilRelTypeRegistry()
 	}
-	if ts.inMemory {
+	if ts.inMemory || ts.deferRegistries(labelReg, relTypeReg) {
 		return nil
 	}
 	return saveRegistryFile(ts.regFile, labelReg.ExportNames(), relTypeReg.ExportNames())

@@ -965,7 +965,7 @@ func (ts *Store) closeIdleShards() {
 	sealedAny := false
 	for _, es := range coldShards {
 		es.shardMu.Lock()
-		if es.store != nil && es.activeReqs.Load() == 0 && ((nowMs-es.lastAccess.Load()) > thresholdMs || es.openEmptyLocked()) {
+		if es.store != nil && es.activeReqs.Load() == 0 && ((nowMs-es.lastAccess.Load()) >= thresholdMs || es.openEmptyLocked()) {
 			// Record what it holds BEFORE closing: after this the shard cannot
 			// change, so the snapshot stays true until it is opened again, and
 			// count folds stop reopening it just to add up numbers.

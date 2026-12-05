@@ -12,6 +12,7 @@ import (
 	storecontract "github.com/data-insights-ai/rho-tkg/v4/pkg/graph/store"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/internal/idlayout"
 	"github.com/data-insights-ai/rho-tkg/v4/pkg/types"
+	badgerv4 "github.com/dgraph-io/badger/v4"
 )
 
 var _ storecontract.ValidTimeMintCapability = (*Store)(nil)
@@ -254,7 +255,10 @@ func vtLeaseKeyMs(wsMs int64) string { return fmt.Sprintf("%s%d", vtMetaKey, wsM
 // loadVTWindow reads the window's lease: every ID inside it may have been
 // handed out before the last close or crash, so the whole lease counts as used.
 func (ts *Store) loadVTWindow(ws time.Time, w *vtWindow) error {
-	v, err := ts.refShard.MetaGet(vtLeaseKey(ws))
+	v, err := ts.indexLease(ws.UnixMilli())
+	if err == nil && v == nil {
+		v, err = ts.refShard.MetaGet(vtLeaseKey(ws))
+	}
 	if err != nil {
 		return fmt.Errorf("graph: read valid-time mint lease: %w", err)
 	}
@@ -276,6 +280,11 @@ func (ts *Store) saveVTLease(wsMs, lo, hi int64) error {
 	v := binary.BigEndian.AppendUint64(make([]byte, 0, 16), uint64(lo)) // #nosec G115 -- counters are non-negative
 	v = binary.BigEndian.AppendUint64(v, uint64(hi))                    // #nosec G115 -- counters are non-negative
 	ts.vtLeaseSaves.Add(1)
+	if idx := ts.leaseIndex(); idx != nil {
+		idx.pend.putClaim(vtLeaseIndexKey(wsMs), v) // written and synced before any row (syncOwnerIndexBeforeRows)
+		idx.leaseSync.Store(true)
+		return nil
+	}
 	if err := ts.refShard.MetaSetDurable(vtLeaseKeyMs(wsMs), v); err != nil {
 		return fmt.Errorf("graph: save valid-time mint lease: %w", err)
 	}
@@ -307,3 +316,49 @@ func (ts *Store) saveExactVTLeases() error {
 
 // vtID is the ID of counter c on the store's own field.
 func vtID(c int64) int64 { return (&Store{}).vtID(c) }
+
+// vtLeaseTag keys a window's lease in the owner index: 'L' and the window start in ms, big-endian.
+const vtLeaseTag = 'L'
+
+func vtLeaseIndexKey(wsMs int64) []byte {
+	return binary.BigEndian.AppendUint64([]byte{vtLeaseTag}, uint64(wsMs)) // #nosec G115 -- a window start's bits round-trip
+}
+
+// leaseIndex is the owner index when the flush tick keeps the leases there, nil otherwise: a store with the tick
+// writes a lease with the key index, synced before any row that carries an ID of it.
+func (ts *Store) leaseIndex() *ownerIndex {
+	if !ts.tick.on {
+		return nil
+	}
+	ts.ownerIdxMu.Lock()
+	defer ts.ownerIdxMu.Unlock()
+	return ts.ownerIdx
+}
+
+// indexLease is the lease of the window starting at wsMs in the owner index, pending first; nil when it has none.
+// A store that keeps its leases there writes none to the reference shard, so this one is the newest.
+func (ts *Store) indexLease(wsMs int64) ([]byte, error) {
+	ts.ownerIdxMu.Lock()
+	idx := ts.ownerIdx
+	ts.ownerIdxMu.Unlock()
+	if idx == nil {
+		return nil, nil
+	}
+	k := vtLeaseIndexKey(wsMs)
+	if v, ok := idx.pend.claim(k); ok {
+		return v, nil
+	}
+	var out []byte
+	err := idx.read(func(txn *badgerv4.Txn) error {
+		item, err := txn.Get(k)
+		if errors.Is(err, badgerv4.ErrKeyNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out, err = item.ValueCopy(nil)
+		return err
+	})
+	return out, err
+}

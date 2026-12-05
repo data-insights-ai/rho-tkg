@@ -570,6 +570,7 @@ type Store struct {
 	vectorIdxFile     string // path to vector_indexes.msgpack
 	dataDir           string
 	closing           atomic.Bool
+	tick              flushTick     // the store's one flush (tieredstore_tick.go)
 	ownerIdxMu        sync.Mutex    // guards ownerIdx
 	ownerIdx          *ownerIndex   // the owner index (owner_index.go); nil until it exists
 	ownerIdxSyncs     atomic.Int64  // owner-index syncs before rows (ShardAccessStats)
@@ -965,6 +966,7 @@ func New(cfg Config) (*Store, error) {
 		historyDeltaEncoding:  cfg.HistoryDeltaEncoding,
 		openImageInterval:     cfg.OpenImageInterval,
 		syncWrites:            cfg.SyncWrites,
+		tick:                  flushTick{on: !cfg.ReadOnly},
 		closeCh:               make(chan struct{}),
 		hfIdxBuckets:          make(map[uint16]time.Duration),
 		vectorIndexes:         make(map[indexpkg.VectorIndexKey]*indexpkg.VectorIndex),
@@ -1434,6 +1436,7 @@ func New(cfg Config) (*Store, error) {
 		return ts, nil
 	}
 
+	ts.startTick()
 	// Before the first read: a marked cold shard a metered read would refuse
 	// is recovered and closed here (handle_sweep.go).
 	ts.settleMarkedAtOpen(recoverAtOpen)
@@ -1559,6 +1562,10 @@ func (ts *Store) SavePropertyKeyRegistry(reg *registrypkg.PropertyKeyRegistry) e
 	}
 	if ts.refShard == nil {
 		return ErrStoreClosed
+	}
+	if ts.tick.running.Load() {
+		ts.tick.keysDirty.Store(true) // saved before the next write of rows
+		return nil
 	}
 	return ts.refShard.SavePropertyKeyRegistry(reg)
 }
@@ -1735,6 +1742,7 @@ func (ts *Store) Close() error {
 	var closeErr error
 	ts.closeOnce.Do(func() {
 		ts.closing.Store(true) // a running move stops instead of holding Close
+		ts.stopTick()
 		ts.lifecycleMu.Lock()
 		defer ts.lifecycleMu.Unlock()
 
@@ -1832,6 +1840,11 @@ func (ts *Store) Close() error {
 		// see the event-shard drain above for the rationale.
 		if !ts.drainActiveReqsBounded(ts.refActiveReqs.Load) {
 			closeErr = errors.Join(closeErr, fmt.Errorf("graph: close ref shard: %w (checkin leak?)", ErrDrainTimeout))
+		}
+		if ts.refShard != nil && !ts.readOnly {
+			if err := ts.savePendingRegistries(); err != nil {
+				closeErr = errors.Join(closeErr, fmt.Errorf("graph: save registries on close: %w", err))
+			}
 		}
 		if ts.refShard != nil {
 			if err := ts.saveExactVTLeases(); err != nil { // VTLEASE: a reopen forfeits no ID
@@ -2415,6 +2428,9 @@ func (ts *Store) badgerCfg(name string, readOnly bool) BadgerStoreConfig {
 		// One hold flag for every shard: a shard opened during a durable
 		// group's hold (rotation, lazy open) starts held.
 		SharedFlushHold: &ts.flushHold,
+	}
+	if ts.tick.on && !cfg.ReadOnly {
+		cfg.FlushKick = ts.kickTick
 	}
 	if len(ts.propDiskLabels) > 0 || len(ts.currentOnlyLabels) > 0 || len(ts.validEndDefs) > 0 {
 		cfg.LabelNames = ts.labelNames.Load()

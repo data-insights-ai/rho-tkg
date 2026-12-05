@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	snowflake "github.com/bds421/rho-snowflake-2026"
@@ -208,9 +209,85 @@ func (bs *Store) flushIfNeeded() error {
 		return bs.flush()
 	}
 	if bs.maxPending > 0 && bs.pendingFull() {
+		if bs.flushKick != nil {
+			return bs.waitForRoom()
+		}
 		return bs.flush()
 	}
 	return nil
+}
+
+// waitForRoom hands a full buffer to the owner's flush (Config.FlushKick) and returns at once unless the buffer is
+// at its hard bound; then it waits for a flush to take the buffer, and returns that flush's error if it failed and
+// the buffer is still full. A store that closes meanwhile takes the buffer in its final flush.
+func (bs *Store) waitForRoom() error {
+	for {
+		if !bs.flushKick() {
+			return bs.flush()
+		}
+		bs.wbMu.Lock()
+		over, ch := bs.pendingOverLocked(), bs.drained
+		bs.wbMu.Unlock()
+		if !over {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-bs.stopCh:
+			return nil
+		}
+		if p := bs.flushErr.Load(); p != nil {
+			bs.wbMu.Lock()
+			over = bs.pendingOverLocked()
+			bs.wbMu.Unlock()
+			if over {
+				return *p
+			}
+		}
+	}
+}
+
+// pendingOverLocked reports whether the buffer reached its hard bound: twice MaxPendingWrites, or three quarters of
+// a badger transaction, so the flush that takes it still commits as one transaction. Caller holds wbMu.
+func (bs *Store) pendingOverLocked() bool {
+	n := len(bs.pending)
+	if bs.logEnabled.Load() {
+		n += len(bs.pendingLog)
+	}
+	return n >= 2*bs.maxPending || n >= bs.pendingTxnEntries*3/2 || bs.pendingBytes >= bs.pendingTxnBytes*3/2
+}
+
+// signalDrainedLocked wakes the writers that wait for room. Caller holds wbMu.
+func (bs *Store) signalDrainedLocked() {
+	close(bs.drained)
+	bs.drained = make(chan struct{})
+}
+
+// FlushSteps are the owner's steps inside one flush (FlushWith).
+type FlushSteps struct {
+	// AfterSnapshot runs once, right after the flush took its snapshot of the buffer, or when it returns earlier.
+	AfterSnapshot func()
+	// BeforeRows replaces Config.BeforeFlushRows for this flush.
+	BeforeRows func(durable bool) error
+}
+
+// FlushWith is Flush with the owner's steps: the tiered store's tick takes every shard's snapshot first, then writes
+// and syncs its key index once, then writes the shards' rows side by side.
+func (bs *Store) FlushWith(steps FlushSteps) error {
+	var once sync.Once
+	after := func() {
+		if steps.AfterSnapshot != nil {
+			once.Do(steps.AfterSnapshot)
+		}
+	}
+	defer after()
+	if err := bs.checkOpen(); err != nil {
+		return err
+	}
+	bs.flushMu.Lock()
+	defer bs.flushMu.Unlock()
+	bs.idxMu.RLock()
+	return bs.flushIndexLockedWith(false, after, steps.BeforeRows)
 }
 
 // pendingFull reports whether an async buffer reached its bound:
@@ -335,6 +412,33 @@ func (bs *Store) flush() error {
 // be an RLock and this function releases it after the snapshot. With true the
 // caller retains responsibility for unlocking.
 func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
+	return bs.flushIndexLockedWith(keepIndexLock, nil, nil)
+}
+
+// flushIndexLockedWith is flushIndexLocked with the owner's steps (FlushWith); it records the flush's outcome for
+// the writers that wait for room and wakes them.
+func (bs *Store) flushIndexLockedWith(keepIndexLock bool, afterSnapshot func(), beforeRows func(bool) error) error {
+	err := bs.flushOnce(keepIndexLock, afterSnapshot, beforeRows)
+	if err != nil {
+		bs.flushErr.Store(&err)
+	} else if bs.flushErr.Load() != nil {
+		bs.flushErr.Store(nil)
+	}
+	if err != nil {
+		bs.wbMu.Lock()
+		bs.signalDrainedLocked()
+		bs.wbMu.Unlock()
+	}
+	return err
+}
+
+func (bs *Store) flushOnce(keepIndexLock bool, afterSnapshot func(), beforeRows func(bool) error) error {
+	if afterSnapshot == nil {
+		afterSnapshot = func() {}
+	}
+	if beforeRows == nil {
+		beforeRows = bs.beforeFlushRows
+	}
 	// A staged flush that committed but was not applied owns the store until
 	// the next open: no other flush may commit after its marker.
 	if err := bs.stagedFailureErr(); err != nil {
@@ -363,12 +467,14 @@ func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
 	bs.pendingLog = nil
 	flushBytes := bs.pendingBytes
 	bs.pendingBytes = 0
+	bs.signalDrainedLocked()
 	bs.wbMu.Unlock()
 	nc := bs.nodeCount.Load()
 	rc := bs.relCount.Load()
 	if !keepIndexLock {
 		bs.idxMu.RUnlock()
 	}
+	afterSnapshot()
 
 	if len(ops) == 0 && len(logs) == 0 {
 		if !keepIndexLock && !bs.readOnly {
@@ -405,8 +511,8 @@ func (bs *Store) flushIndexLocked(keepIndexLock bool) error {
 
 	// Step 1.55: the owner's write-ahead hook (Config.BeforeFlushRows): what it
 	// keeps for these rows (the tiered owner index's claims) is durable first.
-	if bs.beforeFlushRows != nil && len(ops) > 0 {
-		if err := bs.beforeFlushRows(bs.syncWrites || bs.inDurableFlush); err != nil {
+	if beforeRows != nil && len(ops) > 0 {
+		if err := beforeRows(bs.syncWrites || bs.inDurableFlush); err != nil {
 			requeue()
 			return fmt.Errorf("graph: write-ahead before rows: %w", err)
 		}

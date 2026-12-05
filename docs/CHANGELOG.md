@@ -22,6 +22,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `RelPropertyIndexOptions` on a badger store read a table published at every declaration, so a get-or-create by
   key no longer waits behind the creates of the reference shard.
 
+- **No writer waits for the disk: one flush tick per tiered store (RHO-1052)** — every flush interval, or when a
+  shard's buffer reaches its bound, one tick takes every writable shard's snapshot, saves the registries a writer
+  changed, writes and syncs the key index once, then writes the shards' rows side by side and the reference
+  shard's last. A writer never flushes (`badger.Config.FlushKick`); it waits only when its buffer reaches three
+  quarters of a badger transaction. Valid-time leases are key-index entries written with the tick.
+  Sync calls on a consumer's rig stay flat from 1 to 16 writers and fall by a quarter.
+
 ## [4.107.37] - 2026-12-04
 
 ### Changed
