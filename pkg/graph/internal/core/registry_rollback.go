@@ -25,6 +25,15 @@ func (c *Core) getOrCreateLabelWithSnapshot(label string) (uint16, []string, boo
 	return token, snapshot, !existed, nil
 }
 
+// getOrCreateLabelPersistedHeld is getOrCreateLabelPersisted for a caller holding c.mu: an existing label is
+// looked up without the registry lock.
+func (c *Core) getOrCreateLabelPersistedHeld(label string) (uint16, error) {
+	if primary, _, ok := c.existingLabels([]string{label}); ok {
+		return primary, nil
+	}
+	return c.getOrCreateLabelPersisted(label)
+}
+
 func (c *Core) getOrCreateLabelPersisted(label string) (uint16, error) {
 	c.registryMu.Lock()
 	defer c.registryMu.Unlock()
@@ -153,6 +162,9 @@ func (c *Core) existingLabelsOrNextProbeTokens(labels []string) (nodeLabelTokens
 }
 
 func (c *Core) getOrCreateLabelsWithSnapshot(labels []string) (uint16, []uint16, []string, []string, bool, error) {
+	if primary, extras, ok := c.existingLabels(labels); ok {
+		return primary, extras, nil, nil, false, nil
+	}
 	c.registryMu.Lock()
 	primaryToken, ok := c.labels.Lookup(labels[0])
 	if ok {
@@ -568,4 +580,26 @@ func newlyAllocatedNames(before, after []string) []string {
 	cp := make([]string, len(after)-len(before))
 	copy(cp, after[len(before):])
 	return cp
+}
+
+// existingLabels returns the tokens of labels when every one exists and no registry save failed, without the
+// registry lock: the registry's own lock guards the lookup, and the caller's hold of c.mu the registry pointer (a
+// swap holds c.mu alone).
+func (c *Core) existingLabels(labels []string) (uint16, []uint16, bool) {
+	if c.registryDirty.Load() {
+		return 0, nil, false
+	}
+	primary, ok := c.labels.Lookup(labels[0])
+	if !ok {
+		return 0, nil, false
+	}
+	var extras []uint16
+	for _, l := range labels[1:] {
+		tok, ok := c.labels.Lookup(l)
+		if !ok {
+			return 0, nil, false
+		}
+		extras = append(extras, tok)
+	}
+	return primary, extras, true
 }

@@ -1,5 +1,7 @@
 package badger
 
+import "sync/atomic"
+
 // revTable holds the write revisions of a store's entities in a fixed number
 // of stripes (EXISTMAP: a map of one revision per entity cost ~39 B per node).
 // A reader captures an entity's revision, reads its row without the lock, and
@@ -9,9 +11,9 @@ package badger
 // compares equal; an entity sharing the stripe of a written one compares
 // unequal too, which only forces the locked re-read. 0 means "unknown" and
 // never compares current; the stripes start at 1, so an entity loaded at open
-// has a usable revision without a per-entity write. Callers hold idxMu: read
-// for get, write for bump and bumpAll. The zero value answers 0 until the first
-// bump.
+// has a usable revision without a per-entity write. get and bump are atomic, so a
+// create holding idxMu shared bumps beside readers; a table is made and bumpAll
+// runs under idxMu alone. The zero value answers 0 until the first bump.
 type revTable struct {
 	stripes []uint64
 	next    uint64
@@ -56,7 +58,7 @@ func (t *revTable) get(id int64) uint64 {
 		}
 		return 0
 	}
-	return t.stripes[revStripe(id)]
+	return atomic.LoadUint64(&t.stripes[revStripe(id)])
 }
 
 // bump gives id's stripe a new revision.
@@ -64,8 +66,7 @@ func (t *revTable) bump(id int64) {
 	if t.stripes == nil {
 		*t = newRevTable()
 	}
-	t.next++
-	t.stripes[revStripe(id)] = t.next
+	atomic.StoreUint64(&t.stripes[revStripe(id)], atomic.AddUint64(&t.next, 1))
 }
 
 // bumpAll gives every stripe a new revision (Clear): no revision captured
@@ -74,9 +75,9 @@ func (t *revTable) bumpAll() {
 	if t.stripes == nil {
 		*t = newRevTable()
 	}
-	t.next++
+	v := atomic.AddUint64(&t.next, 1)
 	for i := range t.stripes {
-		t.stripes[i] = t.next
+		atomic.StoreUint64(&t.stripes[i], v)
 	}
 }
 

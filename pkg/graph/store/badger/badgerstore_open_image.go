@@ -242,17 +242,20 @@ func (bs *Store) committedVersion() uint64 {
 
 func (bs *Store) writeOpenImage() error {
 	bs.idxMu.RLock()
+	bs.creates.gate.Lock()
 	bs.wbMu.Lock()
 	drained := len(bs.pending) == 0 && len(bs.pendingLog) == 0 && len(bs.flushing) == 0
 	bs.wbMu.Unlock()
 	if !drained {
 		// A write raced Close past its final flush: the RAM state holds a row
 		// the disk does not, so it must not be persisted as the open state.
+		bs.creates.gate.Unlock()
 		bs.idxMu.RUnlock()
 		return errors.New("write buffer not drained at close")
 	}
 	since := bs.committedVersion()
 	blob := bs.encodeOpenImageLocked()
+	bs.creates.gate.Unlock()
 	bs.idxMu.RUnlock()
 	if openImageAfterEncodeHook != nil {
 		openImageAfterEncodeHook()
@@ -271,6 +274,7 @@ func (bs *Store) checkpointOpenImage() error {
 	}
 	bs.flushMu.Lock()
 	bs.idxMu.RLock()
+	bs.creates.gate.Lock()
 	err := bs.flushIndexLocked(true)
 	var blob []byte
 	var since uint64
@@ -286,6 +290,7 @@ func (bs *Store) checkpointOpenImage() error {
 			blob = bs.encodeOpenImageLocked()
 		}
 	}
+	bs.creates.gate.Unlock()
 	bs.idxMu.RUnlock()
 	bs.flushMu.Unlock()
 	if err != nil || blob == nil {

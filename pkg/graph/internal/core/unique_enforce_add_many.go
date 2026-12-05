@@ -55,7 +55,7 @@ func (c *Core) enforceUniqueForNodes(nodes []*types.Node) (holds []*uniqueHold, 
 
 	// The constrained values of every node, in the nodes' order.
 	checks := make([][]uniqueCheckTuple, len(nodes))
-	var stripes []uint8
+	var stripes []uint16
 	for i, n := range nodes {
 		for _, k := range keys {
 			valueKey, found := uniqueValueKey(n, k.key)

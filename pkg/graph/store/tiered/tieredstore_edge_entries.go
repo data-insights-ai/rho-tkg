@@ -110,8 +110,8 @@ func (e *ownerEntries) putEnd(end edgeEnd) {
 // ends returns the pending edge entries under prefix in key order, the
 // newest of a key.
 func (p *ownerPending) ends(prefix []byte) []edgeEnd {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var out []edgeEnd
 	for _, e := range []*ownerEntries{&p.cur, p.batch} {
 		if e != nil {
@@ -134,8 +134,8 @@ func (p *ownerPending) putNaming(ends []edgeEnd, dayKey, mark []byte) {
 
 // size is the number of pending entries not yet in a batch.
 func (p *ownerPending) size() int {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.cur.n
 }
 

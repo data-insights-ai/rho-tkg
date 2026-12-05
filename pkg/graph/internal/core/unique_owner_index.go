@@ -245,7 +245,7 @@ func (c *Core) seedOwnerRow(oi storepkg.UniqueOwnerIndexCapability, labelTok uin
 		return nil
 	}
 	return c.readUnderRLock(func() error {
-		ordered := c.valueLocks.LockStripes([]uint8{uniqueValueStripe(labelTok, key, vk)})
+		ordered := c.valueLocks.LockStripes([]uint16{uniqueValueStripe(labelTok, key, vk)})
 		defer c.valueLocks.UnlockStripes(ordered)
 		if _, backed, err := c.claimBacked(n.ID(), labelTok, key, vk); err != nil || !backed {
 			return err // the row moved on since the scan: its writer claimed

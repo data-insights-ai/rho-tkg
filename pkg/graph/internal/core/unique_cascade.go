@@ -71,7 +71,7 @@ func (c *Core) enforceUniqueForCascade(id types.NodeID, current *types.Node, app
 	}
 
 	tuples := make(map[string]uniqueCheckTuple)
-	var stripes []uint8
+	var stripes []uint16
 	add := func(row *types.Node, labelTok uint16, key, valueKey string, scope constraintspkg.UniqueScope) {
 		sk := uniqueSeenKey(labelTok, key, valueKey)
 		if _, dup := tuples[sk]; dup {

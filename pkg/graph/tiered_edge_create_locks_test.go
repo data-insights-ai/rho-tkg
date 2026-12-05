@@ -120,8 +120,8 @@ func TestEdgeCreateShardLockTakes(t *testing.T) {
 	check := func(t *testing.T, name string, from, to types.NodeID, x int) {
 		t.Helper()
 		rs, ra, ds, da := count(t, from, to, x)
-		if rs > 2 || ra > 0 || ds > 0 || da > 1 {
-			t.Errorf("%s: reference shard %d shared and %d alone, day shard %d shared and %d alone; want at most 2 shared on the reference shard and the row's one take alone on the day shard",
+		if rs > 2 || ra > 0 || ds > 1 || da > 0 {
+			t.Errorf("%s: reference shard %d shared and %d alone, day shard %d shared and %d alone; want at most 2 shared on the reference shard and the row's one take shared on the day shard",
 				name, rs, ra, ds, da)
 		}
 	}

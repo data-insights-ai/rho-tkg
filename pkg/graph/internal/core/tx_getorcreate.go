@@ -66,7 +66,7 @@ func (tx *GraphTx) getOrCreateByKeyLocked(ctx context.Context, label, propertyKe
 
 	// Resolve/persist the label token so the value stripe is stable; the tx registry
 	// snapshot (BeginTx) undoes it on Rollback, as for tx.AddNode.
-	labelTok, err := c.getOrCreateLabelPersisted(label)
+	labelTok, err := c.getOrCreateLabelPersistedHeld(label)
 	if err != nil {
 		return nil, false, err
 	}
@@ -77,7 +77,7 @@ func (tx *GraphTx) getOrCreateByKeyLocked(ctx context.Context, label, propertyKe
 
 	// Hold the value stripe across lookup AND create; it is the separate lock class
 	// that serializes standalone writers running under c.mu.RLock. The tx holds c.mu.
-	ordered := c.valueLocks.LockStripes([]uint8{stripe})
+	ordered := c.valueLocks.LockStripes([]uint16{stripe})
 	defer c.valueLocks.UnlockStripes(ordered)
 
 	matches, err := c.nodesByLabelAndProperty(labelTok, propertyKey, value, lookupOpts)

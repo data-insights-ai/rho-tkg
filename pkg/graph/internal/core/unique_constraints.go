@@ -77,7 +77,7 @@ func isFloatValueKey(valueKey string) bool {
 
 // uniqueValueStripe computes the value-lock stripe. The property key is folded into
 // the hashed bytes, so the stripe does not depend on key tokenization timing.
-func uniqueValueStripe(labelTok uint16, key, valueKey string) uint8 {
+func uniqueValueStripe(labelTok uint16, key, valueKey string) uint16 {
 	b := make([]byte, 0, len(key)+1+len(valueKey))
 	b = append(b, key...)
 	b = append(b, 0x1f)
@@ -561,14 +561,14 @@ func (c *Core) enforceUniqueForNode(node *types.Node, prev *types.Node, selfID t
 // their values are still checked, safe because the held stripe serializes any
 // value mapping to it. GetOrCreateByKey uses it. The hold releases only the
 // stripes this call locked.
-func (c *Core) enforceUniqueForNodeHeld(node *types.Node, prev *types.Node, selfID types.NodeID, held []uint8) (*uniqueHold, error) {
+func (c *Core) enforceUniqueForNodeHeld(node *types.Node, prev *types.Node, selfID types.NodeID, held []uint16) (*uniqueHold, error) {
 	noop := &uniqueHold{}
 	if node == nil || !c.hasUniqueConstraints.Load() {
 		return noop, nil
 	}
 
 	var checks []uniqueCheckTuple
-	var stripes []uint8
+	var stripes []uint16
 
 	c.uniqueMu.RLock()
 	if len(c.uniqueConstraints) == 0 {

@@ -1,6 +1,9 @@
 package core
 
-import "sync"
+import (
+	"math/rand/v2"
+	"sync"
+)
 
 // shardedRWMutex is a striped reader/writer lock with the EXACT semantics of a
 // single sync.RWMutex — a writer fully excludes every reader and every other
@@ -118,3 +121,7 @@ func (m *shardedRWMutex) Unlock() {
 		m.stripes[i].mu.Unlock()
 	}
 }
+
+// readStripeHint spreads the writers' shared holds that carry no lane over the stripes (runUnderRLock, a
+// transaction's shared hold), so writers on different goroutines do not share one reader count.
+func readStripeHint() uint { return uint(rand.Uint32()) }

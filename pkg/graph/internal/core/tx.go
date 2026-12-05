@@ -95,6 +95,8 @@ type txSnapshotKey struct {
 // All methods check the done flag and return storepkg.ErrTxDone after Commit/Rollback.
 type GraphTx struct {
 	g *Core
+	// coreStripe is the stripe of c.mu a shared hold took (lockActiveCore, lockActiveCoreWrite), under tx.mu.
+	coreStripe int
 	// createdScope and writeStamp scope the rollback of the entities this
 	// transaction created to what was written since it began (nil: the store
 	// places no row on a closed shard).
@@ -576,9 +578,9 @@ func (tx *GraphTx) lockActiveCore() error {
 	if err := tx.lockActive(); err != nil {
 		return err
 	}
-	tx.g.mu.RLock()
+	tx.coreStripe = tx.g.mu.RLockShard(readStripeHint())
 	if tx.g.closed.Load() {
-		tx.g.mu.RUnlock()
+		tx.g.mu.RUnlockShard(tx.coreStripe)
 		tx.mu.Unlock()
 		return ErrGraphClosed
 	}
@@ -588,7 +590,7 @@ func (tx *GraphTx) lockActiveCore() error {
 // unlockActiveCore releases c.mu.RLock and tx.mu in the reverse order of
 // lockActiveCore. Always call via defer.
 func (tx *GraphTx) unlockActiveCore() {
-	tx.g.mu.RUnlock()
+	tx.g.mu.RUnlockShard(tx.coreStripe)
 	tx.mu.Unlock()
 }
 
@@ -615,9 +617,9 @@ func (tx *GraphTx) lockActiveCoreWrite() error {
 		return err
 	}
 	if tx.usesSharedLock() {
-		tx.g.mu.RLock()
+		tx.coreStripe = tx.g.mu.RLockShard(readStripeHint())
 		if tx.g.closed.Load() {
-			tx.g.mu.RUnlock()
+			tx.g.mu.RUnlockShard(tx.coreStripe)
 			tx.mu.Unlock()
 			return ErrGraphClosed
 		}
@@ -641,9 +643,9 @@ func (tx *GraphTx) lockActiveCoreWriteContext(ctx context.Context) error {
 		return err
 	}
 	if tx.usesSharedLock() {
-		tx.g.mu.RLock()
+		tx.coreStripe = tx.g.mu.RLockShard(readStripeHint())
 		if tx.g.closed.Load() {
-			tx.g.mu.RUnlock()
+			tx.g.mu.RUnlockShard(tx.coreStripe)
 			tx.mu.Unlock()
 			return ErrGraphClosed
 		}
@@ -666,7 +668,7 @@ func (tx *GraphTx) lockActiveCoreWriteContext(ctx context.Context) error {
 // otherwise just releases the shared RLock — see usesSharedLock).
 func (tx *GraphTx) unlockActiveCoreWrite() {
 	if tx.usesSharedLock() {
-		tx.g.mu.RUnlock()
+		tx.g.mu.RUnlockShard(tx.coreStripe)
 		tx.mu.Unlock()
 		return
 	}

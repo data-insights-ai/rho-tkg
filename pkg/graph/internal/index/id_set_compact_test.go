@@ -209,7 +209,7 @@ func TestIDSetMatchesSortedSlice(t *testing.T) {
 					if err != nil || used != len(encodeIDs(ref)) {
 						t.Fatalf("seed %d step %d: image round trip: %v", seed, step, err)
 					}
-					s = enc
+					s.Replace(&enc)
 				}
 				built := NewIDSetFrom(ref)
 				if got := collect(&built); !slices.Equal(got, ref) {

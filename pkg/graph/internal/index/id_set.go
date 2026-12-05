@@ -4,11 +4,13 @@ import (
 	"encoding/binary"
 	"iter"
 	"math/bits"
+	"sync"
 )
 
-// IDSet is a set of entity IDs in ascending blocks of a full first ID and coded gaps; reads may run together, a
-// write needs the caller's exclusive lock, and a set from NewIDSetEncoded keeps that form until its first write.
+// IDSet is a set of entity IDs in ascending blocks of a full first ID and coded gaps, under a lock of its own, so
+// writers of different IDs may add beside readers; a set from NewIDSetEncoded keeps that form until its first write.
 type IDSet struct {
+	mu     sync.Mutex
 	blocks []idBlock
 	n      int
 	last   int64       // the largest ID while n > 0 and not encoded
@@ -55,7 +57,7 @@ func readGap(b []byte) (uint64, int) {
 func NewIDSetFrom(sorted []int64) IDSet {
 	var s IDSet
 	s.appendRun(sorted)
-	return s
+	return IDSet{blocks: s.blocks, n: s.n, last: s.last}
 }
 
 // appendRun adds the ascending distinct ids, all above every stored ID.
@@ -129,8 +131,17 @@ func (b *idBlock) lastID() int64 {
 	return id
 }
 
+// Replace makes s hold o's IDs; o is not used afterwards.
+func (s *IDSet) Replace(o *IDSet) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.blocks, s.n, s.last, s.enc = o.blocks, o.n, o.last, o.enc
+}
+
 // Has reports whether id is in the set.
 func (s *IDSet) Has(id int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.enc != nil {
 		return s.enc.has(id)
 	}
@@ -147,6 +158,8 @@ func (s *IDSet) Has(id int64) bool {
 
 // Add adds id and reports whether it was absent.
 func (s *IDSet) Add(id int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.thaw()
 	if s.n == 0 || id > s.last {
 		s.appendAbove(id)
@@ -226,6 +239,8 @@ func (s *IDSet) splitIfLarge(i int) {
 
 // Remove removes id and reports whether it was present.
 func (s *IDSet) Remove(id int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.thaw()
 	if s.n == 0 || id > s.last {
 		return false
@@ -295,6 +310,8 @@ func (s *IDSet) mergeIfSmall(i int) {
 
 // Len returns the number of IDs.
 func (s *IDSet) Len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.enc != nil {
 		return s.enc.n
 	}
@@ -305,37 +322,75 @@ func (s *IDSet) Len() int {
 func (s *IDSet) Clone() IDSet {
 	var c IDSet
 	s.Ascend(func(id int64) bool { c.appendAbove(id); return true })
-	return c
+	return IDSet{blocks: c.blocks, n: c.n, last: c.last}
 }
 
-// All yields every ID in ascending order; the loop body must not change the set.
+// All yields every ID in ascending order (Ascend).
 func (s *IDSet) All() iter.Seq[int64] {
 	return func(yield func(int64) bool) { s.Ascend(yield) }
 }
 
 // Encoded reports whether the set is still in the encoded form NewIDSetEncoded
 // made (no write has built its blocks).
-func (s *IDSet) Encoded() bool { return s.enc != nil }
+func (s *IDSet) Encoded() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.enc != nil
+}
 
-// Ascend calls fn for every ID in ascending order until fn returns false.
+// Ascend calls fn for every ID in ascending order until fn returns false. It holds the set's lock for one block at
+// a time and never while fn runs: an ID added or removed during the walk is seen or not, as a moment before or after.
 func (s *IDSet) Ascend(fn func(id int64) bool) {
-	if s.enc != nil {
-		s.enc.ascend(fn)
+	s.mu.Lock()
+	if e := s.enc; e != nil {
+		s.mu.Unlock()
+		e.ascend(fn) // the encoded form never changes; a write replaces it
 		return
 	}
-	for bi := range s.blocks {
+	s.mu.Unlock()
+	var ids []int64
+	from, started := int64(0), false
+	for {
+		ids = s.blockFrom(ids[:0], from, started)
+		if len(ids) == 0 {
+			return
+		}
+		for _, id := range ids {
+			if !fn(id) {
+				return
+			}
+		}
+		last := ids[len(ids)-1]
+		if last == 1<<63-1 {
+			return
+		}
+		from, started = last+1, true
+	}
+}
+
+// blockFrom appends to dst the IDs at or above from (every ID when !started) of the first block that holds one; the
+// set is not encoded (a set leaves that form at its first write and never returns to it).
+func (s *IDSet) blockFrom(dst []int64, from int64, started bool) []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	bi := 0
+	if started {
+		bi = max(s.blockOf(from), 0)
+	}
+	for ; bi < len(s.blocks) && len(dst) == 0; bi++ {
 		b := &s.blocks[bi]
 		id := b.first
-		if !fn(id) {
-			return
+		if !started || id >= from {
+			dst = append(dst, id)
 		}
 		for off := 0; off < len(b.gaps); {
 			g, k := readGap(b.gaps[off:])
 			id += int64(g) // #nosec G115 -- wraps to the stored ID
 			off += k
-			if !fn(id) {
-				return
+			if !started || id >= from {
+				dst = append(dst, id)
 			}
 		}
 	}
+	return dst
 }

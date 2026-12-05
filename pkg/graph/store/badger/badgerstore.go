@@ -557,6 +557,7 @@ type Store struct {
 	giveWriteBuffers func() // gives the handle's memtables back to Config.WriteBuffers, after the db's close
 
 	idxMu                     shardMu
+	creates                   createLocks                                   // a create holding idxMu shared (badgerstore_shared_create.go)
 	indexOptions              atomic.Pointer[indexOptions]                  // the declared property indexes' options, read without idxMu (publishIndexOptionsLocked)
 	nodeIDs                   indexpkg.IDSet                                // live node IDs (EXISTMAP: gap-coded blocks, about 2 to 3 B per minted ID)
 	nodeHashes                map[types.NodeID]string                       // lazy cache of current node integrity hashes (NodeIntegrityHash fills, every node-row write drops), at most nodeHashLimit() entries (EXISTMAP)
@@ -807,6 +808,9 @@ type Store struct {
 	// coalesced key's earlier value too, so it can only overstate: an async
 	// backpressure flush may come early, never too late.
 	pendingBytes int64
+	// bufLevel is the buffer's level against its bounds (bufBelow, bufFull, bufOver), set under wbMu by every
+	// append and by the flush's swap, read without it by a writer after its create (flushIfNeeded).
+	bufLevel atomic.Uint32
 	// flushing holds the snapshot a concurrent flush() is committing: parked from
 	// pending under wbMu before the WriteBatch commit, cleared after it succeeds (merged
 	// back on failure). In between a row lives only here, so history, adjacency and
@@ -1823,7 +1827,7 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 		var loadErr error
 		if img != nil && img.nodeIDs != nil {
 			// Clean close with the ID set (EXISTMAP): no node-key walk.
-			bs.nodeIDs = *img.nodeIDs
+			bs.nodeIDs.Replace(img.nodeIDs)
 			nodeEntityIDs = &bs.nodeIDs
 			if bs.ords != nil && !bs.ords.disabled {
 				bs.nodeIDs.Ascend(func(id int64) bool {
@@ -1980,7 +1984,7 @@ func (bs *Store) loadIndexesScan(img *openImage) error {
 		// reltype/outgoing keys (interrupted repair/delete) must not manufacture live relIDs.
 		if img != nil && img.relIDs != nil {
 			// Clean close with the ID set (EXISTMAP): no rel-key walk.
-			bs.relIDs = *img.relIDs
+			bs.relIDs.Replace(img.relIDs)
 			relEntityIDs = &bs.relIDs
 			if bs.ords != nil && !bs.ords.disabled {
 				bs.relIDs.Ascend(func(id int64) bool {
@@ -3045,6 +3049,7 @@ func (bs *Store) Clear() (err error) {
 	bs.pendingByPrefix = nil
 	bs.pendingLog = nil
 	bs.pendingBytes = 0
+	bs.bufLevel.Store(bufBelow)
 	bs.histNodeEpoch.Add(1)
 	bs.histRelEpoch.Add(1)
 	bs.histNodePresence.resetLocked()

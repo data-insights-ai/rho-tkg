@@ -95,7 +95,7 @@ func (n *NodeOps) AddWithTx(ctx context.Context, labels []string, props map[stri
 // holds the keyed value's stripe across the create); the unique kernel skips
 // re-locking those to avoid a non-reentrant self-deadlock, still checking their
 // values under the caller's held lock. Standalone / tx callers pass none.
-func (c *Core) addNodeInternal(ctx context.Context, labels []string, props map[string]any, heldStripes ...uint8) (*types.Node, error) {
+func (c *Core) addNodeInternal(ctx context.Context, labels []string, props map[string]any, heldStripes ...uint16) (*types.Node, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}

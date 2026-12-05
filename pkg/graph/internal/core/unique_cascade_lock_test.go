@@ -91,7 +91,7 @@ func addRefK(t *testing.T, c *Core, v string) *types.Node {
 }
 
 // stripeOf is the value stripe of Ref.k = v.
-func stripeOf(t *testing.T, c *Core, like *types.Node, v string) uint8 {
+func stripeOf(t *testing.T, c *Core, like *types.Node, v string) uint16 {
 	t.Helper()
 	tok, ok := c.labels.Lookup("Ref")
 	if !ok {
@@ -136,7 +136,7 @@ func TestUniqueCascade_HoldsOldValueStripe(t *testing.T) {
 		t.Fatal("no candidate value on a different stripe")
 	}
 
-	held := c.valueLocks.LockStripes([]uint8{old})
+	held := c.valueLocks.LockStripes([]uint16{old})
 	done := make(chan error, 1)
 	go func() {
 		_, err := c.Temporal.SetNodeVersionInterval(context.Background(), a.ID(), lockTestT+100, 0, map[string]any{"k": newV})
@@ -160,7 +160,7 @@ func TestUniqueCascade_BoundedCurrentScopeTakesNoStripe(t *testing.T) {
 	t.Parallel()
 	c := newUniqueCascadeCore(t, nil)
 	a := addRefK(t, c, "a")
-	held := c.valueLocks.LockStripes([]uint8{stripeOf(t, c, a, "p")})
+	held := c.valueLocks.LockStripes([]uint16{stripeOf(t, c, a, "p")})
 	defer c.valueLocks.UnlockStripes(held)
 	done := make(chan error, 1)
 	go func() {

@@ -249,7 +249,7 @@ func TestUniqueClaims_ConcurrentIngestPutPanicReleasesStripes(t *testing.T) {
 		// Free the leaked stripe so the blocked writer and Close can drain,
 		// then fail.
 		tok, _ := c.labels.Lookup("Ref")
-		c.valueLocks.UnlockStripes([]uint8{uniqueValueStripe(tok, "k", types.IndexablePropertyValueKey("v"))})
+		c.valueLocks.UnlockStripes([]uint16{uniqueValueStripe(tok, "k", types.IndexablePropertyValueKey("v"))})
 		<-done
 		t.Fatal("next writer of the value blocked: the panicking create left its value stripes locked")
 	}

@@ -116,7 +116,7 @@ func (bs *Store) RelMapBytesForTest() float64 {
 	}
 	runtime.GC()
 	runtime.ReadMemStats(&m1)
-	runtime.KeepAlive(ids)
+	runtime.KeepAlive(&ids)
 	runtime.KeepAlive(typ)
 	runtime.KeepAlive(out)
 	runtime.KeepAlive(in)

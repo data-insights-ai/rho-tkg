@@ -28,10 +28,18 @@ func (bs *Store) appendOps(ops ...writeOp) {
 // appendOpsRaising is appendOps raising the store-level format marker to
 // marker (0: none) in the same wbMu section (raiseFormatMarkerPendingLocked).
 func (bs *Store) appendOpsRaising(marker uint16, ops ...writeOp) {
+	keys := make([]string, len(ops)) // made before the lock, which other writers wait for
+	for i, op := range ops {
+		keys[i] = string(op.key)
+	}
 	bs.wbMu.Lock()
 	ops = bs.noteValidEndPruneLocked(ops)
-	for _, op := range ops {
-		bs.putPendingLocked(op)
+	for i, op := range ops {
+		if i < len(keys) {
+			bs.putPendingKeyLocked(op, keys[i])
+		} else {
+			bs.putPendingLocked(op)
+		}
 		bs.noteHistoryKey(op)
 		bs.noteValidEndOp(op)
 		bs.noteRelValidOp(op)
@@ -62,7 +70,11 @@ func (bs *Store) appendPurgeOps(ops []writeOp, nodes, rels []snowflake.ID) {
 // putPendingLocked queues op in the pending buffer and counts its transaction
 // size. Caller holds wbMu.
 func (bs *Store) putPendingLocked(op writeOp) {
-	k := string(op.key)
+	bs.putPendingKeyLocked(op, string(op.key))
+}
+
+// putPendingKeyLocked is putPendingLocked with op's key as a string, k.
+func (bs *Store) putPendingKeyLocked(op writeOp, k string) {
 	if end := listedPrefixEnd(k); end > 0 {
 		if _, queued := bs.pending[k]; !queued {
 			if bs.pendingByPrefix == nil {
@@ -78,6 +90,28 @@ func (bs *Store) putPendingLocked(op writeOp) {
 	}
 	bs.pending[k] = op
 	bs.pendingBytes += pendingTxnSize(len(op.key), len(op.value))
+	bs.noteBufLevelLocked()
+}
+
+// The buffer's levels (Store.bufLevel).
+const (
+	bufBelow uint32 = iota
+	bufFull         // at its bound (pendingFull): the owner's flush is due
+	bufOver         // at its hard bound (pendingOverLocked): a writer waits for room
+)
+
+// noteBufLevelLocked sets bufLevel from the buffer. Caller holds wbMu.
+func (bs *Store) noteBufLevelLocked() {
+	level := bufBelow
+	switch {
+	case bs.pendingOverLocked():
+		level = bufOver
+	case bs.pendingFullLocked():
+		level = bufFull
+	}
+	if bs.bufLevel.Load() != level {
+		bs.bufLevel.Store(level)
+	}
 }
 
 // listedPrefixEnd returns the length of the prefix key k is listed under in
@@ -124,6 +158,7 @@ func (bs *Store) appendLogLocked(lsn uint64, value []byte) {
 	if !bs.memLogOn {
 		bs.pendingBytes += pendingTxnSize(changeLogKeyLen, len(value))
 	}
+	bs.noteBufLevelLocked()
 }
 
 // changeLogKeyLen is the length of a change-log record's key.
@@ -208,10 +243,13 @@ func (bs *Store) flushIfNeeded() error {
 		}
 		return bs.flush()
 	}
-	if bs.maxPending > 0 && bs.pendingFull() {
-		if bs.flushKick != nil {
+	if bs.flushKick != nil {
+		if bs.maxPending > 0 && bs.bufLevel.Load() != bufBelow {
 			return bs.waitForRoom()
 		}
+		return nil
+	}
+	if bs.maxPending > 0 && bs.pendingFull() {
 		return bs.flush()
 	}
 	return nil
@@ -224,6 +262,9 @@ func (bs *Store) waitForRoom() error {
 	for {
 		if !bs.flushKick() {
 			return bs.flush()
+		}
+		if bs.bufLevel.Load() != bufOver {
+			return nil
 		}
 		bs.wbMu.Lock()
 		over, ch := bs.pendingOverLocked(), bs.drained
@@ -295,13 +336,17 @@ func (bs *Store) FlushWith(steps FlushSteps) error {
 // (pendingTxnEntries, pendingTxnBytes).
 func (bs *Store) pendingFull() bool {
 	bs.wbMu.Lock()
+	defer bs.wbMu.Unlock()
+	return bs.pendingFullLocked()
+}
+
+// pendingFullLocked is pendingFull with wbMu held.
+func (bs *Store) pendingFullLocked() bool {
 	n := len(bs.pending)
 	if bs.logEnabled.Load() {
 		n += len(bs.pendingLog)
 	}
-	full := n >= bs.maxPending || n >= bs.pendingTxnEntries || bs.pendingBytes >= bs.pendingTxnBytes
-	bs.wbMu.Unlock()
-	return full
+	return n >= bs.maxPending || n >= bs.pendingTxnEntries || bs.pendingBytes >= bs.pendingTxnBytes
 }
 
 // BeginGroupCommit opens the store.GroupCommitCapability window: every
@@ -449,9 +494,14 @@ func (bs *Store) flushOnce(keepIndexLock bool, afterSnapshot func(), beforeRows 
 	}
 	// Step 1: Atomically snapshot dirty cache versions, pending ops, pending
 	// change-log records, and counters. idxMu.RLock blocks writers (who hold
-	// idxMu.Lock) during this phase, ensuring no writer is between cache.Put and
+	// idxMu.Lock, or idxMu shared and the create gate) during this phase, ensuring no writer is between cache.Put and
 	// appendOps and that a change-log record and the entity ops it describes are
 	// snapshotted together (no committed-but-unlogged window).
+	// A create holding idxMu shared holds the gate (lockNodeCreate); a caller that keeps the lock holds it alone
+	// or the gate already (checkpointOpenImage).
+	if !keepIndexLock {
+		bs.creates.gate.Lock()
+	}
 	nodeDirty := bs.nodeCache.CollectDirty()
 	relDirty := bs.relCache.CollectDirty()
 	bs.wbMu.Lock()
@@ -467,11 +517,13 @@ func (bs *Store) flushOnce(keepIndexLock bool, afterSnapshot func(), beforeRows 
 	bs.pendingLog = nil
 	flushBytes := bs.pendingBytes
 	bs.pendingBytes = 0
+	bs.bufLevel.Store(bufBelow)
 	bs.signalDrainedLocked()
 	bs.wbMu.Unlock()
 	nc := bs.nodeCount.Load()
 	rc := bs.relCount.Load()
 	if !keepIndexLock {
+		bs.creates.gate.Unlock()
 		bs.idxMu.RUnlock()
 	}
 	afterSnapshot()
@@ -687,6 +739,7 @@ func (bs *Store) requeueLog(failed []pendingLogRecord) {
 			bs.pendingBytes += pendingTxnSize(changeLogKeyLen, len(r.value))
 		}
 	}
+	bs.noteBufLevelLocked()
 	bs.wbMu.Unlock()
 }
 

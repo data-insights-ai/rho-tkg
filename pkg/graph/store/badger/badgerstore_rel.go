@@ -68,32 +68,32 @@ func (bs *Store) putRelationship(r *types.Relationship, validateEndpoints, forei
 		}
 	}
 
-	bs.idxMu.Lock()
+	hold := bs.lockRelCreate(r)
 
 	// Verify endpoints exist (skipped for a co-located sharded write — the sharded
 	// owner validated the endpoints on their own shards before calling).
 	if validateEndpoints {
 		if !bs.nodeIDs.Has(int64(startNID)) {
-			bs.idxMu.Unlock()
+			hold.unlock()
 			return ErrNodeNotFound
 		}
 		if !bs.nodeIDs.Has(int64(endNID)) {
-			bs.idxMu.Unlock()
+			hold.unlock()
 			return ErrNodeNotFound
 		}
 	}
 
 	// Check for duplicate via O(1) relIDs.
 	if bs.relIDs.Has(int64(rid)) {
-		bs.idxMu.Unlock()
+		hold.unlock()
 		return ErrRelExists
 	}
 	if err := bs.checkRelIndexKeysLocked(r); err != nil { // KEYSIZE, before any mutation
-		bs.idxMu.Unlock()
+		hold.unlock()
 		return err
 	}
 	if err := bs.foldRecreatedRelHistoryLocked(r, id); err != nil {
-		bs.idxMu.Unlock()
+		hold.unlock()
 		return err
 	}
 
@@ -139,7 +139,7 @@ func (bs *Store) putRelationship(r *types.Relationship, validateEndpoints, forei
 	bs.relCount.Add(1)
 	bs.getOrCreateTypeCounter(relType).Add(1)
 	bs.logChangeRaw(changeTag, changePayload)
-	bs.idxMu.Unlock()
+	hold.unlock()
 
 	return bs.flushIfNeeded()
 }

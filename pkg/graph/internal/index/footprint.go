@@ -177,6 +177,8 @@ func AllocBytes(n int64) int64 { return allocBytes(n) }
 // directory, or, while encoded, the stream it keeps and its anchors. It walks
 // the block directory.
 func (s *IDSet) Bytes() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if e := s.enc; e != nil {
 		return allocBytes(int64(sizeOf[encodedIDs]())) + allocBytes(int64(cap(e.b))) + // #nosec G115 -- a type's size
 			allocBytes(int64(cap(e.anchors))*int64(sizeOf[idAnchor]())) // #nosec G115 -- a type's size

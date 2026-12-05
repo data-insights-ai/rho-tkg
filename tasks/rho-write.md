@@ -739,7 +739,7 @@ goroutine's rate (today 0.9 to 1.0 times). The design states the bar.
 - area: RHO
 - kind: design
 - provides: SPEED
-- state: designed
+- state: built in RHO-1053 (steps 1 and 2)
 - release: next
 - owner: -
 - depends: -
@@ -1050,60 +1050,15 @@ a cap on the pooled table-builder buffers of a process; streams opened when a wr
 5. `TestStreams_EveryDoorAnswersAsItsColumn`, `TestStreams_RefusedBeyondTheDoors`,
    `TestStreams_LegStubSurvivesClose`, `TestStreams_OneGraphReadsAcrossStreams`.
 
-### RHO-1052 No writer waits for the disk: one flush tick for the whole store
-
-- area: RHO
-- kind: perf
-- provides: PERF, STABLE
-- state: building
-- release: next
-- owner: the coordinating session
-- depends: -
-- blocks: RHO-1053, RHO-1054
-- links: branch `parallel-rho`; RHO-1033 (the key-index sync it keeps), RHO-1048, RHO-1051
-
-#### Goal
-
-A consumer's run on a real disk takes 10 s or 67 s for the same input: the drive answers in under a millisecond or
-in 10 to 120 ms, and rho puts that on the writers. Measured at sixteen writers on a slow stretch: writers 14.5 %
-working, 38.6 % behind a flush that waits in a sync, 31.7 % in the sync themselves. Where the syncs come from: the
-key index synced before every flush of every part 76 % (`store/tiered/owner_index.go`, `syncOwnerIndexBeforeRows`),
-new tables 15 %, the ID lease in the writer 5.5 % (`store/tiered/valid_time_mint.go`, `saveVTLease`), registry
-files 3.5 %. A writer whose buffer reaches half a badger transaction flushes it itself, sync included
-(`store/badger/badgerstore_flush.go`, `flushIfNeeded`); with 2 MB write buffers that is every 157 kB. A new
-relationship type saves the registry files with their syncs under the registry lock every writer takes.
-Decision: the key-index sync stays, once per tick.
-
-#### Design
-
-- One tick per store (`store/tiered/tieredstore_tick.go`): every flush interval, or when a part's buffer reaches its
-  bound, it takes the reference part's snapshot, then every other writable part's; then it saves the registries a
-  writer changed, writes the key index's pending entries and syncs it once; then the parts write their rows side
-  by side, the reference part last. A row buffered before a reference row is in the same tick.
-- A writer never flushes (`badger.Config.FlushKick`): at the bound it wakes the tick and goes on; it waits only when
-  its buffer reaches three quarters of a badger transaction, until the tick takes the buffer, and then gets the
-  tick's error if the buffer is still full.
-- The ID lease is a key-index entry (`'L'` and the window start), written and synced with the tick before any row
-  that carries an ID of it; an open reads it there first.
-- `SaveRegistries` and `SavePropertyKeyRegistry` keep the names for the next tick, which saves them before any row.
-
-#### Test
-
-1. `TestFlushTick_WritersGoOnWhileTheKeyIndexSyncs`: a tick held inside its sync, writers keep writing up to the
-   buffer's bound; the key index is synced once per tick.
-2. `TestFlushTick_LeaseInTheKeyIndexSurvivesReopen`: IDs minted before and after a reopen are distinct.
-3. The consumer's write rig, one store, real disk, a midnight and a midday cut at 1 and 16 writers: sync calls do
-   not grow with the writers; no writer sample is inside a sync.
-
 ### RHO-1053 One store takes several writers
 
 - area: RHO
 - kind: perf
 - provides: PERF
-- state: designed
+- state: built; the bar of 2.2 times at 16 writers waits on RHO-1054
 - release: next
 - owner: the coordinating session
-- depends: RHO-1052
+- depends: -
 - blocks: RHO-1054
 - links: RHO-1048 (steps 1 and 2 are built here, as designed there), RHO-1037, RHO-1050
 
@@ -1118,10 +1073,27 @@ the reference part. The design is RHO-1048's steps 1 and 2 and three takes found
 - the core's read lock is taken per writer stripe (`internal/core/locks.go`);
 - more than 256 unique-value stripes (`internal/core/unique_constraints.go`).
 
+#### Built
+
+- A create holds the part's index lock shared when it writes no index kept in memory
+  (`store/badger/badgerstore_shared_create.go`): a create gate keeps a flush's snapshot and the open images out, a
+  stripe of the new ID orders two creates of one ID; the ID sets have a lock of their own and walk in blocks; the
+  revision table is atomic.
+- The key index's pending entries under a plain lock; an existing label looked up without the registry lock by a
+  caller holding the core lock; the core's shared holds of writers and transactions on a stripe of their own;
+  4,096 unique-value stripes.
+- A writer reads its buffer's level without the buffer lock and makes its keys before taking it.
+
 #### Test
 
-The consumer's write rig on one store in RAM, 1, 4, 8 and 16 writers, four cuts: the share of writer time at the
-index locks at most 5 %, 16 writers at least 2.2 times one; RHO-1048's tests 2 to 5 and 7.
+`TestSharedCreates_WritersBesideReadersAndFlushes` (eight writers, a reader and flushes on one store under
+`-race`; every create shared). The consumer's write rig on one store in RAM, 1, 4, 8 and 16 writers, four cuts.
+
+#### Result
+
+Midnight cut in RAM, 16 writers: writers at the index locks 3 % of their time (72 % before); 1.5 times one writer
+(4.1 s against 6.1 s). What bounds them now is one flush at a time on the day's part: 35 % of writer time waits
+for room, 29 % at the buffer lock. RHO-1054 splits the day.
 
 ### RHO-1054 A day is written in several parts
 

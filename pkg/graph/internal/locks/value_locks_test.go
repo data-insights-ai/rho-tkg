@@ -11,8 +11,8 @@ import (
 )
 
 // TestValueStripeGoldenVectors pins the EXACT stripe values ValueStripe
-// produces for a fixed set of inputs — captured from the earlier
-// fnv.New64a()-based implementation before it was replaced with an inline
+// produces for a fixed set of inputs (their low 8 bits captured from the earlier
+// fnv.New64a()-based implementation) before it was replaced with an inline
 // FNV-1a accumulator (avoiding the heap-allocating hash.Hash64 interface on
 // every call). "Deterministic across process restarts" is a documented
 // contract (see ValueStripe's doc comment); a self-consistency check (call
@@ -25,12 +25,12 @@ func TestValueStripeGoldenVectors(t *testing.T) {
 	cases := []struct {
 		labelToken, keyToken uint16
 		value                []byte
-		want                 uint8
+		want                 uint16
 	}{
-		{3, 9, []byte("s:alice@example.com"), 219},
-		{1, 1, []byte("s:aaa"), 117},
-		{2, 2, []byte("s:bbb"), 2},
-		{0, 0, []byte{}, 245},
+		{3, 9, []byte("s:alice@example.com"), 3291},
+		{1, 1, []byte("s:aaa"), 885},
+		{2, 2, []byte("s:bbb"), 2306},
+		{0, 0, []byte{}, 1013},
 		{65535, 65535, []byte("x"), 171},
 	}
 	for _, c := range cases {
@@ -119,8 +119,8 @@ func TestLockStripesAscendingDedup(t *testing.T) {
 	t.Parallel()
 	vm := NewValueManager()
 	// Deliberately duplicate + unsorted stripe indices.
-	ordered := vm.LockStripes([]uint8{200, 5, 200, 5, 42})
-	if !slices.Equal(ordered, []uint8{5, 42, 200}) {
+	ordered := vm.LockStripes([]uint16{200, 5, 200, 5, 42})
+	if !slices.Equal(ordered, []uint16{5, 42, 200}) {
 		t.Fatalf("LockStripes = %v, want [5 42 200]", ordered)
 	}
 	if got := heldShards(vm.shards[:]); !slices.Equal(got, []int{5, 42, 200}) {
@@ -143,8 +143,8 @@ func TestLockStripesAscendingDedup(t *testing.T) {
 func TestLockStripesExceptEmptyHeldDelegatesToLockStripes(t *testing.T) {
 	t.Parallel()
 	vm := NewValueManager()
-	kept := vm.LockStripesExcept([]uint8{200, 5, 200, 5, 42}, nil)
-	want := []uint8{5, 42, 200}
+	kept := vm.LockStripesExcept([]uint16{200, 5, 200, 5, 42}, nil)
+	want := []uint16{5, 42, 200}
 	if !slices.Equal(kept, want) {
 		t.Fatalf("kept = %v, want %v", kept, want)
 	}
@@ -164,7 +164,7 @@ func TestLockStripesExceptEmptyHeldDelegatesToLockStripes(t *testing.T) {
 func TestLockStripesExceptSkipsHeldStripes(t *testing.T) {
 	t.Parallel()
 	vm := NewValueManager()
-	held := []uint8{5, 42}
+	held := []uint16{5, 42}
 	for _, s := range held {
 		vm.shards[s].Lock()
 	}
@@ -174,15 +174,15 @@ func TestLockStripesExceptSkipsHeldStripes(t *testing.T) {
 		}
 	}()
 
-	done := make(chan []uint8, 1)
-	go func() { done <- vm.LockStripesExcept([]uint8{100, 5, 10, 42, 5}, held) }()
-	var kept []uint8
+	done := make(chan []uint16, 1)
+	go func() { done <- vm.LockStripesExcept([]uint16{100, 5, 10, 42, 5}, held) }()
+	var kept []uint16
 	select {
 	case kept = <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("LockStripesExcept deadlocked re-locking an already-held stripe")
 	}
-	if !slices.Equal(kept, []uint8{10, 100}) {
+	if !slices.Equal(kept, []uint16{10, 100}) {
 		t.Fatalf("kept = %v, want [10 100]", kept)
 	}
 	if got := heldShards(vm.shards[:]); !slices.Equal(got, []int{5, 10, 42, 100}) {
@@ -200,7 +200,7 @@ func TestLockStripesExceptSkipsHeldStripes(t *testing.T) {
 func TestLockStripesExceptAllRequestedAreHeld(t *testing.T) {
 	t.Parallel()
 	vm := NewValueManager()
-	held := []uint8{5, 42}
+	held := []uint16{5, 42}
 	for _, s := range held {
 		vm.shards[s].Lock()
 	}
@@ -210,7 +210,7 @@ func TestLockStripesExceptAllRequestedAreHeld(t *testing.T) {
 		}
 	}()
 
-	kept := vm.LockStripesExcept([]uint8{42, 5, 5}, held)
+	kept := vm.LockStripesExcept([]uint16{42, 5, 5}, held)
 	if len(kept) != 0 {
 		t.Fatalf("kept = %v, want empty (every requested stripe already held)", kept)
 	}
@@ -226,21 +226,21 @@ func TestLockStripesCrossPairNoDeadlock(t *testing.T) {
 	t.Parallel()
 	vm := NewValueManager()
 	a := ValueStripe(1, 1, []byte("s:aaa"))
-	b := ValueStripe(2, 2, []byte("s:bbb")) // 117 and 2: TestValueStripeGoldenVectors pins both
+	b := ValueStripe(2, 2, []byte("s:bbb")) // 885 and 2306: TestValueStripeGoldenVectors pins both
 	const rounds = 1000
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		for i := 0; i < rounds; i++ {
-			o := vm.LockStripes([]uint8{a, b})
+			o := vm.LockStripes([]uint16{a, b})
 			vm.UnlockStripes(o)
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for i := 0; i < rounds; i++ {
-			o := vm.LockStripes([]uint8{b, a})
+			o := vm.LockStripes([]uint16{b, a})
 			vm.UnlockStripes(o)
 		}
 	}()

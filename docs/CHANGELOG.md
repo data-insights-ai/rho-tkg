@@ -28,6 +28,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   shard's last. A writer never flushes (`badger.Config.FlushKick`); it waits only when its buffer reaches three
   quarters of a badger transaction. Valid-time leases are key-index entries written with the tick.
   Sync calls on a consumer's rig stay flat from 1 to 16 writers and fall by a quarter.
+- **One store takes several writers (RHO-1053, RHO-1048 steps 1 and 2)** — a create holds a badger store's index
+  lock shared when it feeds no index kept in memory (labels, adjacency and property indexes on disk, no planner
+  statistics, no sidecar built), beside a create gate the flush's snapshot and the open images take alone and a
+  stripe of the new ID; `Store.CreatesByLock` counts creates by mode. The ID sets lock themselves and walk in
+  blocks; the key index's pending entries take a plain lock; an existing label needs no registry lock; writers'
+  shared holds of the core lock spread over its stripes; unique values take 4,096 stripes. Sixteen writers on a
+  consumer's rig spend 3 % of their time at the index locks instead of 72 %.
 
 ## [4.107.37] - 2026-12-04
 

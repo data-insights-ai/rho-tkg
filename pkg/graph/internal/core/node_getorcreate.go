@@ -99,7 +99,7 @@ func (c *Core) getOrCreateNodeByKey(ctx context.Context, label, propertyKey stri
 	)
 	ep, closeErr := c.runUnderRLock(func() {
 		// Hold the value stripe across lookup AND create (atomic check-then-create).
-		ordered := c.valueLocks.LockStripes([]uint8{stripe})
+		ordered := c.valueLocks.LockStripes([]uint16{stripe})
 		defer c.valueLocks.UnlockStripes(ordered)
 
 		matches, err := c.nodesByLabelAndProperty(labelTok, propertyKey, value, lookupOpts)

@@ -40,7 +40,7 @@ import (
 type uniqueHold struct {
 	c      *Core
 	id     types.NodeID
-	held   []uint8
+	held   []uint16
 	claims []uniqueCheckTuple // claims THIS call made (registry misses)
 }
 

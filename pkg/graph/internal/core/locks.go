@@ -47,8 +47,8 @@ func (c *Core) checkWritable() error {
 // can run AFTER the lock is released (event handlers may re-enter the
 // graph and would deadlock under the lock window).
 func (c *Core) runUnderRLock(fn func()) (eventspkg.Publisher, error) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	tok := c.mu.RLockShard(readStripeHint())
+	defer c.mu.RUnlockShard(tok)
 	if c.closed.Load() {
 		return c.events, ErrGraphClosed
 	}

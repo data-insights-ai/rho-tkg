@@ -38,25 +38,25 @@ func (bs *Store) putNode(n *types.Node) error {
 		return err
 	}
 
-	bs.idxMu.Lock()
+	hold := bs.lockNodeCreate(n)
 
 	// Check for duplicate.
 	if bs.nodeIDs.Has(int64(nid)) {
-		bs.idxMu.Unlock()
+		hold.unlock()
 		return ErrNodeExists
 	}
 	diskKeys, err := bs.checkNodeDiskKeysLocked(n, nid.SnowflakeID()) // KEYSIZE, before any mutation
 	if err != nil {
-		bs.idxMu.Unlock()
+		hold.unlock()
 		return err
 	}
 	vectorUpdates, err := indexpkg.PrepareNodeVectorIndexUpdates(bs.vectorIndexes, n, id)
 	if err != nil {
-		bs.idxMu.Unlock()
+		hold.unlock()
 		return err
 	}
 	if err := bs.foldRecreatedNodeHistoryLocked(n, id); err != nil {
-		bs.idxMu.Unlock()
+		hold.unlock()
 		return err // only widened an envelope (sound), before the vector apply
 	}
 	// Apply the vector-index mutation right after its own prepare step, before other
@@ -65,14 +65,16 @@ func (bs *Store) putNode(n *types.Node) error {
 	// entries it applied (BATCHFAIL).
 	if err := bs.addNodeVectorsLocked(vectorUpdates, id); err != nil {
 		bs.withdrawNodeVectorsLocked([]snowflake.ID{id})
-		bs.idxMu.Unlock()
+		hold.unlock()
 		return err
 	}
 
 	// Update in-memory state.
 	bs.nodeCache.Put(id, bs.frozenNodeRow(n))
 	bs.nodeIDs.Add(int64(nid))
+	bs.hashMu.Lock() // a create may hold idxMu shared beside a hash fill
 	bs.bumpNodeRevLocked(nid)
+	bs.hashMu.Unlock()
 	bs.bumpNodeBeliefWatermarkLocked(nid, nodeTxFrom(n))
 
 	// Build write ops.
@@ -97,7 +99,7 @@ func (bs *Store) putNode(n *types.Node) error {
 	bs.appendOps(ops...)
 	bs.nodeCount.Add(1)
 	bs.logChangeRaw(storecontract.ChangeNodePut, changePayload)
-	bs.idxMu.Unlock()
+	hold.unlock()
 
 	return bs.flushIfNeeded()
 }
@@ -391,11 +393,11 @@ func (bs *Store) fillNodeHashShared(nid types.NodeID, rev uint64, hash string) (
 	if !bs.nodeIDs.Has(int64(nid)) {
 		return "", ErrNodeNotFound
 	}
+	bs.hashMu.Lock()
+	defer bs.hashMu.Unlock()
 	if bs.nodeRevs.get(int64(nid)) != rev {
 		return hash, nil
 	}
-	bs.hashMu.Lock()
-	defer bs.hashMu.Unlock()
 	if cur, ok := bs.nodeHashes[nid]; ok {
 		return cur, nil // a concurrent read filled it at the same revision
 	}

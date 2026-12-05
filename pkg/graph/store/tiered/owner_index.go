@@ -134,7 +134,7 @@ func (idx *ownerIndex) close() error {
 // leaves both only after its batch is written, so a reader that finds it in
 // neither finds it in the store.
 type ownerPending struct {
-	mu    sync.RWMutex
+	mu    sync.Mutex // a plain lock: under writers a read-write lock was measured slower
 	cur   ownerEntries
 	batch *ownerEntries
 }
@@ -217,8 +217,8 @@ func (p *ownerPending) putDays(typeKeys, keys [][]byte) {
 
 // claim returns the pending claim of k, the newest first.
 func (p *ownerPending) claim(k []byte) ([]byte, bool) {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if v, ok := p.cur.claims[string(k)]; ok {
 		return v, true
 	}
@@ -232,8 +232,8 @@ func (p *ownerPending) claim(k []byte) ([]byte, bool) {
 // dayKeys returns the pending day entries under prefix as whole keys, in key
 // order.
 func (p *ownerPending) dayKeys(prefix []byte) [][]byte {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var out [][]byte
 	for _, e := range []*ownerEntries{&p.cur, p.batch} {
 		if e == nil {
